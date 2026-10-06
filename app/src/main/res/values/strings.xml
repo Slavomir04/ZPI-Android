@@ -1,0 +1,15 @@
+<resources>
+    <string name="app_name">zpi-android</string>
+    <string name="navigation_home">Start</string>
+    <string name="navigation_favorites">Ulubione</string>
+    <string name="navigation_profile">Profil</string>
+    <string name="main_screen_title">Ekran główny</string>
+    <string name="main_screen_greeting">Witaj w %1$s!</string>
+    <string name="favorites_placeholder">Ekran ulubionych</string>
+    <string name="favorites_open_exercise">Otwórz: %1$s</string>
+    <string name="profile_placeholder">Ekran profilu</string>
+    <string name="squat_title">Przysiady</string>
+    <string name="squat_state">Stan: %1$s</string>
+    <string name="exercise_next">Dalej</string>
+    <string name="exercise_back">Powrót</string>
+</resources>
