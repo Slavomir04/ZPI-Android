@@ -1,0 +1,41 @@
+requirementDiagram
+    direction TB
+    %% Pełne polskie tytuły i opisy wymagań.
+    %% Pola oceny ryzyka i metody weryfikacji pominięto celowo.
+
+    requirement "Konta użytkowników i synchronizacja danych" {
+        id: "F27-F31"
+        text: "Wymagania dotyczące rejestracji i logowania, powiązania danych z kontem, przechowywania lokalnego, pracy bez internetu oraz synchronizacji z Supabase."
+    }
+
+    functionalRequirement "Rejestracja i uwierzytelnianie użytkownika" {
+        id: "F27"
+        text: "System umożliwia rejestrację konta użytkownika oraz logowanie i wylogowanie z aplikacji."
+    }
+
+    functionalRequirement "Powiązanie danych z kontem użytkownika" {
+        id: "F28"
+        text: "System umożliwia powiązanie utworzonych szablonów ćwiczeń, zapisanych wykonań ćwiczeń oraz wyników ich analizy z kontem użytkownika."
+    }
+
+    functionalRequirement "Synchronizacja lokalnych danych z Supabase" {
+        id: "F29"
+        text: "System umożliwia synchronizację danych użytkownika zapisanych lokalnie w aplikacji mobilnej ze zdalną bazą danych Supabase."
+    }
+
+    functionalRequirement "Pobieranie danych na innym urządzeniu" {
+        id: "F30"
+        text: "Aplikacja umożliwia pobieranie wcześniej zsynchronizowanych danych użytkownika po zalogowaniu się na to samo konto na innym urządzeniu mobilnym."
+    }
+
+    functionalRequirement "Rejestrowanie serii bez połączenia internetowego" {
+        id: "F31"
+        text: "Aplikacja umożliwia rejestrowanie, analizowanie i lokalne zapisywanie danych pomiarowych z poszczególnych serii bez połączenia z internetem oraz ich późniejszą synchronizację po przywróceniu połączenia."
+    }
+
+    %% Hierarchia wymagań: kategoria zawiera wymagania szczegółowe.
+    "Konta użytkowników i synchronizacja danych" - contains -> "Rejestracja i uwierzytelnianie użytkownika"
+    "Konta użytkowników i synchronizacja danych" - contains -> "Powiązanie danych z kontem użytkownika"
+    "Konta użytkowników i synchronizacja danych" - contains -> "Synchronizacja lokalnych danych z Supabase"
+    "Konta użytkowników i synchronizacja danych" - contains -> "Pobieranie danych na innym urządzeniu"
+    "Konta użytkowników i synchronizacja danych" - contains -> "Rejestrowanie serii bez połączenia internetowego"

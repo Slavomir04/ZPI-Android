@@ -1,0 +1,35 @@
+requirementDiagram
+    direction LR
+    %% Nazwy wymagań są ich tytułami, pole text zawiera opis.
+    %% Identyfikatory odsyłają do ostatecznej specyfikacji GIMU.
+
+    requirement "Wymagania niefunkcjonalne systemu GIMU" {
+        id: "NF"
+        text: "System spełnia wymagania dotyczące wydajności, dokładności pomiarów, niezawodności, kompatybilności oprogramowania oraz bezpieczeństwa danych."
+    }
+
+    requirement "Wydajność i dokładność pomiarów" {
+        id: "NF1-NF8"
+        text: "Wymagania określają częstotliwość próbkowania, skuteczność transmisji danych, dokładność synchronizacji i pomiaru pauz, czasy reakcji aplikacji oraz oszczędność energii."
+    }
+
+    requirement "Niezawodność i integralność danych" {
+        id: "NF9-NF12"
+        text: "Wymagania określają zachowanie aplikacji przy utracie Bluetooth i internetu oraz ochronę danych lokalnych i ich spójność podczas synchronizacji z Supabase."
+    }
+
+    requirement "Kompatybilność i utrzymywalność" {
+        id: "NF13-NF14"
+        text: "Wymagania określają minimalną wersję systemu Android oraz podział aplikacji na niezależne, możliwe do rozwijania i testowania moduły."
+    }
+
+    requirement "Bezpieczeństwo" {
+        id: "NF15-NF16"
+        text: "Wymagania dotyczą kontroli uprawnień dostępu do danych użytkownika przechowywanych w Supabase oraz szyfrowania komunikacji pomiędzy aplikacją i usługami zdalnymi."
+    }
+
+    %% contains oznacza relację zawierania (słowo kluczowe Mermaid).
+    "Wymagania niefunkcjonalne systemu GIMU" - contains -> "Wydajność i dokładność pomiarów"
+    "Wymagania niefunkcjonalne systemu GIMU" - contains -> "Niezawodność i integralność danych"
+    "Wymagania niefunkcjonalne systemu GIMU" - contains -> "Kompatybilność i utrzymywalność"
+    "Wymagania niefunkcjonalne systemu GIMU" - contains -> "Bezpieczeństwo"

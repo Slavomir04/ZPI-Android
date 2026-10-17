@@ -1,0 +1,59 @@
+requirementDiagram
+    direction TB
+    %% Pełne polskie tytuły i opisy wymagań.
+    %% Pola oceny ryzyka i metody weryfikacji pominięto celowo.
+
+    requirement "Wydajność i dokładność pomiarów" {
+        id: "NF1-NF8"
+        text: "Wymagania określają częstotliwość próbkowania, skuteczność transmisji danych, dokładność synchronizacji i pomiaru pauz, czasy reakcji aplikacji oraz oszczędność energii."
+    }
+
+    performanceRequirement "Próbkowanie czujników z częstotliwością 100 Hz" {
+        id: "NF1"
+        text: "Moduły pomiarowe zapewniają próbkowanie danych z czujników IMU z częstotliwością co najmniej 100 Hz dla każdego aktywnego modułu oraz przekazywanie zarejestrowanych próbek do aplikacji mobilnej."
+    }
+
+    performanceRequirement "Skuteczność transmisji danych pomiarowych" {
+        id: "NF2"
+        text: "System zapewnia skuteczne przesłanie do aplikacji mobilnej co najmniej 95% próbek zarejestrowanych przez każdy moduł pomiarowy w określonych warunkach testowych."
+    }
+
+    performanceRequirement "Dokładność synchronizacji czasowej" {
+        id: "NF3"
+        text: "System zapewnia synchronizację czasową danych pochodzących z różnych modułów pomiarowych z błędem nieprzekraczającym 50 ms."
+    }
+
+    performanceRequirement "Dokładność pomiaru czasu pauz" {
+        id: "NF4"
+        text: "System wyznacza czas trwania pauz podczas wykonywania serii ćwiczenia z błędem względnym nieprzekraczającym 5% względem wartości referencyjnej dla pauz dłuższych niż 2 sekundy."
+    }
+
+    performanceRequirement "Czas generowania raportu serii" {
+        id: "NF5"
+        text: "System generuje raport z analizy zarejestrowanej serii ćwiczenia w czasie nieprzekraczającym 10 sekund od jej zakończenia."
+    }
+
+    performanceRequirement "Responsywność interfejsu aplikacji" {
+        id: "NF6"
+        text: "Aplikacja zachowuje responsywność interfejsu podczas jednoczesnego odbierania i zapisywania danych z co najmniej dwóch modułów pomiarowych, umożliwiając obsługę podstawowych funkcji sterowania serią bez opóźnień przekraczających 1 sekundę."
+    }
+
+    performanceRequirement "Opóźnienie podglądu w czasie rzeczywistym" {
+        id: "NF7"
+        text: "Aplikacja zapewnia aktualizację podglądu wybranych parametrów ruchu w czasie rzeczywistym, z opóźnieniem nieprzekraczającym 200 ms od wykonania pomiaru stanowiącego podstawę prezentowanych informacji."
+    }
+
+    performanceRequirement "Ograniczenie poboru energii w trybie uśpienia" {
+        id: "NF8"
+        text: "Pobór energii przez moduły pomiarowe w trybie uśpienia jest niższy niż podczas aktywnego wykonywania pomiarów."
+    }
+
+    %% Hierarchia wymagań: kategoria zawiera wymagania szczegółowe.
+    "Wydajność i dokładność pomiarów" - contains -> "Próbkowanie czujników z częstotliwością 100 Hz"
+    "Wydajność i dokładność pomiarów" - contains -> "Skuteczność transmisji danych pomiarowych"
+    "Wydajność i dokładność pomiarów" - contains -> "Dokładność synchronizacji czasowej"
+    "Wydajność i dokładność pomiarów" - contains -> "Dokładność pomiaru czasu pauz"
+    "Wydajność i dokładność pomiarów" - contains -> "Czas generowania raportu serii"
+    "Wydajność i dokładność pomiarów" - contains -> "Responsywność interfejsu aplikacji"
+    "Wydajność i dokładność pomiarów" - contains -> "Opóźnienie podglądu w czasie rzeczywistym"
+    "Wydajność i dokładność pomiarów" - contains -> "Ograniczenie poboru energii w trybie uśpienia"
