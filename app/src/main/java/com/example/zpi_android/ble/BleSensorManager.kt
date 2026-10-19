@@ -33,43 +33,118 @@ enum class DeviceConnectionState
     DEVICE_STATE_DISCONNECTING,
 }
 
+data class DeviceInfo(
+    val id: String,
+    val name: String? = null
+)
+
+data class ImuData(
+    val deviceId: String,
+    val controllerTimestampUs: Long,
+    val receptionTimestampUs: Long,
+    val refreshHz: Int,
+    val accelX: Short,
+    val accelY: Short,
+    val accelZ: Short,
+    val gyroX: Short,
+    val gyroY: Short,
+    val gyroZ: Short
+)
+
 @SuppressLint("MissingPermission")
-class BleSensorManager(private var context: Context)
+class BleSensorManager(private var context: Context) : IDeviceManager
 {
+    val SERVICE_UUID:   UUID =  UUID.fromString("7A200000-2A1B-4C3D-8E5F-123456789ABC");
+    val DATA_UUID:      UUID =  UUID.fromString("7A200001-2A1B-4C3D-8E5F-123456789ABC");
+    val RATE_UUID:      UUID =  UUID.fromString("7A200002-2A1B-4C3D-8E5F-123456789ABC");
+    val CCCD_UUID:      UUID =  UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
+
     private var bluetoothManager: BluetoothManager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
 
-    private var bluetoothAdapter:  BluetoothAdapter = bluetoothManager.adapter
-    private var scanner: BluetoothLeScanner = bluetoothAdapter.bluetoothLeScanner
+    private var bluetoothAdapter: BluetoothAdapter = bluetoothManager.adapter
+    private var scanner: BluetoothLeScanner? = bluetoothAdapter.bluetoothLeScanner
+
     private var activeConnections: HashMap<String, BluetoothGatt> = HashMap()
     private var connectionsStatesMap: HashMap<String, DeviceConnectionState> = HashMap()
+    private var availableDevicesMap: HashMap<String, DeviceInfo> = HashMap()
+
+    private var _availableDevicesFlow: MutableSharedFlow<HashMap<String, DeviceInfo>> = MutableSharedFlow(replay = 1)
+    override val availableDevicesFlow: SharedFlow<HashMap<String, DeviceInfo>> = _availableDevicesFlow.asSharedFlow()
+
+    private var _connectionStatesFlow: MutableSharedFlow<HashMap<String, DeviceConnectionState>> = MutableSharedFlow(replay = 1)
+    override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> = _connectionStatesFlow.asSharedFlow()
+
+    private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 64)
+    override val imuDataFlow: SharedFlow<ImuData> = _imuDataFlow.asSharedFlow()
 
     var maxDeviceCount = 2
     var deviceCount = 0
 
-    private fun connect(device: BluetoothDevice)
+    override fun connect(deviceId: String)
     {
+        if(this.activeConnections.containsKey(deviceId) || this.deviceCount >= this.maxDeviceCount)
+        {
+            return
+        }
+
+        var device: BluetoothDevice = this.bluetoothAdapter.getRemoteDevice(deviceId)
+        
+        this.connectionsStatesMap.put(deviceId, DeviceConnectionState.DEVICE_STATE_CONNECTING)
+        this._connectionStatesFlow.tryEmit(this.connectionsStatesMap)
+
         /*NOTE(bartek):
          * podajemy nasz gattCallback czyli ten obiekt w ktorym nadpisujemy onConnectionStateChanged
          * i inne. */
-        var address: String = device.address
         var gatt: BluetoothGatt = device.connectGatt(context, false, this.gattCallback)
-
-        this.activeConnections.put(address, gatt)
+        this.activeConnections.put(deviceId, gatt)
+        this.deviceCount = this.activeConnections.size
         /**/
+    }
+
+    override fun disconnect(deviceId: String)
+    {
+        var gatt: BluetoothGatt? = this.activeConnections.get(deviceId)
+        if(gatt != null)
+        {
+            this.connectionsStatesMap.put(deviceId, DeviceConnectionState.DEVICE_STATE_DISCONNECTING)
+            this._connectionStatesFlow.tryEmit(this.connectionsStatesMap)
+            gatt.disconnect()
+        }
     }
 
     /*NOTE(bartek):
      * gdy to wywolamy to tez dostaniemy callback onConnectionStateChanged z informacja
      * ze sie rozlaczylo, dlatego poza gatt.disconnect() nie musimy robic nic innego */
-    private fun disconnectAll()
+    override fun disconnectAll()
     {
         for((address, gatt) in this.activeConnections)
         {
             var tempGatt: BluetoothGatt? = gatt
             if(tempGatt != null)
             {
+                this.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_DISCONNECTING)
                 tempGatt.disconnect()
+            }
+        }
+        this._connectionStatesFlow.tryEmit(this.connectionsStatesMap)
+    }
+
+    override fun setRefreshRate(deviceId: String, hz: Byte)
+    {
+        var gatt: BluetoothGatt? = this.activeConnections.get(deviceId)
+        if(gatt != null)
+        {
+            var service: BluetoothGattService? = gatt.getService(SERVICE_UUID)
+            if(service != null)
+            {
+                var rateCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(RATE_UUID)
+                if(rateCharacteristic != null)
+                {
+                    var packet: ByteArray = byteArrayOf(hz)
+                    rateCharacteristic.value = packet
+                    gatt.writeCharacteristic(rateCharacteristic)
+                }
             }
         }
     }
@@ -82,16 +157,22 @@ class BleSensorManager(private var context: Context)
          * w connectGatt() */
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int)
         {
+            var address: String = gatt.device.address
+
             if(newState == BluetoothProfile.STATE_CONNECTED)
             {
+                this@BleSensorManager.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_CONNECTED)
+                this@BleSensorManager._connectionStatesFlow.tryEmit(this@BleSensorManager.connectionsStatesMap)
                 gatt.discoverServices()
             }
             else if(newState == BluetoothProfile.STATE_DISCONNECTED)
             {
-                var address: String = gatt.device.address
                 gatt.close()
                 this@BleSensorManager.activeConnections.remove(address)
                 this@BleSensorManager.deviceCount = this@BleSensorManager.activeConnections.size
+                
+                this@BleSensorManager.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_DISCONNECTED)
+                this@BleSensorManager._connectionStatesFlow.tryEmit(this@BleSensorManager.connectionsStatesMap)
             }
             return
         }
