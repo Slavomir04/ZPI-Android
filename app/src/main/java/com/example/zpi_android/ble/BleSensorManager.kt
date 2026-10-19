@@ -35,7 +35,7 @@ class BleSensorManager(private var context: Context)
     private var activeConnections: HashMap<String, BluetoothGatt> = HashMap()
     private var connectionsStatesMap: HashMap<String, DeviceConnectionState> = HashMap()
 
-    var maxDeviceCount = 0
+    var maxDeviceCount = 2
     var deviceCount = 0
 
     private fun connect(device: BluetoothDevice)
@@ -167,10 +167,10 @@ class BleSensorManager(private var context: Context)
                 }
             }
 
-            this@BleSensorManager.deviceCount = this@BleSensorManager.activeConnnections.size
+            this@BleSensorManager.deviceCount = this@BleSensorManager.activeConnections.size
             if(this@BleSensorManager.deviceCount >= this@BleSensorManager.maxDeviceCount)
             {
-                this@BleSensorManager.scanner.stopScan(this@BleSensorManager.stopScanning())
+                this@BleSensorManager.stopScanning()
             }
         }
     }
