@@ -144,7 +144,7 @@ class BleSensorManager(private var context: Context)
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray)
         {
-            this@BleSensorManager.sendBytesToC(value)
+
             return
         }
         /**/
