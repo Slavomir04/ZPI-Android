@@ -1,0 +1,72 @@
+erDiagram
+    %% Schemat ER PostgreSQL zgodny z baza.sql.
+    %% Tabele aplikacji naleza do schematu app.
+    %% auth.users to zewnetrzna tabela Supabase Auth; pokazano tylko jej PK.
+    %% UUID to natywny, 128-bitowy typ PostgreSQL dla identyfikatorow i FK.
+    %% PK = klucz glowny, FK = klucz obcy, UK = klucz unikalny.
+    %% Para id_exercise_template i id_device w EXERCISE_TEMPLATE_DEVICE jest unikalna.
+    %% JSON to natywny typ PostgreSQL; czas to milisekundy Unix epoch (UTC).
+    %% DEVICE opisuje klase/model urzadzenia i wersje jego firmware.
+    %% Relacja N:N jest odwzorowana przez EXERCISE_TEMPLATE_DEVICE.
+
+    "auth.users" {
+        UUID id PK "NOT NULL; managed by Supabase Auth"
+    }
+
+    "app.DEVICE" {
+        UUID id PK "NOT NULL"
+        TEXT name "NOT NULL; device class/model, e.g. Duperino2"
+        TEXT firmware_version "NOT NULL; e.g. 2.137v"
+        BIGINT deleted_at "NULL; soft delete; epoch ms UTC"
+    }
+
+    "app.EXERCISE_TEMPLATE" {
+        UUID id PK "NOT NULL"
+        UUID user_id FK "NULL; shared template when NULL"
+        TEXT name "NOT NULL"
+        TEXT description "NULL"
+        INTEGER min_app_version "NULL; Android versionCode"
+        JSON sequence_json "NOT NULL; default []"
+        BIGINT created_at "NOT NULL; epoch ms UTC"
+        BIGINT updated_at "NOT NULL; epoch ms UTC"
+        BIGINT deleted_at "NULL; soft delete; epoch ms UTC"
+    }
+
+    "app.EXERCISE_TEMPLATE_DEVICE" {
+        UUID id PK "NOT NULL; DEFAULT gen_random_uuid()"
+        UUID id_exercise_template FK, UK "NOT NULL; composite UK"
+        UUID id_device FK, UK "NOT NULL; composite UK"
+    }
+
+    "app.EXERCISE" {
+        UUID id PK "NOT NULL"
+        UUID user_id FK "NOT NULL"
+        UUID template_id FK "NOT NULL"
+        TEXT name_snapshot "NOT NULL"
+        TEXT description "NULL"
+        BIGINT started_at "NOT NULL; epoch ms UTC"
+        BIGINT ended_at "NULL; >= started_at; epoch ms UTC"
+        TEXT status "NOT NULL"
+        BIGINT created_at "NOT NULL; epoch ms UTC"
+        BIGINT updated_at "NOT NULL; epoch ms UTC"
+        BIGINT deleted_at "NULL; soft delete; epoch ms UTC"
+    }
+
+    "app.DATA" {
+        UUID id PK "NOT NULL"
+        UUID exercise_id FK, UK "NOT NULL"
+        JSON imu_samples "NOT NULL"
+        JSON chart_settings "NULL"
+        BIGINT created_at "NOT NULL; epoch ms UTC"
+        BIGINT updated_at "NOT NULL; epoch ms UTC"
+    }
+
+    %% || = dokladnie jeden; o{ = zero lub wiele; o| = zero lub jeden.
+    %% .. = FK poza PK dziecka; -- = FK jest czescia PK dziecka.
+    %% Wszystkie ponizsze FK maja ON DELETE CASCADE.
+    "auth.users" |o..o{ "app.EXERCISE_TEMPLATE" : owns
+    "auth.users" |o..o{ "app.EXERCISE" : owns
+    "app.EXERCISE_TEMPLATE" ||..o{ "app.EXERCISE_TEMPLATE_DEVICE" : requires
+    "app.DEVICE" ||..o{ "app.EXERCISE_TEMPLATE_DEVICE" : required_by
+    "app.EXERCISE_TEMPLATE" ||..o{ "app.EXERCISE" : executed_as
+    "app.EXERCISE" ||..o| "app.DATA" : has_data

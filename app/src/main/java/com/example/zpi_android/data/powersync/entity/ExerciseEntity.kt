@@ -1,0 +1,55 @@
+package com.example.zpi_android.data.powersync.entity
+
+import com.powersync.db.SqlCursor
+import com.powersync.db.getLong
+import com.powersync.db.getLongOptional
+import com.powersync.db.getString
+import com.powersync.db.getStringOptional
+
+data class ExerciseEntity(
+    val id: String,
+    val userId: String,
+    val templateId: String,
+    val nameSnapshot: String,
+    val description: String?,
+    val startedAt: Long,
+    val endedAt: Long?,
+    val status: String,
+    val createdAt: Long,
+    val updatedAt: Long,
+    val deletedAt: Long?,
+) {
+    companion object : PowerSyncEntityDefinition {
+        override val tableName: String = "EXERCISE"
+
+        override val columns: List<EntityColumn> = listOf(
+            EntityColumns.text("user_id"),
+            EntityColumns.text("template_id"),
+            EntityColumns.text("name_snapshot"),
+            EntityColumns.text("description"),
+            EntityColumns.integer("started_at"),
+            EntityColumns.integer("ended_at"),
+            EntityColumns.text("status"),
+            EntityColumns.integer("created_at"),
+            EntityColumns.integer("updated_at"),
+            EntityColumns.integer("deleted_at"),
+        )
+
+        override val uploadEnabled: Boolean = true
+
+        @JvmStatic
+        fun SqlCursor.toExerciseEntity(): ExerciseEntity = ExerciseEntity(
+            id = getString("id"),
+            userId = getString("user_id"),
+            templateId = getString("template_id"),
+            nameSnapshot = getString("name_snapshot"),
+            description = getStringOptional("description"),
+            startedAt = getLong("started_at"),
+            endedAt = getLongOptional("ended_at"),
+            status = getString("status"),
+            createdAt = getLong("created_at"),
+            updatedAt = getLong("updated_at"),
+            deletedAt = getLongOptional("deleted_at"),
+        )
+    }
+}

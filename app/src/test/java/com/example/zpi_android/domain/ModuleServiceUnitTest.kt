@@ -2,6 +2,9 @@ package com.example.zpi_android.domain
 
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.Vector3
+import com.example.zpi_android.domain.module.IModule
+import com.example.zpi_android.domain.module.IModuleService
+import com.example.zpi_android.domain.module.ModuleService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -352,6 +355,54 @@ class ModuleServiceUnitTest {
         assertEquals(bufferCapacity, state.value)
     }
 
+    @Test
+    fun shouldNotifyObserversWhenModuleIsOverwritten() = runTest {
+        val source = MutableSharedFlow<ImuData>()
+        val service = createService(source)
+        val module1 = TestModule()
+        val state1 = service.registerModule({ module1 }, setOf("1"), "module1", Int::class)
+        val observedStates = mutableListOf<Int?>()
 
+        backgroundScope.launch {
+            state1.collect { observedStates.add(it) }
+        }
+        runCurrent()
+        assertEquals(listOf(0), observedStates)
 
+        source.emit(sample("1", packetCounter = 1))
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertEquals(listOf(0, 1), observedStates)
+
+        val module2 = TestModule()
+        val state2 = service.registerModule({ module2 }, setOf("1"), "module1", Int::class)
+        assertSame(state1, state2)
+        runCurrent()
+
+        assertEquals(listOf(0, 1, 0), observedStates)
+
+        source.emit(sample("1", packetCounter = 2))
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+
+        assertEquals(listOf(0, 1, 0, 1), observedStates)
+    }
+
+    @Test
+    fun shouldNotAllowOverwritingModuleWithDifferentStateType() = runTest {
+        val source = MutableSharedFlow<ImuData>()
+        val service = createService(source)
+        val module1 = TestModule()
+        service.registerModule({ module1 }, setOf("1"), "module1", Int::class)
+
+        val module2 = object : IModule<ImuData, String> {
+            override fun update(data: List<ImuData>): String = ""
+            override fun getState(): String = ""
+            override fun reset(): String = ""
+        }
+
+        expectException<IllegalArgumentException> {
+            service.registerModule({ module2 }, setOf("1"), "module1", String::class)
+        }
+    }
 }

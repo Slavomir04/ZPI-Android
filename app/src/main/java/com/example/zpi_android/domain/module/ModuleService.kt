@@ -1,4 +1,4 @@
-package com.example.zpi_android.domain
+package com.example.zpi_android.domain.module
 
 import com.example.zpi_android.data.ImuData
 import kotlinx.coroutines.CoroutineDispatcher
@@ -17,6 +17,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.HashMap
 import java.util.PriorityQueue
+import kotlin.collections.iterator
 import kotlin.reflect.KClass
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
@@ -120,9 +121,20 @@ class ModuleService (
         identifier: String,
         stateType: KClass<State>,
     ): StateFlow<State?> {
-
-        val holder = ModuleHolder(moduleBuilder(), routes, stateType)
+        val newModule = moduleBuilder()
         mutexModuleHolders.withLock {
+            val existing = moduleHolders[identifier]
+            if (existing != null) {
+                if (existing.stateType != stateType) {
+                    throw IllegalArgumentException("Overwriting module with different state type is prohibited")
+                }
+                @Suppress("UNCHECKED_CAST")
+                val typedHolder = existing as ModuleHolder<State>
+                typedHolder.overrideModule(newModule, routes)
+                return typedHolder.state
+            }
+
+            val holder = ModuleHolder(newModule, routes, stateType)
             moduleHolders[identifier] = holder
             return holder.state
         }
@@ -188,8 +200,8 @@ class ModuleService (
     }
 
     data class ModuleHolder<State : Any>(
-        private val module : IModule<ImuData, State>,
-        val routes: Set<String>,
+        private var module : IModule<ImuData, State>,
+        var routes: Set<String>,
         val stateType: KClass<State>,
     ){
         private var _state : MutableStateFlow<State> = MutableStateFlow(module.getState())
@@ -206,6 +218,12 @@ class ModuleService (
 
         fun updateModule(data:List<ImuData>){
             _state.value = module.update(data)
+        }
+
+        fun overrideModule(module: IModule<ImuData, State>, routes: Set<String>){
+            this.module = module
+            this.routes = routes
+            _state.value = module.getState()
         }
     }
 }

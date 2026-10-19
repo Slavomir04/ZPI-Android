@@ -1,4 +1,4 @@
-package com.example.zpi_android.domain
+package com.example.zpi_android.domain.module
 
 import com.example.zpi_android.data.ImuData
 import kotlinx.coroutines.flow.StateFlow

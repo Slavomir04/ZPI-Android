@@ -6,6 +6,10 @@ build/
 # Local configuration file (sdk path, etc)
 local.properties
 
+# Local environment configuration
+.env
+.env.*
+
 # Log/OS Files
 *.log
 

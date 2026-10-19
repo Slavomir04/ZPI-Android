@@ -1,12 +1,15 @@
 package com.example.zpi_android.data
 
-data class Vector3(
+import kotlinx.serialization.Serializable
 
+@Serializable
+data class Vector3(
     val x: Float,
     val y: Float,
     val z: Float,
 )
 
+@Serializable
 data class ImuData(
     val deviceId: String,
     val deviceTimestampMicros: Long,
