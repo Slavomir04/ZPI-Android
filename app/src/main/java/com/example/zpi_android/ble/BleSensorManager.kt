@@ -12,8 +12,17 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothProfile
 import android.bluetooth.le.BluetoothLeScanner
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
+import android.bluetooth.le.ScanSettings
 import android.content.Context
+import android.os.ParcelUuid
+import android.os.SystemClock
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.UUID
 
 enum class DeviceConnectionState
@@ -94,23 +103,18 @@ class BleSensorManager(private var context: Context)
         {
             if(status == BluetoothGatt.GATT_SUCCESS)
             {
-                var serviceUuid: UUID = UUID.fromString("7A200000-2A1B-4C3D-8E5F-123456789ABC")
-                var dataUuid: UUID = UUID.fromString("7A200001-2A1B-4C3D-8E5F-123456789ABC")
-                var rateUuid: UUID = UUID.fromString("7A200002-2A1B-4C3D-8E5F-123456789ABC")
-                var cccdUuid: UUID = UUID.fromString("00002902-0000-1000-8000-00805f9b34fb")
-
-                var service: BluetoothGattService? = gatt.getService(serviceUuid)
+                var service: BluetoothGattService? = gatt.getService(SERVICE_UUID)
                 if(service != null)
                 {
-                    var dataCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(dataUuid)
-                    var rateCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(rateUuid)
+                    var dataCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(DATA_UUID)
+                    var rateCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(RATE_UUID)
 
                     if(dataCharacteristic != null)
                     {
                         /*NOTE(bartek): odpalamy nasluchiwanie po stronie telefonu */
                         gatt.setCharacteristicNotification(dataCharacteristic, true)
                         /**/
-                        var descriptor: BluetoothGattDescriptor? = dataCharacteristic.getDescriptor(cccdUuid)
+                        var descriptor: BluetoothGattDescriptor? = dataCharacteristic.getDescriptor(CCCD_UUID)
                         if(descriptor != null)
                         {
                             /*NOTE(bartek): informujemy czujniki ze od teraz nasluchujemy */
@@ -144,7 +148,35 @@ class BleSensorManager(private var context: Context)
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray)
         {
+            if(characteristic.uuid == DATA_UUID && value.size == 17)
+            {
+                var buffer: ByteBuffer = ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN)
 
+                var controllerTimestampUs: Long = buffer.int.toLong() and 0xFFFFFFFFL
+                var receptionTimestampUs: Long = SystemClock.elapsedRealtimeNanos() / 1000L
+                var refreshHz: Int = buffer.get().toInt() and 0xFF
+                var accelX: Short = buffer.short
+                var accelY: Short = buffer.short
+                var accelZ: Short = buffer.short
+                var gyroX: Short = buffer.short
+                var gyroY: Short = buffer.short
+                var gyroZ: Short = buffer.short
+
+                var parsedData: ImuData = ImuData(
+                    gatt.device.address,
+                    controllerTimestampUs,
+                    receptionTimestampUs,
+                    refreshHz,
+                    accelX,
+                    accelY,
+                    accelZ,
+                    gyroX,
+                    gyroY,
+                    gyroZ
+                )
+
+                this@BleSensorManager._imuDataFlow.tryEmit(parsedData)
+            }
             return
         }
         /**/
@@ -158,30 +190,39 @@ class BleSensorManager(private var context: Context)
             var deviceName: String? = device.name
             var macAddress: String = device.address
 
-            if(deviceName == "CZUJNIK")
+            if(!this@BleSensorManager.availableDevicesMap.containsKey(macAddress))
             {
-                if(!this@BleSensorManager.activeConnections.containsKey(macAddress) && 
-                    this@BleSensorManager.deviceCount < this@BleSensorManager.maxDeviceCount)
-                {
-                    this@BleSensorManager.connect(device)
-                }
-            }
-
-            this@BleSensorManager.deviceCount = this@BleSensorManager.activeConnections.size
-            if(this@BleSensorManager.deviceCount >= this@BleSensorManager.maxDeviceCount)
-            {
-                this@BleSensorManager.stopScanning()
+                var info: DeviceInfo = DeviceInfo(macAddress, deviceName)
+                this@BleSensorManager.availableDevicesMap.put(macAddress, info)
+                this@BleSensorManager._availableDevicesFlow.tryEmit(this@BleSensorManager.availableDevicesMap)
             }
         }
     }
 
-    fun startScanning()
+    override fun startScanning()
     {
-        this.scanner.startScan(this.scanCallback)
+        this.availableDevicesMap.clear()
+        this._availableDevicesFlow.tryEmit(this.availableDevicesMap)
+
+        /*NOTE(bartek): filtrujemy wyniki skanowania tylko na takie ktore maja nasze serviceUUID */
+        var serviceParcelUUID: ParcelUuid = ParcelUuid(SERVICE_UUID)
+        var filter: ScanFilter = ScanFilter.Builder()
+            .setServiceUuid(serviceParcelUUID)
+            .build()
+        /**/
+
+        var filters: ArrayList<ScanFilter> = ArrayList()
+        filters.add(filter)
+
+        var settings: ScanSettings = ScanSettings.Builder()
+            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .build()
+
+        this.scanner?.startScan(filters, settings, this.scanCallback)
     }
 
-    fun stopScanning()
+    override fun stopScanning()
     {
-        this.scanner.stopScan(this.scanCallback)
+        this.scanner?.stopScan(this.scanCallback)
     }
 }
