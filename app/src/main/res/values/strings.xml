@@ -8,8 +8,48 @@
     <string name="favorites_placeholder">Ekran ulubionych</string>
     <string name="favorites_open_exercise">Otwórz: %1$s</string>
     <string name="profile_placeholder">Ekran profilu</string>
-    <string name="squat_title">Przysiady</string>
-    <string name="squat_state">Stan: %1$s</string>
-    <string name="exercise_next">Dalej</string>
-    <string name="exercise_back">Powrót</string>
+    <!-- Main Screen destinations -->
+    <string name="nav_dashboard">Start</string>
+    <string name="nav_sensors">Czujniki</string>
+    <string name="nav_history">Historia</string>
+    <string name="nav_analysis">Analiza</string>
+
+    <!-- Dashboard screen -->
+    <string name="dashboard_greeting">Dobry day, %1$s!</string>
+    <string name="dashboard_subtitle">Najvazhnezhaya infarmatsia.</string>
+    <string name="system_ready">System ready</string>
+    <string name="symmetry_label">Symmetry</string>
+    <string name="active_sensors_label">Active sensors</string>
+    <string name="axis_deviation_label">Axis deviation</string>
+    <string name="training_volume_label">Training volume</string>
+    <string name="symmetry_improvement">+2.1% this week</string>
+    <string name="sensors_connected">Devices connected</string>
+    <string name="right_tilt">Right side tilt</string>
+    <string name="weekly_exercises">%1$s exercises this week</string>
+
+    <!-- Auth screens -->
+    <string name="auth_gimu_title">GIMU</string>
+    <string name="auth_gimu_subtitle">Motion Intelligence for Everyone</string>
+    <string name="auth_username_label">Username</string>
+    <string name="auth_password_label">Password</string>
+    <string name="auth_login_button">Login</string>
+    <string name="auth_no_account">Don\'t have an account?</string>
+    <string name="auth_register_link">Register</string>
+
+    <!-- Register screen -->
+    <string name="auth_join_gimu_title">Join GIMU</string>
+    <string name="auth_join_gimu_subtitle">Create your account to get started</string>
+    <string name="auth_fullname_label">Full Name</string>
+    <string name="auth_email_label">Email</string>
+    <string name="auth_register_button">Register</string>
+    <string name="auth_have_account">Already have an account?</string>
+    <string name="auth_login_link">Login</string>
+
+    <!-- Device Connection screen -->
+    <string name="device_connection_title">Device Connection</string>
+    <string name="device_scan">Scan Devices</string>
+    <string name="device_scanning">Scanning…</string>
+    <string name="device_connect">Connect</string>
+    <string name="device_disconnect">Disconnect</string>
+    <string name="device_connected">Connected Devices</string>
 </resources>

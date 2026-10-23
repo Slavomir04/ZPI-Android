@@ -1,6 +1,5 @@
 package com.example.zpi_android.ui.mainscreen
 
-import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import com.example.zpi_android.R
 import com.example.zpi_android.ui.common.AppDestination
@@ -8,21 +7,21 @@ import com.example.zpi_android.ui.common.AppDestination
 enum class MainScreenDestination(
     val route: String,
     @param:StringRes val labelRes: Int,
-    @param:DrawableRes val iconRes: Int,
 ) {
-    HOME(
-        "${AppDestination.MAINSCREEN.route}/home",
-        R.string.navigation_home,
-        R.drawable.ic_home,
+    DASHBOARD(
+        "${AppDestination.MAINSCREEN.route}/dashboard",
+        R.string.nav_dashboard,
     ),
-    FAVORITES(
-        "${AppDestination.MAINSCREEN.route}/favorites",
-        R.string.navigation_favorites,
-        R.drawable.ic_favorite,
+    SENSORS(
+        "${AppDestination.MAINSCREEN.route}/sensors",
+        R.string.nav_sensors,
     ),
-    PROFILE(
-        "${AppDestination.MAINSCREEN.route}/profile",
-        R.string.navigation_profile,
-        R.drawable.ic_account_box,
+    HISTORY(
+        "${AppDestination.MAINSCREEN.route}/history",
+        R.string.nav_history,
+    ),
+    ANALYSIS(
+        "${AppDestination.MAINSCREEN.route}/analysis",
+        R.string.nav_analysis,
     ),
 }
