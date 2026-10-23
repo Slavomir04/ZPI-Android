@@ -1,0 +1,154 @@
+package com.example.zpi_android.data.powersync.exercise.queries
+
+import com.example.zpi_android.data.powersync.entity.DataEntity
+import com.example.zpi_android.data.powersync.entity.DeviceEntity
+import com.example.zpi_android.data.powersync.entity.ExerciseEntity
+import com.example.zpi_android.data.powersync.entity.ExerciseEntity.Companion.toExerciseEntity
+import com.example.zpi_android.data.powersync.entity.ExerciseTemplateDeviceEntity
+import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
+import com.example.zpi_android.data.powersync.exercise.joinedDevice
+import com.example.zpi_android.data.powersync.exercise.toDomain
+import com.example.zpi_android.domain.device.Device
+import com.example.zpi_android.domain.exercise.Exercise
+import com.powersync.db.Queries
+import com.powersync.db.SqlCursor
+import com.powersync.db.getLong
+import com.powersync.db.getLongOptional
+import com.powersync.db.getString
+import com.powersync.db.getStringOptional
+import com.powersync.db.internal.ConnectionContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+
+internal object ExerciseQueries {
+    fun findEntityById(context: ConnectionContext, id: String): ExerciseEntity? = context.getOptional(
+        "SELECT * FROM ${ExerciseEntity.tableName} WHERE id = ?",
+        listOf(id),
+    ) { it.toExerciseEntity() }
+
+    suspend fun findById(queries: Queries, id: String, userId: String?): Exercise? = queries.getAll(
+        SELECT_BY_ID,
+        listOf(id, userId),
+        mapper = ::toRow,
+    ).toExercises().firstOrNull()
+
+    suspend fun findAll(queries: Queries, userId: String): List<Exercise> = queries.getAll(
+        SELECT_ALL,
+        listOf(userId),
+        mapper = ::toRow,
+    ).toExercises()
+
+    fun observeById(queries: Queries, id: String, userId: String): Flow<Exercise?> = queries.watch(
+        SELECT_BY_ID,
+        listOf(id, userId),
+        mapper = ::toRow,
+    ).map { it.toExercises().firstOrNull() }
+
+    fun observeAll(queries: Queries, userId: String): Flow<List<Exercise>> = queries.watch(
+        SELECT_ALL,
+        listOf(userId),
+        mapper = ::toRow,
+    ).map { it.toExercises() }
+
+    fun insert(context: ConnectionContext, entity: ExerciseEntity) {
+        context.execute(
+            """
+                INSERT INTO ${ExerciseEntity.tableName}
+                    (id, user_id, template_id, name_snapshot, description, started_at, ended_at,
+                        status, created_at, updated_at, deleted_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """.trimIndent(),
+            listOf(
+                entity.id, entity.userId, entity.templateId, entity.nameSnapshot, entity.description,
+                entity.startedAt, entity.endedAt, entity.status, entity.createdAt, entity.updatedAt, entity.deletedAt,
+            ),
+        )
+    }
+
+    fun update(context: ConnectionContext, entity: ExerciseEntity) {
+        context.execute(
+            """
+                UPDATE ${ExerciseEntity.tableName}
+                SET template_id = ?, name_snapshot = ?, description = ?, status = ?, ended_at = ?, created_at = ?, updated_at = ?
+                WHERE id = ?
+            """.trimIndent(),
+            listOf(
+                entity.templateId, entity.nameSnapshot, entity.description, entity.status, entity.endedAt,
+                entity.createdAt, entity.updatedAt, entity.id,
+            ),
+        )
+    }
+
+    fun deleteById(context: ConnectionContext, id: String) {
+        context.execute("DELETE FROM ${ExerciseEntity.tableName} WHERE id = ?", listOf(id))
+    }
+
+    private fun toRow(cursor: SqlCursor): ExerciseRow = with(cursor) {
+        ExerciseRow(
+            exercise = toExerciseEntity(),
+            template = ExerciseTemplateEntity(
+                id = getString("template_id"),
+                userId = getStringOptional("template_user_id"),
+                name = getString("template_name"),
+                description = getStringOptional("template_description"),
+                minAppVersion = getLongOptional("min_app_version")?.toInt(),
+                sequenceJson = getString("sequence_json"),
+                createdAt = getLong("template_created_at"),
+                updatedAt = getLong("template_updated_at"),
+                deletedAt = getLongOptional("template_deleted_at"),
+            ),
+            data = getStringOptional("data_id")?.let { dataId ->
+                DataEntity(
+                    id = dataId,
+                    exerciseId = getString("id"),
+                    imuSamples = getString("imu_samples"),
+                    chartSettings = getStringOptional("chart_settings"),
+                    createdAt = getLong("data_created_at"),
+                    updatedAt = getLong("data_updated_at"),
+                )
+            },
+            device = joinedDevice(),
+        )
+    }
+
+    private data class ExerciseRow(
+        val exercise: ExerciseEntity,
+        val template: ExerciseTemplateEntity,
+        val data: DataEntity?,
+        val device: Device?,
+    )
+
+    private fun List<ExerciseRow>.toExercises(): List<Exercise> = groupBy { it.exercise.id }.values.map { rows ->
+        val row = rows.first()
+        row.exercise.toDomain(
+            template = row.template.toDomain(requiredDevices = rows.mapNotNull { it.device }.distinctBy { it.id }),
+            data = row.data?.toDomain(),
+        )
+    }
+
+    private const val ACCESSIBLE = """
+        exercise.deleted_at IS NULL AND template.deleted_at IS NULL
+        AND exercise.user_id = ? AND template.user_id = exercise.user_id
+    """
+
+    private val SELECT_EXERCISES = """
+        SELECT exercise.*,
+            template.user_id AS template_user_id,
+            template.name AS template_name, template.description AS template_description,
+            template.min_app_version, template.sequence_json,
+            template.created_at AS template_created_at, template.updated_at AS template_updated_at,
+            template.deleted_at AS template_deleted_at,
+            data.id AS data_id, data.imu_samples, data.chart_settings,
+            data.created_at AS data_created_at, data.updated_at AS data_updated_at,
+            device.id AS device_id, device.name AS device_name, device.firmware_version AS device_firmware_version
+        FROM ${ExerciseEntity.tableName} AS exercise
+        INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
+        LEFT JOIN ${DataEntity.tableName} AS data ON data.exercise_id = exercise.id
+        LEFT JOIN ${ExerciseTemplateDeviceEntity.tableName} AS link ON link.id_exercise_template = template.id
+        LEFT JOIN ${DeviceEntity.tableName} AS device ON device.id = link.id_device AND device.deleted_at IS NULL
+    """.trimIndent()
+
+    private val SELECT_BY_ID = "$SELECT_EXERCISES WHERE exercise.id = ? AND $ACCESSIBLE ORDER BY device.id"
+    private val SELECT_ALL =
+        "$SELECT_EXERCISES WHERE $ACCESSIBLE ORDER BY exercise.started_at DESC, exercise.id, device.id"
+}
