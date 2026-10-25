@@ -2,12 +2,12 @@ package com.example.zpi_android.di
 
 import android.content.Context
 import com.example.zpi_android.BuildConfig
-import com.example.zpi_android.domain.auth.IAuthRepository
-import com.example.zpi_android.data.powersync.auth.SupabaseAuthRepository
 import com.example.zpi_android.data.powersync.PowerSyncSession
 import com.example.zpi_android.data.powersync.ZpiSchema
 import com.example.zpi_android.data.powersync.ZpiSupabaseConnector
+import com.example.zpi_android.data.powersync.auth.SupabaseAuthRepository
 import com.example.zpi_android.data.powersync.sync.PowerSyncRepository
+import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.sync.ISyncRepository
 import com.powersync.DatabaseDriverFactory
 import com.powersync.PowerSyncDatabase
@@ -28,10 +28,13 @@ import javax.inject.Singleton
 
 @Module
 @InstallIn(SingletonComponent::class)
-object DatabaseProvider {
+class DatabaseProvider {
+
     @Provides
     @Singleton
-    fun provideApplicationScope(): CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    fun provideApplicationScope(): CoroutineScope {
+        return CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    }
 
     @Provides
     @Singleton
@@ -47,13 +50,17 @@ object DatabaseProvider {
 
     @Provides
     @Singleton
-    fun provideDatabase(@ApplicationContext context: Context, scope: CoroutineScope): PowerSyncDatabase =
-        PowerSyncDatabase(
+    fun provideDatabase(
+        @ApplicationContext context: Context,
+        scope: CoroutineScope,
+    ): PowerSyncDatabase {
+        return PowerSyncDatabase(
             factory = DatabaseDriverFactory(context),
             schema = ZpiSchema,
             dbFilename = "zpi-powersync.db",
             scope = scope,
         )
+    }
 
     @Provides
     @Singleton
@@ -68,7 +75,9 @@ object DatabaseProvider {
         database: PowerSyncDatabase,
         connector: PowerSyncBackendConnector,
         @ApplicationContext context: Context,
-    ): PowerSyncSession = PowerSyncSession(database, connector, context)
+    ): PowerSyncSession {
+        return PowerSyncSession(database, connector, context)
+    }
 
     @Provides
     @Singleton
@@ -76,12 +85,16 @@ object DatabaseProvider {
         client: SupabaseClient,
         session: PowerSyncSession,
         scope: CoroutineScope,
-    ): IAuthRepository = SupabaseAuthRepository(client, session, scope)
+    ): IAuthRepository {
+        return SupabaseAuthRepository(client, session, scope)
+    }
 
     @Provides
     @Singleton
     fun provideSyncRepository(
         database: PowerSyncDatabase,
         scope: CoroutineScope,
-    ): ISyncRepository = PowerSyncRepository(database, scope)
+    ): ISyncRepository {
+        return PowerSyncRepository(database, scope)
+    }
 }

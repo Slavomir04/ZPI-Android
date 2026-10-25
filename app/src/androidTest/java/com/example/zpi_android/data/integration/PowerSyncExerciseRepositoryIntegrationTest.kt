@@ -2,7 +2,6 @@ package com.example.zpi_android.data.integration
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.zpi_android.data.ImuData
-import com.example.zpi_android.data.Vector3
 import com.example.zpi_android.domain.exercise.ChartSettings
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
@@ -385,20 +384,24 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
 
     private fun sampleData(): ExerciseData = ExerciseData(
         imuSamples = listOf(
-            sample(1, Vector3(1.25f, -2.5f, 9.81f)),
-            sample(2, Vector3(-0.5f, 0f, 9.75f)),
+            sample(1, 125, -250, 981),
+            sample(2, -50, 0, 975),
         ),
         chartSettings = ChartSettings("Time", "Acceleration"),
         createdAt = now(),
     )
 
-    private fun sample(counter: Long, acceleration: Vector3): ImuData = ImuData(
+    private fun sample(sampleIndex: Long, accelX: Short, accelY: Short, accelZ: Short): ImuData = ImuData(
         deviceId = "sensor-left",
-        deviceTimestampMicros = counter * 1_000,
-        receivedTimestampMicros = counter * 1_000 + 50,
-        packetCounter = counter,
-        accelerationMetersPerSecondSquared = acceleration,
-        angularVelocityRadiansPerSecond = Vector3(0.25f, -0.5f, 1f),
+        controllerTimestampUs = sampleIndex * 1_000,
+        receptionTimestampUs = sampleIndex * 1_000 + 50,
+        refreshHz = 1_000,
+        accelX = accelX,
+        accelY = accelY,
+        accelZ = accelZ,
+        gyroX = 25,
+        gyroY = -50,
+        gyroZ = 100,
     )
 
     private fun now(): Instant = Instant.fromEpochMilliseconds(Clock.System.now().toEpochMilliseconds())

@@ -17,11 +17,10 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.UUID
-import javax.inject.Inject
 import kotlin.time.Clock
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class PowerSyncExerciseRepository @Inject constructor(
+class PowerSyncExerciseRepository(
     private val database: PowerSyncDatabase,
     private val auth: IAuthRepository,
 ) : IExerciseRepository {

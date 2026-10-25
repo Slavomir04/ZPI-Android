@@ -27,6 +27,11 @@ interface IModuleService {
     suspend fun deregisterModule(identifier: String)
 
     /**
+     * Check if module is registered
+     */
+    suspend fun contains(identifier: String): Boolean
+
+    /**
      * Apply modifier to module
      */
     suspend fun <State : Any> modifyModule(

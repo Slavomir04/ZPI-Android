@@ -152,6 +152,12 @@ class ModuleService (
         }
     }
 
+    override suspend fun contains(identifier: String): Boolean {
+        mutexModuleHolders.withLock {
+            return moduleHolders.contains(identifier)
+        }
+    }
+
 
     override suspend fun <State : Any> getModuleState(
         identifier: String,
