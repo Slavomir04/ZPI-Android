@@ -2,7 +2,6 @@ package com.example.zpi_android.data.powersync
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.zpi_android.data.ImuData
-import com.example.zpi_android.data.Vector3
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseTemplateRepository
@@ -142,9 +141,19 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(listOf(initial), all.next())
         assertEquals(initial, selected.next())
 
-        val zero = Vector3(0f, 0f, 0f)
         val updated = initial.copy(data = ExerciseData(
-            imuSamples = listOf(ImuData("device", 1, 2, 3, zero, zero)),
+            imuSamples = listOf(ImuData(
+                deviceId = "device",
+                controllerTimestampUs = 1,
+                receptionTimestampUs = 2,
+                refreshHz = 60,
+                accelX = 0,
+                accelY = 0,
+                accelZ = 0,
+                gyroX = 0,
+                gyroY = 0,
+                gyroZ = 0,
+            )),
             chartSettings = ChartSettings("Time", "Acceleration"),
             createdAt = timestamp,
         ))

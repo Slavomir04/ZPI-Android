@@ -1,7 +1,6 @@
 package com.example.zpi_android.domain
 
 import com.example.zpi_android.data.ImuData
-import com.example.zpi_android.data.Vector3
 import com.example.zpi_android.domain.module.IModule
 import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.ModuleService
@@ -31,22 +30,25 @@ private fun TestScope.createService(
 ): IModuleService = ModuleService(
     source = source,
     scope = scope,
-    comparator = compareBy { it.deviceTimestampMicros },
+    comparator = compareBy { it.controllerTimestampUs },
     updateFrequency = updateFrequency,
     dispatcher = StandardTestDispatcher(testScheduler),
     timeSource = testScheduler.timeSource,
     bufferCapacity = bufferCapacity
 )
 
-private fun sample(deviceId: String, packetCounter: Long = 1): ImuData {
-    val zero = Vector3(0f, 0f, 0f)
+private fun sample(deviceId: String, controllerTimestampUs: Long = 1): ImuData {
     return ImuData(
         deviceId = deviceId,
-        deviceTimestampMicros = packetCounter,
-        receivedTimestampMicros = packetCounter,
-        packetCounter = packetCounter,
-        accelerationMetersPerSecondSquared = zero,
-        angularVelocityRadiansPerSecond = zero,
+        controllerTimestampUs = controllerTimestampUs,
+        receptionTimestampUs = controllerTimestampUs,
+        refreshHz = 60,
+        accelX = 0,
+        accelY = 0,
+        accelZ = 0,
+        gyroX = 0,
+        gyroY = 0,
+        gyroZ = 0,
     )
 }
 
@@ -122,8 +124,8 @@ class ModuleServiceUnitTest {
         runCurrent()
         assertEquals(0, state.value)
 
-        source.emit(sample("1", packetCounter = 1))
-        source.emit(sample("1", packetCounter = 2))
+        source.emit(sample("1", controllerTimestampUs = 1))
+        source.emit(sample("1", controllerTimestampUs = 2))
         advanceTimeBy(100.milliseconds)
         runCurrent()
 
@@ -168,13 +170,13 @@ class ModuleServiceUnitTest {
 
         assertEquals(listOf(0), observedStates)
 
-        source.emit(sample("1", packetCounter = 1))
+        source.emit(sample("1", controllerTimestampUs = 1))
         advanceTimeBy(100.milliseconds)
         runCurrent()
 
         assertEquals(listOf(0, 1), observedStates)
 
-        source.emit(sample("1", packetCounter = 2))
+        source.emit(sample("1", controllerTimestampUs = 2))
         advanceTimeBy(100.milliseconds)
         runCurrent()
 
@@ -207,7 +209,7 @@ class ModuleServiceUnitTest {
 
         service.modifyModule("module1", Int::class) {
             assertSame(module1, it)
-            it.update(listOf(sample("1"), sample("1", packetCounter = 2)))
+            it.update(listOf(sample("1"), sample("1", controllerTimestampUs = 2)))
         }
         assertEquals(2, state1.value)
         assertEquals(0, state2.value)
@@ -219,7 +221,7 @@ class ModuleServiceUnitTest {
             service.getModuleState("module1", Int::class)
         }
 
-        source.emit(sample("1", packetCounter = 3))
+        source.emit(sample("1", controllerTimestampUs = 3))
         advanceTimeBy(100.milliseconds)
         runCurrent()
 
@@ -249,7 +251,7 @@ class ModuleServiceUnitTest {
         assertTrue(ownerJob.isActive)
         assertEquals(0, source.subscriptionCount.value)
 
-        source.emit(sample("1", packetCounter = 2))
+        source.emit(sample("1", controllerTimestampUs = 2))
         advanceTimeBy(500.milliseconds)
         runCurrent()
         assertEquals(updatesBeforeCancel, module.updateCount)
@@ -265,7 +267,7 @@ class ModuleServiceUnitTest {
         val updatesBeforeOwnerEnds = nextModule.updateCount
         assertEquals(0, source.subscriptionCount.value)
 
-        source.emit(sample("1", packetCounter = 3))
+        source.emit(sample("1", controllerTimestampUs = 3))
         advanceTimeBy(500.milliseconds)
         runCurrent()
         assertEquals(updatesBeforeOwnerEnds, nextModule.updateCount)
@@ -282,7 +284,7 @@ class ModuleServiceUnitTest {
         val initialUpdates = module.updateCount
 
         repeat(3) { iteration ->
-            source.emit(sample("1", packetCounter = iteration.toLong() + 1))
+            source.emit(sample("1", controllerTimestampUs = iteration.toLong() + 1))
 
             advanceTimeBy(499)
             runCurrent()
@@ -339,19 +341,19 @@ class ModuleServiceUnitTest {
         val state = service.registerModule({ module }, setOf("1"), "module", Int::class)
         runCurrent()
 
-        for (packetCounter in 1L..100L) {
-            source.emit(sample("1", packetCounter = packetCounter))
+        for (controllerTimestampUs in 1L..100L) {
+            source.emit(sample("1", controllerTimestampUs = controllerTimestampUs))
         }
 
-        source.emit(sample("1", packetCounter = 1))
+        source.emit(sample("1", controllerTimestampUs = 1))
         runCurrent()
         assertTrue(module.receivedData.isEmpty())
 
         advanceTimeBy(100.milliseconds)
         runCurrent()
 
-        val receivedPackets = module.receivedData.map { it.packetCounter }.sorted()
-        assertEquals(listOf(98L, 99L, 100L), receivedPackets)
+        val receivedTimestamps = module.receivedData.map { it.controllerTimestampUs }.sorted()
+        assertEquals(listOf(98L, 99L, 100L), receivedTimestamps)
         assertEquals(bufferCapacity, state.value)
     }
 
@@ -369,7 +371,7 @@ class ModuleServiceUnitTest {
         runCurrent()
         assertEquals(listOf(0), observedStates)
 
-        source.emit(sample("1", packetCounter = 1))
+        source.emit(sample("1", controllerTimestampUs = 1))
         advanceTimeBy(100.milliseconds)
         runCurrent()
         assertEquals(listOf(0, 1), observedStates)
@@ -381,7 +383,7 @@ class ModuleServiceUnitTest {
 
         assertEquals(listOf(0, 1, 0), observedStates)
 
-        source.emit(sample("1", packetCounter = 2))
+        source.emit(sample("1", controllerTimestampUs = 2))
         advanceTimeBy(100.milliseconds)
         runCurrent()
 

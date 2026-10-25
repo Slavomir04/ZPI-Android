@@ -11,11 +11,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import java.util.UUID
-import javax.inject.Inject
 import kotlin.time.ExperimentalTime
 
 @OptIn(ExperimentalTime::class, ExperimentalCoroutinesApi::class)
-class PowerSyncExerciseTemplateRepository @Inject constructor(
+class PowerSyncExerciseTemplateRepository(
     private val database: PowerSyncDatabase,
     private val auth: IAuthRepository,
 ) : IExerciseTemplateRepository {

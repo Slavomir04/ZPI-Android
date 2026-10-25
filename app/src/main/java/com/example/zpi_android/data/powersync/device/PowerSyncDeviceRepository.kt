@@ -6,9 +6,8 @@ import com.example.zpi_android.domain.device.IDeviceRepository
 import com.powersync.PowerSyncDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import javax.inject.Inject
 
-class PowerSyncDeviceRepository @Inject constructor(
+class PowerSyncDeviceRepository(
     private val database: PowerSyncDatabase,
 ) : IDeviceRepository {
     override suspend fun getAll(): List<Device> = DeviceQueries.findAll(database)
