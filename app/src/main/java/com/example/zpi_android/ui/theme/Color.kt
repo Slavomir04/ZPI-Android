@@ -13,3 +13,5 @@ val Slate200 = Color(0xFFCDD5E5)      // Primary text (on dark bg)
 
 val Cyan400 = Color(0xFF22D3EE)       // Cyan accent (buttons, headings)
 val Cyan300 = Color(0xFF38BFFF)       // Cyan light (icon lines)
+
+val Red400 = Color(0xFFF87171)        // Alerts: exceeded pause, errors, lost connection

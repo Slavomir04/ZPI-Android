@@ -3,6 +3,7 @@ package com.example.zpi_android.ui.auth
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -11,33 +12,73 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.ui.theme.*
 
+/**
+ * Po udanym logowaniu nie ma callbacku „onLoginSuccess” – przejście na dashboard
+ * robi AppNavigation, gdy repozytorium zgłosi zalogowanego użytkownika.
+ */
 @Composable
-fun LoginScreenRoute(onLoginSuccess: (String) -> Unit, onNavigateToRegister: () -> Unit, viewModel: LoginViewModel = hiltViewModel()) {
+fun LoginScreenRoute(onNavigateToRegister: () -> Unit, viewModel: LoginViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    LoginScreen(state, viewModel::onUsernameChange, viewModel::onPasswordChange,
-        { viewModel.onLoginClick(onLoginSuccess) }, onNavigateToRegister)
+    LoginScreen(
+        state = state,
+        onEmailChange = viewModel::onEmailChange,
+        onPasswordChange = viewModel::onPasswordChange,
+        onLogin = viewModel::onLoginClick,
+        onForgotPassword = viewModel::onForgotPasswordClick,
+        onRegister = onNavigateToRegister,
+    )
 }
 
 @Composable
 fun LoginScreen(
-    state: LoginUiState, onUsernameChange: (String) -> Unit, onPasswordChange: (String) -> Unit,
-    onLogin: () -> Unit, onRegister: () -> Unit,
+    state: LoginUiState,
+    onEmailChange: (String) -> Unit,
+    onPasswordChange: (String) -> Unit,
+    onLogin: () -> Unit,
+    onForgotPassword: () -> Unit,
+    onRegister: () -> Unit,
 ) = AuthPage(title = "GIMU", subtitle = "System analizy symetrii i biomechaniki ruchu") {
-    AppTextField("Nazwa użytkownika", state.username, onUsernameChange, "np. anna_nowak")
-    AppTextField("Hasło", state.password, onPasswordChange, "Wpisz hasło", password = true)
-    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
-    Button(onClick = onLogin, enabled = !state.isLoading && state.username.isNotBlank() && state.password.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+    AppTextField(
+        label = "Adres e-mail",
+        value = state.email,
+        onChange = onEmailChange,
+        placeholder = "np. anna@example.com",
+        keyboardType = KeyboardType.Email,
+    )
+    AppTextField(
+        label = "Hasło",
+        value = state.password,
+        onChange = onPasswordChange,
+        placeholder = "Wpisz hasło",
+        password = true,
+        imeAction = ImeAction.Done,
+    )
+    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, lineHeight = 16.sp) }
+    state.info?.let { Text(it, color = Cyan400, fontSize = 12.sp, lineHeight = 16.sp) }
+    Button(onClick = onLogin, enabled = state.canSubmit, modifier = Modifier.fillMaxWidth()) {
         if (state.isLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp) else Text("Zaloguj się")
     }
     TextButton(
+        onClick = onForgotPassword,
+        enabled = !state.isLoading,
+        modifier = Modifier.align(Alignment.CenterHorizontally),
+    ) {
+        Text("Nie pamiętasz hasła?", color = Slate400, fontSize = 13.sp)
+    }
+    TextButton(
         onClick = onRegister,
+        enabled = !state.isLoading,
         modifier = Modifier.align(Alignment.CenterHorizontally),
     ) {
         Text("Nie masz jeszcze konta? Zarejestruj się", color = Cyan400, fontSize = 13.sp)
@@ -68,12 +109,38 @@ internal fun AuthPage(title: String, subtitle: String, content: @Composable Colu
 }
 
 @Composable
-internal fun AppTextField(label: String, value: String, onChange: (String) -> Unit, placeholder: String, password: Boolean = false) {
+internal fun AppTextField(
+    label: String,
+    value: String,
+    onChange: (String) -> Unit,
+    placeholder: String,
+    password: Boolean = false,
+    keyboardType: KeyboardType = if (password) KeyboardType.Password else KeyboardType.Text,
+    imeAction: ImeAction = ImeAction.Next,
+) {
     Column {
         Text(label.uppercase(), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp, color = Slate400)
         Spacer(Modifier.height(7.dp))
-        OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), placeholder = { Text(placeholder) }, singleLine = true,
-            visualTransformation = if (password) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
-            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Cyan400, unfocusedBorderColor = Slate800, focusedTextColor = Slate200, unfocusedTextColor = Slate200, focusedContainerColor = Slate900, unfocusedContainerColor = Slate900))
+        OutlinedTextField(
+            value = value,
+            onValueChange = onChange,
+            modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text(placeholder) },
+            singleLine = true,
+            visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None,
+            keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction),
+            colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Cyan400, unfocusedBorderColor = Slate800, focusedTextColor = Slate200, unfocusedTextColor = Slate200, focusedContainerColor = Slate900, unfocusedContainerColor = Slate900),
+        )
+    }
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF020617, heightDp = 800)
+@Composable
+private fun LoginScreenPreview() {
+    ZpiandroidTheme {
+        LoginScreen(
+            state = LoginUiState(email = "anna@example.com", password = "secret", error = "Nieprawidłowy e-mail lub hasło."),
+            onEmailChange = {}, onPasswordChange = {}, onLogin = {}, onForgotPassword = {}, onRegister = {},
+        )
     }
 }

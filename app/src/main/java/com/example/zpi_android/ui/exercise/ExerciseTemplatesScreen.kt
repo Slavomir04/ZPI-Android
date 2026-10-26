@@ -2,168 +2,194 @@ package com.example.zpi_android.ui.exercise
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.SetStep
+import com.example.zpi_android.domain.exercise.TrackingSettingsStep
+import com.example.zpi_android.domain.exercise.TrainingPlan
+import com.example.zpi_android.domain.exercise.trainingPlan
+import com.example.zpi_android.ui.common.components.AppConfirmDialog
+import com.example.zpi_android.ui.common.components.AppPanel
+import com.example.zpi_android.ui.common.components.EmptyState
+import com.example.zpi_android.ui.common.components.InfoChip
+import com.example.zpi_android.ui.common.components.MenuTopBar
+import com.example.zpi_android.ui.common.components.PanelTitle
+import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.theme.*
+import kotlin.time.ExperimentalTime
+import kotlin.time.Instant
 
 @Composable
 fun ExerciseTemplatesRoute(
     onOpenMenu: () -> Unit,
+    onAddTemplate: () -> Unit,
+    onEditTemplate: (String) -> Unit,
+    onCopyTemplate: (String) -> Unit,
+    onStartExercise: (String) -> Unit,
     viewModel: ExerciseTemplatesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     ExerciseTemplatesScreen(
         state = state,
         onOpenMenu = onOpenMenu,
+        onAddTemplate = onAddTemplate,
         onSelect = viewModel::selectTemplate,
-        onEdit = viewModel::updateTemplate,
+        onEdit = onEditTemplate,
+        onCopy = onCopyTemplate,
         onDelete = viewModel::deleteTemplate,
+        onStart = onStartExercise,
+        onDismissError = viewModel::dismissError,
     )
 }
 
 @Composable
-@OptIn(ExperimentalMaterial3Api::class)
 fun ExerciseTemplatesScreen(
     state: ExerciseTemplatesUiState,
     onOpenMenu: () -> Unit,
+    onAddTemplate: () -> Unit,
     onSelect: (String) -> Unit,
-    onEdit: (String, String, String) -> Unit,
+    onEdit: (String) -> Unit,
+    onCopy: (String) -> Unit,
     onDelete: (String) -> Unit,
+    onStart: (String) -> Unit,
+    onDismissError: () -> Unit,
 ) {
-    var editedTemplate by remember { mutableStateOf<ExerciseTemplateUiModel?>(null) }
-    var deletedTemplate by remember { mutableStateOf<ExerciseTemplateUiModel?>(null) }
-    var showAddInformation by remember { mutableStateOf(false) }
-    var showStartInformation by remember { mutableStateOf(false) }
+    // Stan czysto wizualny (który dialog jest otwarty) – zostaje w UI, nie w ViewModelu.
+    var templateToDelete by remember { mutableStateOf<ExerciseTemplate?>(null) }
 
-    Scaffold(
-        containerColor = Slate950,
-        topBar = {
-            TopAppBar(
-                title = {},
-                navigationIcon = { IconButton(onClick = onOpenMenu) { Text("☰", color = Cyan400, style = MaterialTheme.typography.headlineSmall) } },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Slate950),
-            )
-        },
-    ) { padding ->
+    Scaffold(containerColor = Slate950, topBar = { MenuTopBar(onOpenMenu) }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("Szablony ćwiczeń", style = MaterialTheme.typography.headlineMedium, color = Slate200, fontWeight = FontWeight.Black)
-                Text("Wybierz zapisany protokół pomiaru lub zarządzaj szablonami.", color = Slate400, fontSize = 14.sp)
+            ScreenHeader("Szablony ćwiczeń", "Wybierz zapisany protokół pomiaru lub zarządzaj szablonami.")
+
+            state.errorMessage?.let { message -> ErrorBanner(message, onDismissError) }
+            if (!state.isSignedIn) {
+                AppPanel(borderColor = Slate800, contentSpacing = 4.dp) {
+                    Text("Nie jesteś zalogowany", color = Slate200, fontWeight = FontWeight.Bold)
+                    Text("Zaloguj się, aby tworzyć własne szablony i zapisywać treningi.", color = Slate400, fontSize = 12.sp)
+                }
             }
-            Button(onClick = { showAddInformation = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Dodaj szablon", fontWeight = FontWeight.Bold)
+
+            Button(onClick = onAddTemplate, enabled = state.isSignedIn, modifier = Modifier.fillMaxWidth()) {
+                Text("+ Dodaj szablon", fontWeight = FontWeight.Bold)
             }
-            TemplatePanel {
-                Text("Twoje szablony", color = Slate200, fontWeight = FontWeight.Bold)
-                Text("Zapisane konfiguracje ćwiczeń", color = Slate500, fontSize = 12.sp)
-                HorizontalDivider(color = Slate800, modifier = Modifier.padding(vertical = 8.dp))
-                if (state.templates.isEmpty()) {
-                    EmptyTemplates()
-                } else {
-                    state.templates.forEach { template ->
-                        TemplateCard(
-                            template = template,
-                            selected = template.id == state.selectedTemplateId,
-                            onSelect = { onSelect(template.id) },
-                            onEdit = { editedTemplate = template },
-                            onDelete = { deletedTemplate = template },
-                        )
+
+            AppPanel(contentSpacing = 10.dp) {
+                PanelTitle("Twoje szablony", "Własne oraz udostępnione konfiguracje ćwiczeń")
+                HorizontalDivider(color = Slate800, modifier = Modifier.padding(vertical = 4.dp))
+                when {
+                    state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Cyan400)
+                    }
+                    state.items.isEmpty() -> EmptyState("Brak szablonów ćwiczeń", "Dodaj pierwszy szablon, aby rozpocząć trening.")
+                    else -> state.items.forEach { item ->
+                        // key() pozwala Compose rozpoznać kartę po id, a nie po pozycji na liście.
+                        key(item.template.id) {
+                            TemplateCard(
+                                item = item,
+                                selected = item.template.id == state.selectedTemplateId,
+                                onSelect = { onSelect(item.template.id) },
+                                onEdit = { onEdit(item.template.id) },
+                                onCopy = { onCopy(item.template.id) },
+                                onDelete = { templateToDelete = item.template },
+                            )
+                        }
                     }
                 }
             }
-            Button(onClick = { showStartInformation = true }, enabled = state.selectedTemplateId != null, modifier = Modifier.fillMaxWidth()) {
-                Text("Rozpocznij ćwiczenie")
+
+            val selected = state.selectedItem
+            Button(
+                onClick = { if (selected != null) onStart(selected.template.id) },
+                enabled = selected?.isOwned == true,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+            ) {
+                Text(
+                    when {
+                        selected == null -> "Zaznacz szablon, aby rozpocząć"
+                        !selected.isOwned -> "Utwórz kopię, aby rozpocząć"
+                        else -> "Rozpocznij ćwiczenie"
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }
 
-    if (showAddInformation) {
-        AlertDialog(
-            onDismissRequest = { showAddInformation = false },
-            title = { Text("Dodawanie szablonu") },
-            text = { Text("Formularz tworzenia szablonu zostanie dodany po ustaleniu jego wymaganych parametrów.") },
-            confirmButton = { TextButton(onClick = { showAddInformation = false }) { Text("Rozumiem") } },
-        )
-    }
-    if (showStartInformation) {
-        AlertDialog(
-            onDismissRequest = { showStartInformation = false },
-            title = { Text("Szablon wybrany") },
-            text = { Text("Ekran wykonywania ćwiczenia zostanie podłączony w kolejnym etapie.") },
-            confirmButton = { TextButton(onClick = { showStartInformation = false }) { Text("Rozumiem") } },
-        )
-    }
-    editedTemplate?.let { template ->
-        EditTemplateDialog(
-            template = template,
-            onDismiss = { editedTemplate = null },
-            onSave = { name, description ->
-                onEdit(template.id, name, description)
-                editedTemplate = null
+    templateToDelete?.let { template ->
+        AppConfirmDialog(
+            title = "Usunąć szablon?",
+            // Repozytorium usuwa razem z szablonem wszystkie wykonane na nim treningi (deleteWithChildren).
+            text = "Szablon „${template.name}” zostanie usunięty razem z historią treningów wykonanych na jego podstawie.",
+            confirmLabel = "Usuń",
+            destructive = true,
+            onConfirm = {
+                onDelete(template.id)
+                templateToDelete = null
             },
-        )
-    }
-    deletedTemplate?.let { template ->
-        AlertDialog(
-            onDismissRequest = { deletedTemplate = null },
-            title = { Text("Usunąć szablon?") },
-            text = { Text("Szablon „${template.name}” zostanie usunięty.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    onDelete(template.id)
-                    deletedTemplate = null
-                }) { Text("Usuń", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { deletedTemplate = null }) { Text("Anuluj") } },
+            onDismiss = { templateToDelete = null },
         )
     }
 }
 
 @Composable
-private fun TemplatePanel(content: @Composable ColumnScope.() -> Unit) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Slate900),
-        border = BorderStroke(1.dp, Slate800),
-        shape = RoundedCornerShape(16.dp),
-    ) {
-        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
+    AppPanel(borderColor = Red400, contentSpacing = 4.dp) {
+        Text(message, color = Red400, fontSize = 13.sp)
+        TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("OK", color = Slate300) }
     }
 }
 
 @Composable
-private fun EmptyTemplates() {
-    Column(
-        Modifier.fillMaxWidth().padding(vertical = 20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp),
-    ) {
-        Text("Brak szablonów ćwiczeń", color = Slate200, fontWeight = FontWeight.Bold)
-        Text("Utworzone szablony będą wyświetlane w tym miejscu.", color = Slate400, fontSize = 13.sp)
-    }
-}
-
-@Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun TemplateCard(
-    template: ExerciseTemplateUiModel,
+    item: TemplateListItem,
     selected: Boolean,
     onSelect: () -> Unit,
     onEdit: () -> Unit,
+    onCopy: () -> Unit,
     onDelete: () -> Unit,
 ) {
+    val template = item.template
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
         colors = CardDefaults.cardColors(containerColor = Slate950),
@@ -172,38 +198,75 @@ private fun TemplateCard(
     ) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected, onClick = onSelect)
+                RadioButton(
+                    selected = selected,
+                    onClick = onSelect,
+                    colors = RadioButtonDefaults.colors(selectedColor = Cyan400, unselectedColor = Slate500),
+                )
                 Column(Modifier.weight(1f)) {
                     Text(template.name, color = Slate200, fontWeight = FontWeight.Bold)
-                    if (template.description.isNotBlank()) Text(template.description, color = Slate400, fontSize = 12.sp)
+                    template.description?.takeIf { it.isNotBlank() }?.let {
+                        Text(it, color = Slate400, fontSize = 12.sp, lineHeight = 16.sp)
+                    }
                 }
             }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (!item.isOwned) InfoChip("Udostępniony")
+                InfoChip(setsCountLabel(item.plan.sets.size))
+                item.plan.settings.labels().forEach { InfoChip(it, accent = true) }
+                template.requiredDevices.forEach { InfoChip(it.name) }
+            }
+            Text(
+                item.plan.sets.joinToString("  ·  ") { it.describe() },
+                color = Slate500,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) { Text("Edytuj") }
-                OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) { Text("Usuń") }
+                if (item.isOwned) {
+                    OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) { Text("Edytuj") }
+                    OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) { Text("Usuń", color = Red400) }
+                } else {
+                    OutlinedButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) { Text("Utwórz własną kopię") }
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalTime::class)
+@Preview(showBackground = true, backgroundColor = 0xFF020617, heightDp = 900)
 @Composable
-private fun EditTemplateDialog(
-    template: ExerciseTemplateUiModel,
-    onDismiss: () -> Unit,
-    onSave: (String, String) -> Unit,
-) {
-    var name by remember(template.id) { mutableStateOf(template.name) }
-    var description by remember(template.id) { mutableStateOf(template.description) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Edytuj szablon") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nazwa") }, singleLine = true)
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Opis") })
-            }
-        },
-        confirmButton = { TextButton(onClick = { onSave(name, description) }, enabled = name.isNotBlank()) { Text("Zapisz") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Anuluj") } },
+private fun ExerciseTemplatesScreenPreview() {
+    val now = Instant.fromEpochMilliseconds(0)
+    val squat = ExerciseTemplate(
+        id = "1",
+        userId = "me",
+        name = "Przysiad ze sztangą",
+        description = "Tempo 3-1-1, pełny zakres",
+        sequenceJson = TrainingPlan(
+            sets = listOf(SetStep(8, 60.0), SetStep(8, 60.0), SetStep(6, 70.0)),
+            settings = TrackingSettingsStep(pauseTracking = true, pauseThresholdMillis = 4_000),
+        ).toSequence(),
+        createdAt = now,
     )
+    val shared = ExerciseTemplate(
+        id = "2",
+        name = "Wyskoki z przysiadu",
+        sequenceJson = TrainingPlan(sets = listOf(SetStep(reps = 10), SetStep(reps = 10))).toSequence(),
+        createdAt = now,
+    )
+    val items = listOf(
+        TemplateListItem(squat, squat.trainingPlan(), isOwned = true),
+        TemplateListItem(shared, shared.trainingPlan(), isOwned = false),
+    )
+    ZpiandroidTheme {
+        ExerciseTemplatesScreen(
+            state = ExerciseTemplatesUiState(isLoading = false, items = items, selectedTemplateId = "1", isSignedIn = true),
+            onOpenMenu = {}, onAddTemplate = {}, onSelect = {}, onEdit = {}, onCopy = {}, onDelete = {}, onStart = {}, onDismissError = {},
+        )
+    }
 }
