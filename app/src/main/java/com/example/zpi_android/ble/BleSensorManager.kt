@@ -25,6 +25,8 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 
+import android.util.Log
+
 enum class DeviceConnectionState
 {
     DEVICE_STATE_CONNECTED,
@@ -33,16 +35,20 @@ enum class DeviceConnectionState
     DEVICE_STATE_DISCONNECTING,
 }
 
-data class DeviceInfo(
+data class DeviceInfo
+(
     val id: String,
     val name: String? = null
 )
 
-data class ImuData(
+data class ImuData
+(
     val deviceId: String,
     val controllerTimestampUs: Long,
     val receptionTimestampUs: Long,
     val refreshHz: Int,
+    val accelRangeRaw: Int,
+    val gyroRangeRaw: Int,
     val accelX: Short,
     val accelY: Short,
     val accelZ: Short,
@@ -229,13 +235,17 @@ class BleSensorManager(private var context: Context) : IDeviceManager
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray)
         {
-            if(characteristic.uuid == DATA_UUID && value.size == 17)
+            if(characteristic.uuid == DATA_UUID && value.size == 18)
             {
                 var buffer: ByteBuffer = ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN)
 
                 var controllerTimestampUs: Long = buffer.int.toLong() and 0xFFFFFFFFL
                 var receptionTimestampUs: Long = SystemClock.elapsedRealtimeNanos() / 1000L
                 var refreshHz: Int = buffer.get().toInt() and 0xFF
+
+                var sensorRangesRaw: Int = buffer.get().toInt()
+                var accelRangeRaw: Int = (sensorRangesRaw ushr 4) and 0x0f
+                var gyroRangeRaw: Int = sensorRangesRaw and 0x0f
                 var accelX: Short = buffer.short
                 var accelY: Short = buffer.short
                 var accelZ: Short = buffer.short
@@ -244,17 +254,37 @@ class BleSensorManager(private var context: Context) : IDeviceManager
                 var gyroZ: Short = buffer.short
 
                 var parsedData: ImuData = ImuData(
-                    gatt.device.address,
-                    controllerTimestampUs,
-                    receptionTimestampUs,
-                    refreshHz,
-                    accelX,
-                    accelY,
-                    accelZ,
-                    gyroX,
-                    gyroY,
-                    gyroZ
+                    deviceId = gatt.device.address,
+                    controllerTimestampUs = controllerTimestampUs,
+                    receptionTimestampUs = receptionTimestampUs,
+                    refreshHz = refreshHz,
+                    accelRangeRaw = accelRangeRaw,
+                    gyroRangeRaw = gyroRangeRaw,
+                    accelX = accelX,
+                    accelY = accelY,
+                    accelZ = accelZ,
+                    gyroX = gyroX,
+                    gyroY = gyroY,
+                    gyroZ = gyroZ
                 )
+
+                /*NOTE(bartek):
+                 * kod testujacy: */
+                val rawHex = value.joinToString(" ") {
+                    "%02X".format(it.toInt() and 0xFF)
+                }
+
+                Log.d(
+                    "BLE_IMU",
+                    "Device: ${parsedData.deviceId}\n" +
+                    "controllerTimestampUs: ${parsedData.controllerTimestampUs} us\n" +
+                    "receptionTimestampUs: ${parsedData.receptionTimestampUs} us\n" +
+                    "Refresh rate: ${parsedData.refreshHz} Hz\n" +
+                    "Accel: X=${parsedData.accelX}, Y=${parsedData.accelY}, Z=${parsedData.accelZ}\n" +
+                    "Gyro:  X=${parsedData.gyroX}, Y=${parsedData.gyroY}, Z=${parsedData.gyroZ}\n" +
+                    "RAW: $rawHex"
+                )
+                /**/
 
                 this@BleSensorManager._imuDataFlow.tryEmit(parsedData)
             }
