@@ -39,6 +39,7 @@ class PowerSyncExerciseRepository(
         }
         val samples = data?.let { codec.imuSamplesToJson(it.imuSamples) }
         val settings = codec.chartSettingsToJson(data?.chartSettings)
+        val result = codec.exerciseResultToJson(exercise.result)
 
         withDomainErrors {
             database.writeTransaction { transaction ->
@@ -64,6 +65,7 @@ class PowerSyncExerciseRepository(
                     templateId = templateId,
                     nameSnapshot = exercise.name,
                     description = exercise.description,
+                    result = result,
                     startedAt = existing?.startedAt ?: exercise.createdAt.toEpochMilliseconds(),
                     endedAt = existing?.endedAt ?: if (exercise.status == Exercise.Status.FINISHED) {
                         Clock.System.now().toEpochMilliseconds()

@@ -54,12 +54,12 @@ internal object ExerciseQueries {
         context.execute(
             """
                 INSERT INTO ${ExerciseEntity.tableName}
-                    (id, user_id, template_id, name_snapshot, description, started_at, ended_at,
+                    (id, user_id, template_id, name_snapshot, description, result, started_at, ended_at,
                         status, created_at, updated_at, deleted_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             listOf(
-                entity.id, entity.userId, entity.templateId, entity.nameSnapshot, entity.description,
+                entity.id, entity.userId, entity.templateId, entity.nameSnapshot, entity.description, entity.result,
                 entity.startedAt, entity.endedAt, entity.status, entity.createdAt, entity.updatedAt, entity.deletedAt,
             ),
         )
@@ -69,11 +69,11 @@ internal object ExerciseQueries {
         context.execute(
             """
                 UPDATE ${ExerciseEntity.tableName}
-                SET template_id = ?, name_snapshot = ?, description = ?, status = ?, ended_at = ?, created_at = ?, updated_at = ?
+                SET template_id = ?, name_snapshot = ?, description = ?, result = ?, status = ?, ended_at = ?, created_at = ?, updated_at = ?
                 WHERE id = ?
             """.trimIndent(),
             listOf(
-                entity.templateId, entity.nameSnapshot, entity.description, entity.status, entity.endedAt,
+                entity.templateId, entity.nameSnapshot, entity.description, entity.result, entity.status, entity.endedAt,
                 entity.createdAt, entity.updatedAt, entity.id,
             ),
         )

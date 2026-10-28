@@ -42,6 +42,7 @@ internal fun ExerciseEntity.toDomain(template: ExerciseTemplate, data: ExerciseD
     name = nameSnapshot,
     description = description,
     exerciseTemplate = template,
+    result = dataCodec.jsonToExerciseResult(result),
     data = data,
     status = Exercise.Status.valueOf(status),
     createdAt = Instant.fromEpochMilliseconds(createdAt),

@@ -14,10 +14,13 @@ import com.example.zpi_android.domain.device.IDeviceRepository
 import com.example.zpi_android.domain.exercise.ChartSettings
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.domain.exercise.Stop
+import com.example.zpi_android.domain.exercise.TemplateSnapshot
+import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.powersync.PowerSyncDatabase
 import com.powersync.inMemory
 import kotlinx.coroutines.CoroutineScope
@@ -123,6 +126,45 @@ class PowerSyncRepositoryObservationTest {
         templates.deleteById(initial.id)
         assertEquals(emptyList<ExerciseTemplate>(), all.next())
         assertNull(selected.next())
+    }
+
+    @Test
+    fun shouldPersistObserveUpdateAndClearResultWithoutRemovingData() = runBlocking {
+        val template = template("template", "first")
+        templates.upsert(template)
+        val all = exercises.observeAll().produceIn(observerScope)
+        val selected = exercises.observeById("exercise").produceIn(observerScope)
+        assertEquals(emptyList<Exercise>(), all.next())
+        assertNull(selected.next())
+        val result = ExerciseResult(
+            template = TemplateSnapshot(template.id, template.name, TrackingSettingsStep(), emptyList()),
+            startedAtEpochMs = timestamp.toEpochMilliseconds(),
+        )
+        val initial = exercise("exercise", template).copy(result = result)
+
+        exercises.upsert(initial)
+        assertEquals(initial, exercises.getById("exercise"))
+        assertEquals(listOf(initial), exercises.getAll())
+        assertEquals(listOf(initial), all.next())
+        assertEquals(initial, selected.next())
+
+        val updated = initial.copy(result = result.copy(simulated = true))
+        exercises.upsert(updated)
+        assertEquals(listOf(updated), all.next())
+        assertEquals(updated, selected.next())
+        assertEquals(updated, exercises.getById("exercise"))
+
+        val withData = updated.copy(data = ExerciseData(createdAt = timestamp))
+        exercises.upsert(withData)
+        assertEquals(listOf(withData), all.next())
+        assertEquals(withData, selected.next())
+
+        val cleared = withData.copy(result = null)
+        exercises.upsert(cleared)
+        assertEquals(listOf(cleared), all.next())
+        assertEquals(cleared, selected.next())
+        assertEquals(cleared, exercises.getById("exercise"))
+        assertEquals(listOf(cleared), exercises.getAll())
     }
 
     @Test

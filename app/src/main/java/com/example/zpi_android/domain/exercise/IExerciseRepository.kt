@@ -10,6 +10,8 @@ interface IExerciseRepository {
      * Shared templates must first be saved as an owned copy with a new id.
      * Ownership is checked against the stored template, not the object passed by the caller.
      * A null [Exercise.data] removes the DATA record; a non-null value with empty samples is saved.
+     * Upsert writes the whole [Exercise.result] to EXERCISE.result as JSON, replacing any previous value.
+     * Result changes are committed atomically with the exercise and its DATA record.
      * @return the saved exercise id, generated when [Exercise.id] is null
      * @throws IllegalArgumentException if [exercise.createdAt] > [exercise.updatedAt]
      * @throws IllegalArgumentException if [exercise.exerciseTemplate.id] is not present in the database
@@ -29,14 +31,14 @@ interface IExerciseRepository {
     suspend fun getAll(): List<Exercise>
 
     /**
-     * Emits the current exercise and subsequent changes, including its template, devices and data.
+     * Emits the current exercise and subsequent changes, including its result, template, devices and data.
      * Follows the signed-in user and emits null when signed out or the exercise is unavailable.
      */
     fun observeById(id: String): Flow<Exercise?>
 
     /**
      * Emits the current user's exercises and subsequent changes, newest first.
-     * Includes changes to their templates, devices and data; emits an empty list when signed out.
+     * Includes changes to their results, templates, devices and data; emits an empty list when signed out.
      */
     fun observeAll(): Flow<List<Exercise>>
 
