@@ -4,8 +4,12 @@ import com.example.zpi_android.data.powersync.device.toDomain
 import com.example.zpi_android.data.powersync.entity.DeviceEntity
 import com.example.zpi_android.data.powersync.entity.DeviceEntity.Companion.toDeviceEntity
 import com.example.zpi_android.domain.device.Device
+import com.example.zpi_android.domain.device.DeviceFilter
+import com.example.zpi_android.domain.pagination.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
+import com.powersync.db.getLong
+import com.powersync.db.getStringOptional
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -28,6 +32,62 @@ internal object DeviceQueries {
         listOf(id),
         mapper = ::toDevice,
     ).map { it.firstOrNull() }
+
+    suspend fun search(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Page<List<Device>> {
+        val query = searchQuery(filter, limit, offset)
+        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(limit, offset)
+    }
+
+    fun observeSearch(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Flow<Page<List<Device>>> {
+        val query = searchQuery(filter, limit, offset)
+        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(limit, offset) }
+    }
+
+    private fun searchQuery(filter: DeviceFilter, limit: Int, offset: Int): SearchQuery {
+        val conditions = mutableListOf("deleted_at IS NULL")
+        val parameters = mutableListOf<Any?>()
+        filter.nameContains?.let { name ->
+            conditions += "name LIKE ? ESCAPE '\\'"
+            parameters += "%${name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+        }
+        filter.firmwareVersion?.let { firmwareVersion ->
+            conditions += "firmware_version = ?"
+            parameters += firmwareVersion
+        }
+        parameters += limit
+        parameters += offset
+        return SearchQuery(
+            sql = """
+                WITH matching_devices AS (
+                    SELECT * FROM ${DeviceEntity.tableName}
+                    WHERE ${conditions.joinToString(" AND ")}
+                ), page_devices AS (
+                    SELECT * FROM matching_devices ORDER BY name, id LIMIT ? OFFSET ?
+                )
+                SELECT page_devices.*, totals.total_items
+                FROM (SELECT COUNT(*) AS total_items FROM matching_devices) AS totals
+                LEFT JOIN page_devices ON 1 = 1
+                ORDER BY page_devices.name, page_devices.id
+            """.trimIndent(),
+            parameters = parameters,
+        )
+    }
+
+    private data class SearchQuery(val sql: String, val parameters: List<Any?>)
+
+    private data class SearchRow(val device: Device?, val totalItems: Long)
+
+    private fun toSearchRow(cursor: SqlCursor): SearchRow = SearchRow(
+        device = cursor.getStringOptional("id")?.let { toDevice(cursor) },
+        totalItems = cursor.getLong("total_items"),
+    )
+
+    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<List<Device>> = Page(
+        items = mapNotNull { it.device },
+        limit = limit,
+        offset = offset,
+        totalItems = first().totalItems,
+    )
 
     private fun toDevice(cursor: SqlCursor): Device = cursor.toDeviceEntity().toDomain()
 

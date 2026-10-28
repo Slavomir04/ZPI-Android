@@ -10,6 +10,8 @@ import com.example.zpi_android.data.powersync.exercise.joinedDevice
 import com.example.zpi_android.data.powersync.exercise.toDomain
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseFilter
+import com.example.zpi_android.domain.pagination.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
 import com.powersync.db.getLong
@@ -49,6 +51,93 @@ internal object ExerciseQueries {
         listOf(userId),
         mapper = ::toRow,
     ).map { it.toExercises() }
+
+    suspend fun search(
+        queries: Queries,
+        userId: String,
+        filter: ExerciseFilter,
+        limit: Int,
+        offset: Int,
+    ): Page<List<Exercise>> {
+        val query = searchQuery(userId, filter, limit, offset)
+        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(limit, offset)
+    }
+
+    fun observeSearch(
+        queries: Queries,
+        userId: String,
+        filter: ExerciseFilter,
+        limit: Int,
+        offset: Int,
+    ): Flow<Page<List<Exercise>>> {
+        val query = searchQuery(userId, filter, limit, offset)
+        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(limit, offset) }
+    }
+
+    private fun searchQuery(userId: String, filter: ExerciseFilter, limit: Int, offset: Int): SearchQuery {
+        val conditions = mutableListOf(ACCESSIBLE)
+        val parameters = mutableListOf<Any?>(userId)
+        filter.nameContains?.let { name ->
+            conditions += "exercise.name_snapshot LIKE ? ESCAPE '\\'"
+            parameters += "%${name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+        }
+        if (filter.statuses.isNotEmpty()) {
+            conditions += "exercise.status IN (${filter.statuses.joinToString { "?" }})"
+            parameters.addAll(filter.statuses.map { it.name })
+        }
+        filter.templateId?.let { templateId ->
+            conditions += "exercise.template_id = ?"
+            parameters += templateId
+        }
+        filter.createdFrom?.let { createdFrom ->
+            conditions += "exercise.created_at >= ?"
+            parameters += createdFrom.toEpochMilliseconds()
+        }
+        filter.createdBefore?.let { createdBefore ->
+            conditions += "exercise.created_at < ?"
+            parameters += createdBefore.toEpochMilliseconds()
+        }
+        parameters += limit
+        parameters += offset
+        return SearchQuery(
+            sql = """
+                WITH matching_exercises AS (
+                    SELECT exercise.id, exercise.started_at
+                    FROM ${ExerciseEntity.tableName} AS exercise
+                    INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
+                    WHERE ${conditions.joinToString(" AND ")}
+                ), page_exercises AS (
+                    SELECT id FROM matching_exercises
+                    ORDER BY started_at DESC, id
+                    LIMIT ? OFFSET ?
+                ), exercise_rows AS (
+                    $SELECT_EXERCISES
+                    WHERE exercise.id IN (SELECT id FROM page_exercises)
+                )
+                SELECT exercise_rows.*, totals.total_items
+                FROM (SELECT COUNT(*) AS total_items FROM matching_exercises) AS totals
+                LEFT JOIN exercise_rows ON 1 = 1
+                ORDER BY exercise_rows.started_at DESC, exercise_rows.id, exercise_rows.device_id
+            """.trimIndent(),
+            parameters = parameters,
+        )
+    }
+
+    private data class SearchQuery(val sql: String, val parameters: List<Any?>)
+
+    private data class SearchRow(val exercise: ExerciseRow?, val totalItems: Long)
+
+    private fun toSearchRow(cursor: SqlCursor): SearchRow = SearchRow(
+        exercise = cursor.getStringOptional("id")?.let { toRow(cursor) },
+        totalItems = cursor.getLong("total_items"),
+    )
+
+    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<List<Exercise>> = Page(
+        items = mapNotNull { it.exercise }.toExercises(),
+        limit = limit,
+        offset = offset,
+        totalItems = first().totalItems,
+    )
 
     fun insert(context: ConnectionContext, entity: ExerciseEntity) {
         context.execute(
