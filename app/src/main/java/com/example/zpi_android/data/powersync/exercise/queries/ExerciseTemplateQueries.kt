@@ -11,9 +11,13 @@ import com.example.zpi_android.data.powersync.exercise.joinedDevice
 import com.example.zpi_android.data.powersync.exercise.toDomain
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
+import com.example.zpi_android.domain.pagination.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
+import com.powersync.db.getLong
 import com.powersync.db.getString
+import com.powersync.db.getStringOptional
 import com.powersync.db.internal.ConnectionContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -103,6 +107,95 @@ internal object ExerciseTemplateQueries {
         listOf(userId),
         mapper = ::toRow,
     ).map { it.toTemplates() }
+
+    suspend fun search(
+        queries: Queries,
+        userId: String?,
+        filter: ExerciseTemplateFilter,
+        limit: Int,
+        offset: Int,
+    ): Page<List<ExerciseTemplate>> {
+        val query = searchQuery(userId, filter, limit, offset)
+        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(limit, offset)
+    }
+
+    fun observeSearch(
+        queries: Queries,
+        userId: String?,
+        filter: ExerciseTemplateFilter,
+        limit: Int,
+        offset: Int,
+    ): Flow<Page<List<ExerciseTemplate>>> {
+        val query = searchQuery(userId, filter, limit, offset)
+        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(limit, offset) }
+    }
+
+    private fun searchQuery(userId: String?, filter: ExerciseTemplateFilter, limit: Int, offset: Int): SearchQuery {
+        val conditions = mutableListOf(ACCESSIBLE)
+        val parameters = mutableListOf<Any?>(userId)
+        filter.nameContains?.let { name ->
+            conditions += "template.name LIKE ? ESCAPE '\\'"
+            parameters += "%${name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+        }
+        filter.appVersion?.let { appVersion ->
+            conditions += "(template.min_app_version IS NULL OR template.min_app_version <= ?)"
+            parameters += appVersion
+        }
+        filter.availableDeviceIds?.let { deviceIds ->
+            val outsideAvailableDevices = if (deviceIds.isEmpty()) {
+                ""
+            } else {
+                "AND required_device.id NOT IN (${deviceIds.joinToString { "?" }})"
+            }
+            conditions += """
+                NOT EXISTS (
+                    SELECT 1 FROM ${ExerciseTemplateDeviceEntity.tableName} AS required_link
+                    INNER JOIN ${DeviceEntity.tableName} AS required_device
+                        ON required_device.id = required_link.id_device AND required_device.deleted_at IS NULL
+                    WHERE required_link.id_exercise_template = template.id
+                    $outsideAvailableDevices
+                )
+            """.trimIndent()
+            parameters.addAll(deviceIds)
+        }
+        parameters += limit
+        parameters += offset
+        return SearchQuery(
+            sql = """
+                WITH matching_templates AS (
+                    SELECT template.id, template.updated_at
+                    FROM ${ExerciseTemplateEntity.tableName} AS template
+                    WHERE ${conditions.joinToString(" AND ")}
+                ), page_templates AS (
+                    SELECT id FROM matching_templates ORDER BY updated_at DESC, id LIMIT ? OFFSET ?
+                ), template_rows AS (
+                    $TEMPLATES
+                    WHERE template.id IN (SELECT id FROM page_templates)
+                )
+                SELECT template_rows.*, totals.total_items
+                FROM (SELECT COUNT(*) AS total_items FROM matching_templates) AS totals
+                LEFT JOIN template_rows ON 1 = 1
+                ORDER BY template_rows.updated_at DESC, template_rows.id, template_rows.device_id
+            """.trimIndent(),
+            parameters = parameters,
+        )
+    }
+
+    private data class SearchQuery(val sql: String, val parameters: List<Any?>)
+
+    private data class SearchRow(val template: TemplateRow?, val totalItems: Long)
+
+    private fun toSearchRow(cursor: SqlCursor): SearchRow = SearchRow(
+        template = cursor.getStringOptional("id")?.let { toRow(cursor) },
+        totalItems = cursor.getLong("total_items"),
+    )
+
+    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<List<ExerciseTemplate>> = Page(
+        items = mapNotNull { it.template }.toTemplates(),
+        limit = limit,
+        offset = offset,
+        totalItems = first().totalItems,
+    )
 
     fun deleteWithChildren(context: ConnectionContext, id: String) {
         // PowerSync tables are views, so child deletes are explicit and uploaded in this order.

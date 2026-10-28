@@ -4,12 +4,12 @@ import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-@OptIn(ExperimentalTime::class)
-data class Exercise @OptIn(ExperimentalTime::class) constructor(
+data class Exercise(
     val id: String? = null,
     val name: String,
     val description: String? = null,
     val exerciseTemplate: ExerciseTemplate,
+    val result: ExerciseResult? = null,
     val data: ExerciseData? = null,
     val status: Status,
     val createdAt: Instant = Clock.System.now(),

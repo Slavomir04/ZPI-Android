@@ -42,6 +42,7 @@ CREATE TABLE app."EXERCISE" (
     template_id     UUID NOT NULL,
     name_snapshot   TEXT NOT NULL,
     description     TEXT,
+    result          JSON,
     started_at      BIGINT NOT NULL,
     ended_at        BIGINT,
     status          TEXT NOT NULL,
