@@ -1,0 +1,298 @@
+package com.example.zpi_android.data.simulation
+
+import android.os.SystemClock
+import com.example.zpi_android.data.ImuData
+import com.example.zpi_android.data.ble.DeviceButtonPress
+import com.example.zpi_android.data.ble.DeviceConnectionState
+import com.example.zpi_android.data.ble.DeviceInfo
+import com.example.zpi_android.data.ble.IBleSensorManager
+import com.example.zpi_android.data.ble.IDeviceButtonEvents
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/** Identyfikatory symulowanych modułów zaczynają się od tego prefiksu – po nim rozpoznaje je reszta aplikacji. */
+const val SIMULATED_DEVICE_ID_PREFIX = "SIM-"
+
+/** Czy próbka / urządzenie pochodzi z symulatora (metadane, diagnostyka, oznaczanie wyników testowych). */
+fun isSimulatedDeviceId(deviceId: String): Boolean = deviceId.startsWith(SIMULATED_DEVICE_ID_PREFIX)
+
+/** Symulowany moduł widoczny w panelu symulacji. */
+data class SimulatedDevice(
+    /** Identyfikator modułu z prefiksem [SIMULATED_DEVICE_ID_PREFIX]. */
+    val id: String,
+    /** Nazwa wyświetlana, np. „GIMU-SIM 01 (L)”. */
+    val name: String,
+    /** Strona ciała, którą „nosi” moduł. */
+    val side: SimulatedSide,
+    /** Czy moduł „nadaje” (po połączeniu). Wstrzymanie = moduł dalej połączony, ale bez próbek. */
+    val isStreamingPaused: Boolean = false,
+)
+
+/**
+ * Symulowane moduły GIMU z interfejsem [IBleSensorManager] – zachowują się jak prawdziwe czujniki:
+ * łączą się z opóźnieniem, po połączeniu same nadają próbki (jak firmware, bez komendy „start”),
+ * honorują [setRefreshRate] i mogą niespodziewanie stracić połączenie ([simulateConnectionLoss]).
+ *
+ * Próbki trafiają do [imuDataFlow] w tym samym formacie co z BLE ([ImuData], surowe `Short`, zegar µs 32-bit),
+ * więc dalej idą wspólną ścieżką: CompositeSensorManager → ModuleService → moduły → Live Preview.
+ *
+ * Czas:
+ * - wszystkie moduły dzielą jedną oś czasu symulacji (start przy pierwszym połączeniu / zmianie profilu),
+ *   więc powtórzenia lewego i prawego modułu wypadają równocześnie;
+ * - każdy moduł ma własny, przesunięty zegar kontrolera (jak dwa niezależne mikrokontrolery),
+ *   a `receptionTimestampUs` to zegar telefonu z chwili wysłania – jak w BleSensorManager.
+ *
+ * Gdy [isEnabled] = false (build release), hub jest pusty: nie da się dodać urządzenia.
+ */
+class SimulatedGimuHub(
+    private val scope: CoroutineScope,
+    /** Czy symulacja jest włączona; przy `false` nie da się dodać modułu. */
+    val isEnabled: Boolean,
+    private val nowMicros: () -> Long = { SystemClock.elapsedRealtimeNanos() / 1_000 },
+    private val connectDelayMs: Long = 600,
+    private val serviceDiscoveryDelayMs: Long = 300,
+    private val initialRefreshHz: Int = DEFAULT_REFRESH_HZ,
+) : IBleSensorManager, IDeviceButtonEvents {
+
+    private val lock = Any()
+    private val states = LinkedHashMap<String, DeviceConnectionState>()
+    private val jobs = HashMap<String, Job>()
+    private val refreshRates = HashMap<String, Int>()
+    private var timelineOriginUs: Long? = null
+    private var nextNumber = 1
+
+    private val _devices = MutableStateFlow<List<SimulatedDevice>>(emptyList())
+    /** Symulowane moduły w kolejności dodania. */
+    val devices: StateFlow<List<SimulatedDevice>> = _devices.asStateFlow()
+
+    private val _profile = MutableStateFlow(SimulationProfile.SYMMETRIC)
+    /** Bieżący profil ruchu, wspólny dla wszystkich modułów. */
+    val profile: StateFlow<SimulationProfile> = _profile.asStateFlow()
+
+    private val _availableDevicesFlow = MutableStateFlow(HashMap<String, DeviceInfo>())
+    /** Wszystkie symulowane moduły – zawsze „w zasięgu”, bez skanowania. */
+    override val availableDevicesFlow: SharedFlow<HashMap<String, DeviceInfo>> = _availableDevicesFlow.asStateFlow()
+
+    private val _connectionStatesFlow = MutableStateFlow(HashMap<String, DeviceConnectionState>())
+    /** Stany połączeń symulowanych modułów (id → stan). */
+    override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> = _connectionStatesFlow.asStateFlow()
+
+    private val _imuDataFlow = MutableSharedFlow<ImuData>(extraBufferCapacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    /** Próbki IMU symulowanych modułów w tym samym formacie co z BLE. */
+    override val imuDataFlow: SharedFlow<ImuData> = _imuDataFlow.asSharedFlow()
+
+    private val _buttonPresses = MutableSharedFlow<DeviceButtonPress>(extraBufferCapacity = 16)
+    /** Zasymulowane naciśnięcia przycisku (patrz [simulateButtonPress]). */
+    override val buttonPresses: SharedFlow<DeviceButtonPress> = _buttonPresses.asSharedFlow()
+
+    /** Symulowane moduły „mają” przycisk – prawdziwy firmware nie wysyła jego stanu (patrz [IDeviceButtonEvents]). */
+    override fun supportsButton(deviceId: String): Boolean = isSimulatedDeviceId(deviceId) && deviceId in states
+
+    /**
+     * Symuluje krótkie naciśnięcie przycisku funkcyjnego. Jak w prawdziwym module działa tylko,
+     * gdy moduł jest połączony (zdarzenie przychodzi przez BLE).
+     * @return `false`, gdy moduł nie jest połączony.
+     */
+    fun simulateButtonPress(deviceId: String): Boolean {
+        val connected = synchronized(lock) { states[deviceId] == DeviceConnectionState.DEVICE_STATE_CONNECTED }
+        if (!connected) return false
+        return _buttonPresses.tryEmit(DeviceButtonPress(deviceId, nowMicros()))
+    }
+
+    /** Dodaje moduł (na zmianę lewy / prawy). Zwraca id albo `null`, gdy symulacja wyłączona lub osiągnięto limit. */
+    fun addDevice(): String? {
+        return synchronized(lock) {
+            if (!isEnabled || _devices.value.size >= MAX_SIMULATED_DEVICES) return null
+            val existing = _devices.value
+            val side = if (existing.count { it.side == SimulatedSide.LEFT } <= existing.count { it.side == SimulatedSide.RIGHT }) SimulatedSide.LEFT else SimulatedSide.RIGHT
+            val number = nextNumber++
+            val id = SIMULATED_DEVICE_ID_PREFIX + number.toString().padStart(2, '0')
+            val device = SimulatedDevice(id = id, name = "GIMU-SIM ${number.toString().padStart(2, '0')} (${side.shortLabel})", side = side)
+            _devices.value = existing + device
+            states[id] = DeviceConnectionState.DEVICE_STATE_DISCONNECTED
+            refreshRates[id] = initialRefreshHz
+            publish()
+            id
+        }
+    }
+
+    /** Usuwa moduł z symulacji (rozłącza go i znika z list). */
+    fun removeDevice(deviceId: String) {
+        synchronized(lock) {
+            jobs.remove(deviceId)?.cancel()
+            states.remove(deviceId)
+            refreshRates.remove(deviceId)
+            _devices.value = _devices.value.filterNot { it.id == deviceId }
+            resetTimelineIfIdle()
+            publish()
+        }
+    }
+
+    /** Zmienia przebieg ruchu wszystkich modułów; nadające moduły zaczynają nową, wspólną oś czasu. */
+    fun setProfile(profile: SimulationProfile) {
+        synchronized(lock) {
+            _profile.value = profile
+            timelineOriginUs = null
+            val streaming = states.filterValues { it == DeviceConnectionState.DEVICE_STATE_CONNECTED }.keys
+            streaming.forEach { id ->
+                jobs.remove(id)?.cancel()
+                jobs[id] = scope.launch(Dispatchers.Default) { stream(id) }
+            }
+        }
+    }
+
+    /** Wstrzymuje / wznawia nadawanie próbek – moduł pozostaje połączony (test „zatrzymania symulatora”). */
+    fun setStreamingPaused(deviceId: String, paused: Boolean) {
+        synchronized(lock) {
+            _devices.value = _devices.value.map { if (it.id == deviceId) it.copy(isStreamingPaused = paused) else it }
+        }
+    }
+
+    /** Zrywa połączenie tak, jakby moduł wyszedł z zasięgu (aplikacja o to nie prosiła). */
+    fun simulateConnectionLoss(deviceId: String) {
+        synchronized(lock) {
+            if (states[deviceId] == DeviceConnectionState.DEVICE_STATE_DISCONNECTED) return
+            jobs.remove(deviceId)?.cancel()
+            states[deviceId] = DeviceConnectionState.DEVICE_STATE_DISCONNECTED
+            resetTimelineIfIdle()
+            publish()
+        }
+    }
+
+    /** Symulowane moduły są zawsze „w zasięgu” – lista nie zależy od skanowania. */
+    override fun startScanning() = Unit
+
+    /** Nic nie robi – symulowane moduły nie wymagają skanowania. */
+    override fun stopScanning() = Unit
+
+    /** Łączy moduł [deviceId] z opóźnieniem jak w BLE; próbki zaczynają płynąć po „wykryciu usług”. */
+    override fun connect(deviceId: String) {
+        synchronized(lock) {
+            val current = states[deviceId] ?: return
+            if (current == DeviceConnectionState.DEVICE_STATE_CONNECTED || current == DeviceConnectionState.DEVICE_STATE_CONNECTING) return
+            states[deviceId] = DeviceConnectionState.DEVICE_STATE_CONNECTING
+            publish()
+            jobs.remove(deviceId)?.cancel()
+            jobs[deviceId] = scope.launch(Dispatchers.Default) {
+                delay(connectDelayMs)
+                synchronized(lock) {
+                    if (states[deviceId] != DeviceConnectionState.DEVICE_STATE_CONNECTING) return@launch
+                    states[deviceId] = DeviceConnectionState.DEVICE_STATE_CONNECTED
+                    publish()
+                }
+                delay(serviceDiscoveryDelayMs) // jak w BLE: dane płyną dopiero po wykryciu usług i włączeniu powiadomień
+                stream(deviceId)
+            }
+        }
+    }
+
+    /** Rozłącza moduł [deviceId] i zatrzymuje nadawanie jego próbek. */
+    override fun disconnect(deviceId: String) {
+        synchronized(lock) {
+            if (deviceId !in states) return
+            jobs.remove(deviceId)?.cancel()
+            states[deviceId] = DeviceConnectionState.DEVICE_STATE_DISCONNECTED
+            resetTimelineIfIdle()
+            publish()
+        }
+    }
+
+    /** Rozłącza wszystkie symulowane moduły. */
+    override fun disconnectAll() {
+        synchronized(lock) {
+            states.keys.toList().forEach { disconnect(it) }
+        }
+    }
+
+    /** Zmienia częstotliwość nadawania modułu [deviceId] na [hz] Hz (bajt bez znaku; 0 jest ignorowane). */
+    override fun setRefreshRate(deviceId: String, hz: Byte) {
+        synchronized(lock) {
+            val value = hz.toInt() and 0xFF
+            if (value > 0 && deviceId in refreshRates) refreshRates[deviceId] = value
+        }
+    }
+
+    /** Pętla nadawania jednego modułu: co [TICK_MS] wysyła wszystkie próbki, które „już nastąpiły”. */
+    private suspend fun stream(deviceId: String) {
+        val device = _devices.value.firstOrNull { it.id == deviceId } ?: return
+        val profile = _profile.value
+        val deviceSeed = profile.seed xor (deviceId.hashCode().toLong() shl 17)
+        val generator = SimulatedMotionGenerator(profile, device.side, deviceSeed)
+        val originUs = timelineOrigin()
+        // Własny zegar kontrolera: losowy (ale powtarzalny) punkt startu licznika 32-bit, jak po włączeniu zasilania.
+        val controllerOffsetUs = Math.floorMod(SimulatedMotionGenerator.mix(deviceSeed, 7L, 0xC10CL), CONTROLLER_CLOCK_RANGE)
+
+        var rate = 0
+        var nextIndex = -1L
+        while (currentCoroutineContext().isActive) {
+            val currentRate = synchronized(lock) { refreshRates[deviceId] } ?: return
+            val elapsedUs = nowMicros() - originUs
+            val dueIndex = elapsedUs * currentRate / 1_000_000
+            if (currentRate != rate || nextIndex < 0) {
+                rate = currentRate
+                nextIndex = dueIndex
+            }
+            // Po uśpieniu procesu nie zalewamy aplikacji zaległymi próbkami – to też jest „utrata pakietów”.
+            if (dueIndex - nextIndex > MAX_CATCH_UP_SAMPLES) nextIndex = dueIndex - MAX_CATCH_UP_SAMPLES
+            val paused = _devices.value.firstOrNull { it.id == deviceId }?.isStreamingPaused == true
+            while (nextIndex <= dueIndex) {
+                val timelineUs = nextIndex * 1_000_000 / rate
+                nextIndex++
+                if (paused || generator.isPacketLost(timelineUs)) continue
+                val raw = generator.sampleAt(timelineUs)
+                _imuDataFlow.tryEmit(
+                    ImuData(
+                        deviceId = deviceId,
+                        controllerTimestampUs = (controllerOffsetUs + timelineUs) and 0xFFFFFFFFL,
+                        receptionTimestampUs = nowMicros(),
+                        refreshHz = rate,
+                        accelX = raw.accelX,
+                        accelY = raw.accelY,
+                        accelZ = raw.accelZ,
+                        gyroX = raw.gyroX,
+                        gyroY = raw.gyroY,
+                        gyroZ = raw.gyroZ,
+                    ),
+                )
+            }
+            delay(TICK_MS)
+        }
+    }
+
+    private fun timelineOrigin(): Long = synchronized(lock) { timelineOriginUs ?: nowMicros().also { timelineOriginUs = it } }
+
+    /** Gdy żaden moduł nie nadaje, kolejne połączenie zaczyna przebieg od początku (od bezruchu). */
+    private fun resetTimelineIfIdle() {
+        if (states.values.none { it == DeviceConnectionState.DEVICE_STATE_CONNECTED || it == DeviceConnectionState.DEVICE_STATE_CONNECTING }) {
+            timelineOriginUs = null
+        }
+    }
+
+    private fun publish() {
+        _connectionStatesFlow.value = HashMap(states)
+        _availableDevicesFlow.value = HashMap(_devices.value.associate { it.id to DeviceInfo(it.id, it.name) })
+    }
+
+    /** Limity i ustawienia domyślne symulatora. */
+    companion object {
+        /** Największa liczba symulowanych modułów. */
+        const val MAX_SIMULATED_DEVICES = 4
+        /** Częstotliwość nadawania nowo dodanego modułu (Hz). */
+        const val DEFAULT_REFRESH_HZ = 100
+        private const val TICK_MS = 10L
+        private const val MAX_CATCH_UP_SAMPLES = 50L
+        private const val CONTROLLER_CLOCK_RANGE = 1L shl 32
+    }
+}

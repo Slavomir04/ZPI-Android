@@ -17,6 +17,9 @@ kotlinxSerialization = "1.11.0"
 powersync = "1.13.0"
 supabase = "3.6.0"
 ktor = "3.5.0"
+# Wykresy. 3.1.0 = ta sama linia Kotlina (2.3) i Compose (1.10) co projekt; nowsze wymagają Compose 1.11+ / Kotlina 2.4.
+vico = "3.1.0"
+dokka = "2.2.0"
 
 [libraries]
 powersync-core = { group = "com.powersync", name = "core", version.ref = "powersync" }
@@ -46,9 +49,12 @@ androidx-compose-ui-tooling-preview = { group = "androidx.compose.ui", name = "u
 androidx-compose-material3 = { group = "androidx.compose.material3", name = "material3" }
 androidx-compose-material3-adaptive-navigation-suite = { group = "androidx.compose.material3", name = "material3-adaptive-navigation-suite" }
 
+vico-compose = { group = "com.patrykandpatrick.vico", name = "compose", version.ref = "vico" }
+
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
 kotlin-serialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 hilt-android = { id = "com.google.dagger.hilt.android", version.ref = "hilt" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+dokka = { id = "org.jetbrains.dokka", version.ref = "dokka" }

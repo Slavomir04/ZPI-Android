@@ -11,24 +11,19 @@ import com.example.zpi_android.ui.common.AppDestination
 fun NavGraphBuilder.mainScreenNavigation(
     navController: NavHostController,
     userName: String,
-    onOpenMenu: () -> Unit,
-    onOpenTemplates: () -> Unit,
-    onOpenDevices: () -> Unit,
+    actions: MainScreenActions,
 ) {
     navigation(
         route = AppDestination.MAINSCREEN.route,
         startDestination = MainScreenDestination.DASHBOARD.route,
     ) {
-        MainScreenDestination.entries.forEach { destination -> composable(destination.route) { entry ->
+        composable(MainScreenDestination.DASHBOARD.route) { entry ->
             val parent = remember(entry) { navController.getBackStackEntry(AppDestination.MAINSCREEN.route) }
             MainScreenRoute(
-                currentDestination = destination,
                 userName = userName,
-                onOpenMenu = onOpenMenu,
-                onOpenTemplates = onOpenTemplates,
-                onOpenDevices = onOpenDevices,
+                actions = actions,
                 viewModel = hiltViewModel(parent),
             )
-        } }
+        }
     }
 }

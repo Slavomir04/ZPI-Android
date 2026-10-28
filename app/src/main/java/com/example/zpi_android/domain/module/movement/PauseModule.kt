@@ -6,15 +6,27 @@ import kotlin.math.max
 
 /** Stan detektora pauz. Czasy w milisekundach, liczone z zegara urządzeń pomiarowych. */
 data class PauseState(
+    /** Czy trwa pauza. */
     val isPaused: Boolean = false,
     /** Czas trwającej pauzy (0, gdy brak pauzy). */
     val currentPauseMillis: Long = 0,
     /** Czas ostatniej zakończonej pauzy. */
     val lastPauseMillis: Long = 0,
+    /** Czas najdłuższej zakończonej pauzy. */
     val longestPauseMillis: Long = 0,
     /** Liczba pauz w serii – rośnie w momencie rozpoczęcia każdej pauzy. */
     val pauseCount: Int = 0,
+    /** Zakończone pauzy (trwająca pauza dochodzi dopiero po wznowieniu ruchu). */
+    val pauses: List<PauseInterval> = emptyList(),
 )
+
+/**
+ * Zakończona pauza. Początek liczony od pierwszej próbki w serii.
+ *
+ * @property startOffsetMs początek pauzy (ms od pierwszej próbki w serii)
+ * @property durationMs czas trwania pauzy (ms)
+ */
+data class PauseInterval(val startOffsetMs: Long, val durationMs: Long)
 
 /**
  * Bazowy detektor pauz: pauza = wszystkie moduły nieruchome (sygnał < [stillnessThreshold])
@@ -32,6 +44,7 @@ class PauseModule(
         var hasMoved = false
         var stillSinceMicros: Long? = null
         var lastMicros = 0L
+        var firstMicros: Long? = null
     }
 
     private val devices = HashMap<String, DeviceStillness>()
@@ -43,6 +56,7 @@ class PauseModule(
             val device = devices.getOrPut(deviceId) { DeviceStillness() }
             for (sample in samples) {
                 val time = device.signal.addIfNewer(sample) ?: continue
+                if (device.firstMicros == null) device.firstMicros = time
                 val value = device.signal.value
                 if (value > movementThreshold) device.hasMoved = true
                 if (value < stillnessThreshold && device.hasMoved) {
@@ -66,7 +80,11 @@ class PauseModule(
                 longestPauseMillis = max(state.longestPauseMillis, pauseMillis),
             )
         } else if (state.isPaused) {
-            state.copy(isPaused = false, lastPauseMillis = state.currentPauseMillis, currentPauseMillis = 0)
+            // Koniec pauzy: zapisujemy ją z początkiem liczonym wstecz od ostatniej próbki modułu.
+            val reference = devices.values.maxBy { it.lastMicros }
+            val elapsedMs = (reference.lastMicros - (reference.firstMicros ?: reference.lastMicros)) / 1_000
+            val interval = PauseInterval(startOffsetMs = (elapsedMs - state.currentPauseMillis).coerceAtLeast(0), durationMs = state.currentPauseMillis)
+            state.copy(isPaused = false, lastPauseMillis = state.currentPauseMillis, currentPauseMillis = 0, pauses = state.pauses + interval)
         } else {
             state
         }

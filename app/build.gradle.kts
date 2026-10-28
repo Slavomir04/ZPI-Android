@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.jetbrains.dokka.gradle.engine.parameters.VisibilityModifier
 
 plugins {
     alias(libs.plugins.android.application)
@@ -6,7 +7,7 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.hilt.android)
     alias(libs.plugins.ksp)
-    id("org.jetbrains.dokka")
+    alias(libs.plugins.dokka)
 }
 
 val localProperties = Properties().apply {
@@ -43,9 +44,17 @@ android {
         }
         listOf("TEST_SUPABASE_URL", "TEST_SUPABASE_ANON_KEY", "TEST_POWERSYNC_URL", "TEST_KEY")
             .forEach { name -> testInstrumentationRunnerArguments[name] = localSetting(name) }
+
+        // Symulowane moduły GIMU – nigdy w release. W debug domyślnie włączone;
+        // można wyłączyć wpisem ENABLE_SIMULATED_GIMU=false w local.properties.
+        buildConfigField("boolean", "ENABLE_SIMULATED_GIMU", "false")
     }
 
     buildTypes {
+        debug {
+            val simulatorEnabled = !localSetting("ENABLE_SIMULATED_GIMU").trim().equals("false", ignoreCase = true)
+            buildConfigField("boolean", "ENABLE_SIMULATED_GIMU", simulatorEnabled.toString())
+        }
         release {
             optimization {
                 enable = true
@@ -60,6 +69,19 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+}
+
+dokka {
+    dokkaPublications.html {
+        moduleName.set("gimu-android")
+    }
+    dokkaSourceSets.configureEach {
+        includes.from("Module.md")
+        documentedVisibilities.set(setOf(VisibilityModifier.Public))
+        // Lista deklaracji bez KDoc: lokalnie ustaw true i uruchom ./gradlew :app:dokkaGeneratePublicationHtml
+        // (ostrzeżenia „Undocumented” pojawią się w wyjściu zadania).
+        reportUndocumented.set(false)
     }
 }
 
@@ -88,6 +110,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.vico.compose)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

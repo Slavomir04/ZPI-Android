@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.trainingPlan
@@ -19,34 +20,50 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /** Szablon przygotowany do wyświetlenia na liście. */
 data class TemplateListItem(
+    /** Szablon z repozytorium. */
     val template: ExerciseTemplate,
+    /** Plan treningu odczytany z sekwencji szablonu. */
     val plan: TrainingPlan,
     /** `false` = szablon udostępniony (userId == null) lub cudzy – można go tylko skopiować. */
     val isOwned: Boolean,
-)
-
-data class ExerciseTemplatesUiState(
-    val isLoading: Boolean = true,
-    val items: List<TemplateListItem> = emptyList(),
-    val selectedTemplateId: String? = null,
-    val isSignedIn: Boolean = false,
-    val errorMessage: String? = null,
+    /** `null` = jeszcze nie uruchamiany. */
+    val usage: TemplateUsage? = null,
 ) {
-    val selectedItem: TemplateListItem? get() = items.firstOrNull { it.template.id == selectedTemplateId }
+    /** Czy przed ćwiczeniem trzeba przejść przez przygotowanie (dwa moduły + montaż + strony). */
+    val requiresSetup: Boolean get() = plan.settings.symmetryTracking
 }
 
+data class ExerciseTemplatesUiState(
+    /** Czy lista jest jeszcze wczytywana. */
+    val isLoading: Boolean = true,
+    /** Szablony po filtrowaniu i w docelowej kolejności. */
+    val items: List<TemplateListItem> = emptyList(),
+    /** Ile szablonów jest w ogóle (żeby odróżnić „brak szablonów” od „brak wyników wyszukiwania”). */
+    val totalCount: Int = 0,
+    /** Bieżąca fraza wyszukiwania. */
+    val query: String = "",
+    /** Czy użytkownik jest zalogowany. */
+    val isSignedIn: Boolean = false,
+    /** Komunikat błędu do pokazania albo `null`. */
+    val errorMessage: String? = null,
+)
+
+/**
+ * Lista szablonów: wyszukiwanie po nazwie (na bieżąco) i kolejność według ostatniego uruchomienia.
+ * Datę ostatniego uruchomienia bierze z historii ćwiczeń ([IExerciseRepository.observeHistory] – bez surowych próbek).
+ */
 @HiltViewModel
 class ExerciseTemplatesViewModel @Inject constructor(
     private val templateRepository: IExerciseTemplateRepository,
+    exerciseRepository: IExerciseRepository,
     authRepository: IAuthRepository,
 ) : ViewModel() {
 
-    private val selectedTemplateId = MutableStateFlow<String?>(null)
+    private val query = MutableStateFlow("")
     private val errorMessage = MutableStateFlow<String?>(null)
 
     /** `null` = jeszcze wczytujemy. Repozytorium samo śledzi zalogowanego użytkownika i zmiany w bazie. */
@@ -58,20 +75,28 @@ class ExerciseTemplatesViewModel @Inject constructor(
             emit(emptyList())
         }
 
+    /** Historia jest tylko do sortowania – jeśli się nie wczyta, lista i tak działa (kolejność wg daty utworzenia). */
+    private val usage: Flow<Map<String, TemplateUsage>> = exerciseRepository.observeHistory()
+        .map(::templateUsage)
+        .onStart { emit(emptyMap()) }
+        .catch { emit(emptyMap()) }
+
+    /** Stan listy szablonów. */
     val uiState: StateFlow<ExerciseTemplatesUiState> =
-        combine(templates, authRepository.user, selectedTemplateId, errorMessage) { templates, user, selectedId, error ->
-            val items = templates.orEmpty().map { template ->
+        combine(templates, usage, authRepository.user, query, errorMessage) { templates, usage, user, query, error ->
+            val all = templates.orEmpty().map { template ->
                 TemplateListItem(
                     template = template,
                     plan = template.trainingPlan(),
                     isOwned = user != null && template.userId == user.id,
+                    usage = usage[template.id],
                 )
             }
             ExerciseTemplatesUiState(
                 isLoading = templates == null,
-                items = items,
-                // Jeśli zaznaczony szablon zniknął (usunięty), zaznaczenie znika samo.
-                selectedTemplateId = selectedId?.takeIf { id -> items.any { it.template.id == id } },
+                items = orderTemplates(all, query),
+                totalCount = all.size,
+                query = query,
                 isSignedIn = user != null,
                 errorMessage = error,
             )
@@ -81,9 +106,9 @@ class ExerciseTemplatesViewModel @Inject constructor(
             initialValue = ExerciseTemplatesUiState(),
         )
 
-    /** Kliknięcie zaznaczonego szablonu odznacza go. */
-    fun selectTemplate(id: String) {
-        selectedTemplateId.update { current -> if (current == id) null else id }
+    /** Ustawia frazę wyszukiwania [value]; lista filtruje się na bieżąco. */
+    fun onQueryChange(value: String) {
+        query.value = value.take(MAX_QUERY_LENGTH)
     }
 
     fun deleteTemplate(id: String) {
@@ -98,7 +123,12 @@ class ExerciseTemplatesViewModel @Inject constructor(
         }
     }
 
+    /** Zamyka komunikat błędu. */
     fun dismissError() {
         errorMessage.value = null
+    }
+
+    private companion object {
+        const val MAX_QUERY_LENGTH = 60
     }
 }

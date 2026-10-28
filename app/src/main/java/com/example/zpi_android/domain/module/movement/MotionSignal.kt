@@ -7,8 +7,8 @@ import kotlin.math.sqrt
 /*
  * Wspólne narzędzia dla bazowych modułów analizy ruchu (RepCounter, Dynamics, Pause).
  *
- * To PROSTE heurystyki, żeby podgląd na żywo działał end-to-end z prawdziwymi czujnikami.
- * Docelowe algorytmy zespołu analizy podłącza się tak samo – jako kolejne IModule<ImuData, State>.
+ * To proste heurystyki, które zasilają podgląd na żywo danymi z prawdziwych czujników.
+ * Inne algorytmy podłącza się tak samo – jako kolejne IModule<ImuData, State>.
  */
 
 /**
@@ -31,6 +31,8 @@ internal class MotionSignal(private val smoothing: Float = DEFAULT_SMOOTHING) {
         private set
 
     private val clock = ControllerClock()
+    /** Przesunięcie sklejające oś czasu po restarcie zegara modułu (patrz [addIfNewer]). */
+    private var rebaseMicros = 0L
     private val magnitudes = FloatArray(GRAVITY_WINDOW)
     private var magnitudeCount = 0
     private var magnitudeIndex = 0
@@ -42,9 +44,18 @@ internal class MotionSignal(private val smoothing: Float = DEFAULT_SMOOTHING) {
      * @return znacznik czasu próbki w µs albo `null`, gdy była starsza (duplikat / zła kolejność) i została pominięta.
      */
     fun addIfNewer(sample: ImuData): Long? {
-        val time = clock.unwrap(sample.controllerTimestampUs)
+        var time = clock.unwrap(sample.controllerTimestampUs) + rebaseMicros
         val last = lastTimestampMicros
-        if (last != null && time <= last) return null
+        if (last != null && time <= last) {
+            // Niewielkie cofnięcie = duplikat albo zła kolejność → pomijamy.
+            if (last - time < CLOCK_RESET_MICROS) return null
+            // Duże cofnięcie = zegar modułu zaczął od nowa (restart / ponowne połączenie modułu w trakcie serii).
+            // Bez tego wszystkie dalsze próbki byłyby „starsze” i podgląd zamarłby do końca serii –
+            // sklejamy oś czasu tak, jakby próbka przyszła tuż po poprzedniej.
+            val shift = last - time + NOMINAL_STEP_MICROS
+            rebaseMicros += shift
+            time += shift
+        }
 
         val magnitudeRaw = sqrt(
             sample.accelX.toFloat() * sample.accelX + sample.accelY.toFloat() * sample.accelY + sample.accelZ.toFloat() * sample.accelZ,
@@ -75,6 +86,8 @@ internal class MotionSignal(private val smoothing: Float = DEFAULT_SMOOTHING) {
 
     companion object {
         const val GRAVITY = 9.80665f
+        private const val CLOCK_RESET_MICROS = 500_000L
+        private const val NOMINAL_STEP_MICROS = 10_000L
         const val DEFAULT_SMOOTHING = 0.25f
         private const val GRAVITY_WINDOW = 200   // ~2 s przy 100 Hz
         private const val WARMUP_SAMPLES = 50     // ~0,5 s: rozgrzewka kalibracji, estymata po każdej próbce

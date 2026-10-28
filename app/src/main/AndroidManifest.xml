@@ -4,6 +4,18 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Moduły GIMU (BLE). neverForLocation: skan służy tylko do znalezienia czujników, nie do lokalizacji.
+         Uwaga: z tą flagą Android odfiltrowuje tzw. beacony – moduły GIMU nimi nie są, więc to nie przeszkadza. -->
+    <uses-permission
+        android:name="android.permission.BLUETOOTH_SCAN"
+        android:usesPermissionFlags="neverForLocation"
+        tools:targetApi="s" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+    <!-- required=false: aplikacja instaluje się też bez BLE (emulator) – wtedy działa symulator / historia. -->
+    <uses-feature
+        android:name="android.hardware.bluetooth_le"
+        android:required="false" />
+
     <application
         android:name=".ZpiApplication"
         android:allowBackup="true"

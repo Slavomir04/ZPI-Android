@@ -11,6 +11,11 @@ data class Exercise @OptIn(ExperimentalTime::class) constructor(
     val description: String? = null,
     val exerciseTemplate: ExerciseTemplate,
     val data: ExerciseData? = null,
+    /**
+     * Wyniki analizy i korekty (serie, powtórzenia, symetria) – kolumna EXERCISE.result_json.
+     * `null`, gdy ćwiczenie zapisano bez wyniku.
+     */
+    val result: ExerciseResult? = null,
     val status: Status,
     val createdAt: Instant = Clock.System.now(),
     val updatedAt: Instant = createdAt,

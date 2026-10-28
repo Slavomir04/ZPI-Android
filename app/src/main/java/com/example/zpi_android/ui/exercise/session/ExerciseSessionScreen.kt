@@ -2,11 +2,17 @@ package com.example.zpi_android.ui.exercise.session
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -52,7 +58,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.PauseRecord
+import com.example.zpi_android.domain.exercise.RepRecord
+import com.example.zpi_android.domain.exercise.SetRecord
+import com.example.zpi_android.domain.exercise.SideAssignment
+import com.example.zpi_android.domain.exercise.TraceRecord
+import com.example.zpi_android.domain.module.symmetry.RepSymmetry
+import com.example.zpi_android.ui.common.charts.ChartColors
+import com.example.zpi_android.ui.exercise.summary.SetSummaryContent
+import com.example.zpi_android.ui.exercise.summary.TestBadge
+import com.example.zpi_android.ui.exercise.summary.repSymmetryText
 import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
@@ -74,21 +91,31 @@ import com.example.zpi_android.ui.theme.*
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
-/** Górna granica skali wskaźnika dynamiki (m/s²). Do uzgodnienia z modułem analizy. */
+/** Górna granica skali wskaźnika dynamiki (m/s²). */
 private const val DYNAMICS_SCALE_MAX = 15f
 
+/** Ekran treningu: kolejne serie z podglądem na żywo i podsumowaniem po każdej serii. */
 @Composable
 fun ExerciseSessionRoute(
     onClose: () -> Unit,
+    /** Ćwiczenie zapisane – przejście do jego podsumowania. */
+    onFinished: (exerciseId: String) -> Unit,
     viewModel: ExerciseSessionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(state.isClosed) {
         if (state.isClosed) onClose()
     }
+    LaunchedEffect(state.finishedExerciseId) {
+        state.finishedExerciseId?.let { id ->
+            viewModel.onAction(ExerciseSessionAction.FinishedHandled)
+            onFinished(id)
+        }
+    }
     ExerciseSessionScreen(state = state, onAction = viewModel::onAction)
 }
 
+/** Widok treningu dla gotowego [ExerciseSessionUiState]. */
 @Composable
 fun ExerciseSessionScreen(
     state: ExerciseSessionUiState,
@@ -97,8 +124,7 @@ fun ExerciseSessionScreen(
     var showExitDialog by remember { mutableStateOf(false) }
 
     // Potwierdzenie potrzebne tylko wtedy, gdy jest co stracić: trwa seria albo są już wyniki.
-    val needsExitConfirmation = state.phase == SessionPhase.IN_SET ||
-        (state.phase == SessionPhase.READY && state.results.isNotEmpty())
+    val needsExitConfirmation = state.phase == SessionPhase.IN_SET || state.results.isNotEmpty()
 
     fun requestExit() {
         if (state.isFinishing) return
@@ -138,7 +164,7 @@ fun ExerciseSessionScreen(
                 ScreenHeader(
                     title = state.template?.name.orEmpty(),
                     subtitle = when (state.phase) {
-                        SessionPhase.FINISHED -> "Trening ukończony"
+                        SessionPhase.SET_SUMMARY -> "Seria ${state.results.size} z ${state.totalSets} · podsumowanie"
                         SessionPhase.IN_SET -> "Seria ${state.currentSetNumber} z ${state.totalSets} · w trakcie"
                         else -> "Seria ${state.currentSetNumber} z ${state.totalSets}"
                     },
@@ -156,11 +182,12 @@ fun ExerciseSessionScreen(
                 when (state.phase) {
                     SessionPhase.READY -> ReadyContent(state, onStartSet = { onAction(ExerciseSessionAction.StartSet) })
                     SessionPhase.IN_SET -> LiveContent(state, onEndSet = { onAction(ExerciseSessionAction.EndSet) })
-                    SessionPhase.FINISHED -> FinishedContent(state, onFinish = { onAction(ExerciseSessionAction.FinishExercise) })
+                    SessionPhase.SET_SUMMARY -> SetSummaryPhaseContent(state, onAction)
                     else -> Unit
                 }
 
-                if (state.phase != SessionPhase.FINISHED) {
+                // Po ostatniej serii główny przycisk i tak zapisuje ćwiczenie – drugi „Zakończ” byłby zbędny.
+                if (!(state.phase == SessionPhase.SET_SUMMARY && !state.hasMoreSets)) {
                     TextButton(
                         onClick = { requestExit() },
                         enabled = !state.isFinishing,
@@ -232,12 +259,6 @@ private fun ReadyContent(state: ExerciseSessionUiState, onStartSet: () -> Unit) 
             Text("Rozpocznij serię ${state.currentSetNumber}", fontWeight = FontWeight.Bold, fontSize = 16.sp)
         }
     }
-    state.results.lastOrNull()?.let { last ->
-        AppPanel {
-            PanelTitle("Poprzednia seria")
-            SetResultRow(last)
-        }
-    }
 }
 
 /** Informacja o modułach: ile połączonych i których wymaganych brakuje. */
@@ -249,6 +270,24 @@ private fun DeviceStatus(state: ExerciseSessionUiState) {
         color = if (connected == 0) Red400 else Slate400,
         fontSize = 12.sp,
     )
+    state.sideAssignment?.let { sides ->
+        val left = sides.leftDeviceId in state.connectedDeviceIds
+        val right = sides.rightDeviceId in state.connectedDeviceIds
+        Text(
+            "Lewe: ${shortDeviceId(sides.leftDeviceId)}${if (left) "" else " (rozłączone)"} · " +
+                "Prawe: ${shortDeviceId(sides.rightDeviceId)}${if (right) "" else " (rozłączone)"}",
+            color = if (left && right) Slate400 else Red400,
+            fontSize = 12.sp,
+        )
+    }
+    if (state.usesSimulatedDevices) {
+        Text(
+            "Tryb testowy: dane z symulowanych modułów, nie z czujników.",
+            color = SimulationAccent,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+    }
     if (state.missingDeviceNames.isNotEmpty()) {
         Text(
             "Niepołączone moduły wymagane przez szablon: ${state.missingDeviceNames.joinToString()}",
@@ -258,6 +297,13 @@ private fun DeviceStatus(state: ExerciseSessionUiState) {
         )
     }
 }
+
+/** „SIM-01” albo końcówka adresu MAC („…3F:A1”). */
+private fun shortDeviceId(id: String): String =
+    if (id.startsWith("SIM-")) id else id.split(':').takeLast(2).joinToString(":", prefix = "…")
+
+/** Ten sam akcent co na ekranie urządzeń – symulacja ma się wyraźnie odróżniać od pomiaru. */
+private val SimulationAccent = Color(0xFFFBBF24)
 
 // ---------------------------------------------------------------------------------------------
 // Etap IN_SET – podgląd na żywo; widoczne kafelki zależą od ustawień szablonu
@@ -269,13 +315,23 @@ private fun LiveContent(state: ExerciseSessionUiState, onEndSet: () -> Unit) {
     val settings = state.settings
 
     if (!live.sensorsConnected) ConnectionLostBanner()
+    if (state.usesSimulatedDevices) {
+        Text("TRYB TESTOWY · dane symulowane", color = SimulationAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
+    }
 
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Text("Plan: ${(state.currentPlan ?: SetStep()).describe()}", color = Slate400, fontSize = 13.sp, modifier = Modifier.weight(1f))
         Text("Czas serii ${formatClock(live.setElapsedMs)}", color = Slate300, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
     }
 
-    if (settings.movementDynamics) {
+    if (settings.symmetryTracking && state.sideAssignment == null) {
+        Text("Brak przypisania stron – pomiar symetrii w tej serii jest wyłączony.", color = Red400, fontSize = 12.sp)
+    }
+
+    if (state.isSymmetryMode) {
+        // Tryb symetrii: słupki „Lewe / Prawe” zastępują speedometer (pokazują tę samą wielkość – dynamikę – osobno dla stron).
+        SymmetryLivePanel(live)
+    } else if (settings.movementDynamics) {
         AppPanel {
             PanelTitle("Dynamika ruchu", "Bieżące przyspieszenie ruchu")
             SpeedGauge(
@@ -396,47 +452,153 @@ private fun ConnectionLostBanner() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Etap FINISHED – podsumowanie
+// Etap SET_SUMMARY – podsumowanie właśnie zakończonej serii
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun FinishedContent(state: ExerciseSessionUiState, onFinish: () -> Unit) {
-    AppPanel {
-        PanelTitle(
-            "Podsumowanie",
-            "${setsCountLabel(state.results.size)} · łączny czas serii ${formatClock(state.results.sumOf { it.durationMs })}",
-        )
-        state.results.forEachIndexed { index, result ->
-            if (index > 0) HorizontalDivider(color = Slate800)
-            SetResultRow(result)
+private fun SetSummaryPhaseContent(state: ExerciseSessionUiState, onAction: (ExerciseSessionAction) -> Unit) {
+    val last = state.lastResult ?: return
+    SetSummaryContent(
+        record = last,
+        settings = state.settings,
+        editable = true,
+        onCorrect = { reps, weight -> onAction(ExerciseSessionAction.CorrectSet(last.setNumber, reps, weight)) },
+    )
+    if (state.hasMoreSets) {
+        AppPanel(contentSpacing = 10.dp) {
+            PanelTitle("Następna: seria ${state.currentSetNumber} z ${state.totalSets}", "Plan: ${(state.currentPlan ?: SetStep()).describe()}")
+            DeviceStatus(state)
+            Button(
+                onClick = { onAction(ExerciseSessionAction.StartSet) },
+                enabled = state.canStartSet && !state.isFinishing,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+            ) {
+                Text("Rozpocznij kolejną serię", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
         }
-    }
-    Button(onClick = onFinish, enabled = !state.isFinishing, modifier = Modifier.fillMaxWidth().height(56.dp)) {
-        if (state.isFinishing) {
-            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-        } else {
-            Text("Zapisz i zakończ", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+    } else {
+        Button(
+            onClick = { onAction(ExerciseSessionAction.FinishExercise) },
+            enabled = !state.isFinishing,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        ) {
+            if (state.isFinishing) {
+                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            } else {
+                Text("Przejdź do podsumowania ćwiczenia", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            }
         }
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// Tryb symetrii na żywo: dwa słupki + poziomica
+// ---------------------------------------------------------------------------------------------
+
+/** Kolory stron – te same co na ekranie przygotowania i na wykresach. */
+private val LeftColor = ChartColors.Left
+private val RightColor = ChartColors.Right
+
+/**
+ * Słupki pokazują aktualne przyspieszenie ruchu każdego modułu: |‖a‖ − g| w m/s² (bez grawitacji),
+ * na wspólnej skali 0–[DYNAMICS_SCALE_MAX] – ta sama definicja co speedometer, więc wartości są porównywalne.
+ * Poziomica pokazuje wynik ostatniego ZAKOŃCZONEGO powtórzenia i trzyma go do następnego.
+ */
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun SetResultRow(result: SetResult) {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Seria ${result.setNumber}", color = Slate200, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text(formatClock(result.durationMs), color = Slate400, fontSize = 12.sp)
+private fun SymmetryLivePanel(live: LiveSetUiState) {
+    AppPanel {
+        PanelTitle("Lewa i prawa strona", "Bieżące przyspieszenie ruchu (bez grawitacji)")
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally)) {
+            AccelerationBar("Lewe", live.leftAcceleration, live.peakLeft, LeftColor, Modifier.weight(1f))
+            AccelerationBar("Prawe", live.rightAcceleration, live.peakRight, RightColor, Modifier.weight(1f))
         }
-        Text("Plan: ${result.plan.describe()}", color = Slate500, fontSize = 12.sp)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            result.reps?.let { InfoChip("$it powt.", accent = true) }
-            result.peakDynamics?.let { InfoChip("maks. ${formatAcceleration(it)} m/s²", accent = true) }
-            result.longestPauseMs?.let { InfoChip(if (it > 0) "najdł. pauza ${formatPause(it)}" else "bez pauz", accent = true) }
-        }
+        SymmetryLevel(live)
     }
 }
+
+@Composable
+private fun AccelerationBar(label: String, value: Float, peak: Float, color: Color, modifier: Modifier = Modifier) {
+    // Animacja wygładza skoki między odświeżeniami modułu (~60 Hz) i nie blokuje wątku UI.
+    val fraction by animateFloatAsState((value / DYNAMICS_SCALE_MAX).coerceIn(0f, 1f), animationSpec = tween(120), label = "bar$label")
+    val peakFraction = (peak / DYNAMICS_SCALE_MAX).coerceIn(0f, 1f)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("${formatAcceleration(value)} m/s²", color = Slate200, fontSize = 18.sp, fontWeight = FontWeight.Black)
+        Box(
+            Modifier
+                .height(BAR_HEIGHT)
+                .fillMaxWidth(0.55f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(Slate800),
+        ) {
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(fraction).background(color))
+            // Kreska maksimum w serii.
+            Box(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = BAR_HEIGHT * peakFraction)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(Slate200.copy(alpha = if (peak > 0f) 0.7f else 0f)),
+            )
+        }
+        Text(label, color = color, fontWeight = FontWeight.Bold)
+        Text("maks. ${formatAcceleration(peak)}", color = Slate500, fontSize = 11.sp)
+    }
+}
+
+/** Poziomica: środek = symetrycznie, bąbel w stronę przeważającej strony. 100 − [LEVEL_RANGE_PERCENT] % i gorzej = skraj. */
+@Composable
+private fun SymmetryLevel(live: LiveSetUiState) {
+    val last = live.lastRepSymmetry
+    val direction = when (last?.dominantSide) {
+        BodySide.LEFT -> -1f
+        BodySide.RIGHT -> 1f
+        null -> 0f
+    }
+    val deviation = last?.let { ((100 - it.symmetryPercent) / LEVEL_RANGE_PERCENT).coerceIn(0f, 1f) } ?: 0f
+    val target = direction * deviation
+    val offset by animateFloatAsState(target, animationSpec = tween(400), label = "levelBubble")
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Symetria ostatniego powtórzenia", color = Slate400, fontSize = 12.sp)
+            if (live.symmetryIsTest) TestBadge("WYNIK TESTOWY")
+        }
+        BoxWithConstraints(
+            Modifier
+                .fillMaxWidth()
+                .height(36.dp)
+                .clip(RoundedCornerShape(18.dp))
+                .background(Slate950)
+                .border(1.dp, Slate800, RoundedCornerShape(18.dp)),
+        ) {
+            val travel = (maxWidth - BUBBLE_SIZE) / 2
+            Text("L", color = LeftColor, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
+            Text("P", color = RightColor, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp))
+            Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Slate500))
+            Box(
+                Modifier
+                    .align(Alignment.Center)
+                    .offset(x = travel * offset)
+                    .size(BUBBLE_SIZE)
+                    .clip(CircleShape)
+                    .background(if (last == null) Slate800 else Cyan400.copy(alpha = 0.85f)),
+            )
+        }
+        Text(
+            last?.let { repSymmetryText(it.symmetryPercent, it.dominantSide) + " · powt. ${it.repNumber}" } ?: "Czekam na pierwsze zakończone powtórzenie…",
+            color = if (last == null) Slate500 else Slate200,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+    }
+}
+
+private val BAR_HEIGHT = 170.dp
+private val BUBBLE_SIZE = 26.dp
+/** Odchylenie od 100 %, przy którym bąbel dochodzi do krawędzi (70 % i mniej = skraj). */
+private const val LEVEL_RANGE_PERCENT = 30f
 
 /** Pasek postępu z segmentem na każdą serię: wykonana / trwająca / zaplanowana. */
 @Composable
@@ -454,7 +616,7 @@ private fun SetProgressBar(total: Int, completed: Int, inSet: Boolean) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Podglądy (Android Studio → Split/Design)
+// Podglądy
 // ---------------------------------------------------------------------------------------------
 
 private val previewPlan = TrainingPlan(
@@ -472,10 +634,11 @@ private val previewTemplate = ExerciseTemplate(
 )
 
 private val previewResults = listOf(
-    SetResult(1, SetStep(8, 60.0), 41_000, 8, 6.4f, 3_200),
-    SetResult(2, SetStep(8, 60.0), 44_500, 8, 5.9f, 0),
-    SetResult(3, SetStep(6, 70.0), 38_100, 6, 5.1f, 4_900),
-    SetResult(4, SetStep(6, 70.0), 40_300, 5, 4.6f, 6_100),
+    SetRecord(setNumber = 1, plannedReps = 8, plannedWeightKg = 60.0, detectedReps = 8, startedAtEpochMs = 0, durationMs = 41_000, pauses = emptyList(), peakAccelerationMs2 = 6.4f),
+    SetRecord(setNumber = 2, plannedReps = 8, plannedWeightKg = 60.0, detectedReps = 7, correctedReps = 8, startedAtEpochMs = 0, durationMs = 44_500,
+        pauses = listOf(PauseRecord(20_000, 3_200)), peakAccelerationMs2 = 5.9f,
+        reps = (1..7).map { RepRecord(it, it * 2_400L, it * 2_400L + 2_000, 6f - it * 0.2f) },
+        trace = TraceRecord(100, combined = List(300) { (kotlin.math.abs(kotlin.math.sin(it / 6.0)) * 5).toFloat() })),
 )
 
 @Preview(name = "Seria w trakcie – pauza ponad progiem", showBackground = true, backgroundColor = 0xFF020617, heightDp = 1000)
@@ -524,17 +687,39 @@ private fun ReadyPreview() {
     }
 }
 
-@Preview(name = "Podsumowanie", showBackground = true, backgroundColor = 0xFF020617, heightDp = 900)
+@Preview(name = "Podsumowanie serii", showBackground = true, backgroundColor = 0xFF020617, heightDp = 1500)
 @Composable
-private fun FinishedPreview() {
+private fun SetSummaryPhasePreview() {
     ZpiandroidTheme {
         ExerciseSessionScreen(
             state = ExerciseSessionUiState(
-                phase = SessionPhase.FINISHED,
+                phase = SessionPhase.SET_SUMMARY,
                 template = previewTemplate,
                 plan = previewPlan,
-                currentSetIndex = 4,
+                currentSetIndex = 2,
                 results = previewResults,
+                connectedDeviceIds = setOf("SIM-IMU-1"),
+            ),
+            onAction = {},
+        )
+    }
+}
+
+@Preview(name = "Seria w trybie symetrii", showBackground = true, backgroundColor = 0xFF020617, heightDp = 1100)
+@Composable
+private fun SymmetryLivePreview() {
+    ZpiandroidTheme {
+        ExerciseSessionScreen(
+            state = ExerciseSessionUiState(
+                phase = SessionPhase.IN_SET,
+                template = previewTemplate,
+                plan = previewPlan.copy(settings = previewPlan.settings.copy(symmetryTracking = true)),
+                sideAssignment = SideAssignment("SIM-01", "SIM-02", SideAssignment.Method.SIMULATED_BUTTON),
+                connectedDeviceIds = setOf("SIM-01", "SIM-02"),
+                live = LiveSetUiState(
+                    setElapsedMs = 18_000, repCount = 4, leftAcceleration = 3.8f, rightAcceleration = 4.6f, peakLeft = 4.9f, peakRight = 5.6f,
+                    lastRepSymmetry = RepSymmetry(4, 86, BodySide.RIGHT), symmetryIsTest = true,
+                ),
             ),
             onAction = {},
         )

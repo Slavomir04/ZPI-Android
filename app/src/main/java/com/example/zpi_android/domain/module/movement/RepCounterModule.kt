@@ -3,10 +3,26 @@ package com.example.zpi_android.domain.module.movement
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.IModule
 
+/** Zakończone powtórzenie. Czasy od pierwszej próbki modułu w tej serii (≈ od startu serii). */
+data class CompletedRep(
+    /** Numer powtórzenia w serii, od 1. */
+    val number: Int,
+    /** Początek powtórzenia (ms). */
+    val startOffsetMs: Long,
+    /** Koniec powtórzenia (ms). */
+    val endOffsetMs: Long,
+    /** Szczytowe przyspieszenie liniowe w trakcie powtórzenia, m/s². */
+    val peakAcceleration: Float,
+)
+
 /** Stan licznika powtórzeń. */
 data class RepCountState(
+    /** Liczba powtórzeń (najwyższy licznik spośród modułów). */
     val count: Int = 0,
+    /** Czy trwa ruch (powtórzenie w toku). */
     val isMoving: Boolean = false,
+    /** Lista zakończonych powtórzeń modułu, który naliczył ich najwięcej (zgodna z [count]). */
+    val reps: List<CompletedRep> = emptyList(),
 )
 
 /**
@@ -24,52 +40,22 @@ class RepCounterModule(
     private val minMovementMillis: Long = 400,
 ) : IModule<ImuData, RepCountState> {
 
-    private class DeviceReps {
-        val signal = MotionSignal()
-        var isMoving = false
-        var movementStartMicros = 0L
-        var restStartMicros: Long? = null
-        var count = 0
-    }
-
-    private val devices = HashMap<String, DeviceReps>()
+    private val devices = HashMap<String, RepDetector>()
     private var state = RepCountState()
 
     override fun update(data: List<ImuData>): RepCountState {
         if (data.isEmpty()) return state
         for ((deviceId, samples) in data.byDeviceInTimeOrder()) {
-            val device = devices.getOrPut(deviceId) { DeviceReps() }
-            for (sample in samples) {
-                val time = device.signal.addIfNewer(sample) ?: continue
-                process(device, device.signal.value, time)
-            }
+            val detector = devices.getOrPut(deviceId) { RepDetector(movementThreshold, restThreshold, minRestMillis, minMovementMillis) }
+            samples.forEach(detector::add)
         }
+        val leader = devices.values.maxBy { it.reps.size }
         state = RepCountState(
-            count = devices.values.maxOf { it.count },
+            count = leader.reps.size,
             isMoving = devices.values.any { it.isMoving },
+            reps = if (leader.reps.size == state.reps.size) state.reps else leader.reps.toList(),
         )
         return state
-    }
-
-    private fun process(device: DeviceReps, value: Float, timeMicros: Long) {
-        if (!device.isMoving) {
-            if (value > movementThreshold) {
-                device.isMoving = true
-                device.movementStartMicros = timeMicros
-                device.restStartMicros = null
-            }
-            return
-        }
-        if (value >= restThreshold) {
-            device.restStartMicros = null
-            return
-        }
-        val restStart = device.restStartMicros ?: timeMicros.also { device.restStartMicros = it }
-        if (timeMicros - restStart >= minRestMillis * 1_000) {
-            if (restStart - device.movementStartMicros >= minMovementMillis * 1_000) device.count++
-            device.isMoving = false
-            device.restStartMicros = null
-        }
     }
 
     override fun getState(): RepCountState = state
@@ -78,5 +64,65 @@ class RepCounterModule(
         devices.clear()
         state = RepCountState()
         return state
+    }
+}
+
+/**
+ * Wykrywanie powtórzeń w strumieniu JEDNEGO modułu – wspólne dla licznika powtórzeń
+ * i testowego modułu symetrii (każda strona osobno).
+ */
+internal class RepDetector(
+    private val movementThreshold: Float = 2.0f,
+    private val restThreshold: Float = 0.6f,
+    private val minRestMillis: Long = 250,
+    private val minMovementMillis: Long = 400,
+) {
+    private val signal = MotionSignal()
+    private var firstMicros: Long? = null
+    var isMoving = false
+        private set
+    private var movementStartMicros = 0L
+    private var restStartMicros: Long? = null
+    private var peak = 0f
+
+    val reps = ArrayList<CompletedRep>()
+
+    /** Bieżące przyspieszenie liniowe modułu, m/s². */
+    val currentAcceleration: Float get() = signal.value
+
+    /** @return zakończone właśnie powtórzenie albo `null`. */
+    fun add(sample: ImuData): CompletedRep? {
+        val time = signal.addIfNewer(sample) ?: return null
+        if (firstMicros == null) firstMicros = time
+        val value = signal.value
+        if (!isMoving) {
+            if (value > movementThreshold) {
+                isMoving = true
+                movementStartMicros = time
+                restStartMicros = null
+                peak = value
+            }
+            return null
+        }
+        if (value > peak) peak = value
+        if (value >= restThreshold) {
+            restStartMicros = null
+            return null
+        }
+        val restStart = restStartMicros ?: time.also { restStartMicros = it }
+        if (time - restStart < minRestMillis * 1_000) return null
+
+        isMoving = false
+        restStartMicros = null
+        if (restStart - movementStartMicros < minMovementMillis * 1_000) return null
+        val origin = firstMicros ?: movementStartMicros
+        val rep = CompletedRep(
+            number = reps.size + 1,
+            startOffsetMs = (movementStartMicros - origin) / 1_000,
+            endOffsetMs = (restStart - origin) / 1_000,
+            peakAcceleration = peak,
+        )
+        reps += rep
+        return rep
     }
 }

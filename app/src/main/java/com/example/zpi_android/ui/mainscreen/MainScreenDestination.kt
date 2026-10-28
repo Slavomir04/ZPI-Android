@@ -4,6 +4,10 @@ import androidx.annotation.StringRes
 import com.example.zpi_android.R
 import com.example.zpi_android.ui.common.AppDestination
 
+/**
+ * Ekrany w grafie „mainscreen” – tylko Start. Historia, Statystyki, Szablony i Urządzenia to osobne trasy
+ * w AppNavigation, a menu boczne opisuje [com.example.zpi_android.ui.common.AppMenuItem].
+ */
 enum class MainScreenDestination(
     val route: String,
     @param:StringRes val labelRes: Int,
@@ -11,17 +15,5 @@ enum class MainScreenDestination(
     DASHBOARD(
         "${AppDestination.MAINSCREEN.route}/dashboard",
         R.string.nav_dashboard,
-    ),
-    SENSORS(
-        "${AppDestination.MAINSCREEN.route}/sensors",
-        R.string.nav_sensors,
-    ),
-    HISTORY(
-        "${AppDestination.MAINSCREEN.route}/history",
-        R.string.nav_history,
-    ),
-    ANALYSIS(
-        "${AppDestination.MAINSCREEN.route}/analysis",
-        R.string.nav_analysis,
     ),
 }

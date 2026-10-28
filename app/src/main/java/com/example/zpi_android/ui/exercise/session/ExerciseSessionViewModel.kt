@@ -7,22 +7,42 @@ import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.ble.DeviceConnectionState
 import com.example.zpi_android.data.ble.IBleSensorManager
+import com.example.zpi_android.data.exercise.RecentExerciseResults
+import com.example.zpi_android.data.simulation.isSimulatedDeviceId
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
+import com.example.zpi_android.domain.exercise.MotionAnalysis
+import com.example.zpi_android.domain.exercise.PauseRecord
+import com.example.zpi_android.domain.exercise.RepRecord
+import com.example.zpi_android.domain.exercise.RepSymmetryRecord
+import com.example.zpi_android.domain.exercise.SampleRange
+import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
+import com.example.zpi_android.domain.exercise.SideAssignment
+import com.example.zpi_android.domain.exercise.SymmetryRecord
+import com.example.zpi_android.domain.exercise.TemplateSnapshot
+import com.example.zpi_android.domain.exercise.TraceRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.trainingPlan
+import com.example.zpi_android.domain.exercise.withSet
 import com.example.zpi_android.domain.module.IModuleService
+import com.example.zpi_android.domain.module.movement.AccelerationTrace
 import com.example.zpi_android.domain.module.movement.DynamicsModule
 import com.example.zpi_android.domain.module.movement.DynamicsState
 import com.example.zpi_android.domain.module.movement.PauseModule
 import com.example.zpi_android.domain.module.movement.PauseState
 import com.example.zpi_android.domain.module.movement.RepCountState
 import com.example.zpi_android.domain.module.movement.RepCounterModule
+import com.example.zpi_android.domain.module.movement.SideDynamicsModule
+import com.example.zpi_android.domain.module.movement.SideDynamicsState
+import com.example.zpi_android.domain.module.symmetry.ISymmetryModuleFactory
+import com.example.zpi_android.domain.module.symmetry.RepSymmetry
+import com.example.zpi_android.domain.module.symmetry.SymmetryState
 import com.example.zpi_android.domain.notification.ISoundNotifier
 import com.example.zpi_android.ui.common.NavArgs
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -43,89 +63,142 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** Etapy ekranu treningu. */
 enum class SessionPhase {
-    LOADING,   // wczytywanie szablonu
-    NOT_FOUND, // szablon nie istnieje / niedostępny
-    READY,     // przerwa między seriami – czekamy na „Rozpocznij serię”
-    IN_SET,    // trwa seria – podgląd na żywo
-    FINISHED,  // wszystkie serie wykonane – podsumowanie
+    LOADING,     // wczytywanie szablonu
+    NOT_FOUND,   // szablon nie istnieje / niedostępny
+    READY,       // przed pierwszą serią – czekamy na „Rozpocznij serię”
+    IN_SET,      // trwa seria – podgląd na żywo
+    SET_SUMMARY, // podsumowanie właśnie zakończonej serii (z korektą) → kolejna seria albo podsumowanie ćwiczenia
 }
 
 /** Wszystko, co pokazuje podgląd na żywo trwającej serii. */
 data class LiveSetUiState(
+    /** Czas trwania serii (ms). */
     val setElapsedMs: Long = 0,
+    /** Liczba wykrytych powtórzeń. */
     val repCount: Int = 0,
+    /** Czy trwa ruch (powtórzenie w toku). */
     val isMoving: Boolean = false,
     /** Przyspieszenie ruchu w m/s² (moduł dynamiki). */
     val dynamics: Float = 0f,
+    /** Najwyższe przyspieszenie w serii (m/s²). */
     val peakDynamics: Float = 0f,
+    /** Czy trwa pauza. */
     val isPauseActive: Boolean = false,
     /** Czas trwającej pauzy albo – gdy pauza się skończyła – czas ostatniej pauzy. */
     val pauseElapsedMs: Long = 0,
+    /** Czy pauza przekroczyła próg z szablonu – stoper mruga na czerwono. */
     val isPauseOverThreshold: Boolean = false,
+    /** Najdłuższa pauza w serii (ms). */
     val longestPauseMs: Long = 0,
     /** `false`, gdy któryś z używanych w serii modułów utracił połączenie. */
     val sensorsConnected: Boolean = true,
+    // --- tryb symetrii ---
+    /** Przyspieszenie lewego / prawego modułu (m/s², bez grawitacji) – słupki. */
+    val leftAcceleration: Float = 0f,
+    /** Przyspieszenie prawego modułu (m/s², bez grawitacji). */
+    val rightAcceleration: Float = 0f,
+    /** Najwyższe przyspieszenie lewego modułu w serii (m/s²). */
+    val peakLeft: Float = 0f,
+    /** Najwyższe przyspieszenie prawego modułu w serii (m/s²). */
+    val peakRight: Float = 0f,
+    /** Wynik ostatniego zakończonego powtórzenia – poziomica trzyma go do następnego. */
+    val lastRepSymmetry: RepSymmetry? = null,
+    /** Czy wynik symetrii pochodzi z modułu testowego. */
+    val symmetryIsTest: Boolean = false,
 )
 
-/** Wynik zakończonej serii. `null` = parametr nie był mierzony w tym szablonie. */
-data class SetResult(
-    val setNumber: Int,
-    val plan: SetStep,
-    val durationMs: Long,
-    val reps: Int?,
-    val peakDynamics: Float?,
-    val longestPauseMs: Long?,
-)
-
+/** Stan ekranu treningu. */
 data class ExerciseSessionUiState(
+    /** Etap ekranu. */
     val phase: SessionPhase = SessionPhase.LOADING,
+    /** Szablon ćwiczenia; `null` przed wczytaniem. */
     val template: ExerciseTemplate? = null,
+    /** Plan treningu z szablonu; `null` przed wczytaniem. */
     val plan: TrainingPlan? = null,
     /** Indeks serii, która trwa albo zaraz się zacznie (0 = pierwsza). */
     val currentSetIndex: Int = 0,
+    /** Podgląd na żywo trwającej serii. */
     val live: LiveSetUiState = LiveSetUiState(),
-    val results: List<SetResult> = emptyList(),
+    /** Zakończone serie (z korektami) – te same rekordy, które trafiają do wyniku ćwiczenia. */
+    val results: List<SetRecord> = emptyList(),
+    /** Identyfikatory połączonych modułów. */
     val connectedDeviceIds: Set<String> = emptySet(),
     /** Nazwy modułów wymaganych przez szablon, które nie są teraz połączone. */
     val missingDeviceNames: List<String> = emptyList(),
+    /** Przypisanie modułów do stron (ćwiczenie z symetrią, ustalone na ekranie przygotowania). */
+    val sideAssignment: SideAssignment? = null,
     /** Komunikat dla użytkownika (np. błąd zapisu) – zamykany przyciskiem. */
     val message: String? = null,
+    /** Czy trwa zapis ćwiczenia. */
     val isFinishing: Boolean = false,
     /** Zapis treningu się nie udał – ekran pyta: ponów / zamknij bez zapisu. */
     val saveFailed: Boolean = false,
-    /** Flaga „ekran ma się zamknąć” – obsługiwana przez LaunchedEffect w Route. */
+    /** Ekran ma się zamknąć bez podsumowania (np. nie wykonano żadnej serii). */
     val isClosed: Boolean = false,
+    /** Ćwiczenie zapisane – ekran przechodzi do jego podsumowania. */
+    val finishedExerciseId: String? = null,
 ) {
+    /** Liczba zaplanowanych serii. */
     val totalSets: Int get() = plan?.sets?.size ?: 0
+    /** Numer bieżącej serii, od 1. */
     val currentSetNumber: Int get() = currentSetIndex + 1
+    /** Plan bieżącej serii; `null`, gdy wykonano już wszystkie zaplanowane. */
     val currentPlan: SetStep? get() = plan?.sets?.getOrNull(currentSetIndex)
+    /** Mierzone parametry z szablonu. */
     val settings: TrackingSettingsStep get() = plan?.settings ?: TrackingSettingsStep()
-    val canStartSet: Boolean get() = connectedDeviceIds.isNotEmpty()
+    /** Z symetrią potrzebne są oba przypisane moduły, bez niej – dowolny połączony. */
+    val canStartSet: Boolean
+        get() = sideAssignment?.let { it.leftDeviceId in connectedDeviceIds && it.rightDeviceId in connectedDeviceIds }
+            ?: connectedDeviceIds.isNotEmpty()
+    /** Czy którykolwiek połączony moduł jest symulowany – ekran pokazuje wtedy oznaczenie trybu testowego. */
+    val usesSimulatedDevices: Boolean get() = connectedDeviceIds.any(::isSimulatedDeviceId)
+    /** Podgląd na żywo w trybie symetrii (słupki + poziomica zamiast speedometera). */
+    val isSymmetryMode: Boolean get() = settings.symmetryTracking && sideAssignment != null
+    /** Czy po zakończonej serii są jeszcze zaplanowane kolejne. */
+    val hasMoreSets: Boolean get() = currentSetIndex < totalSets
+    /** Seria pokazywana w podsumowaniu serii (ostatnio zakończona). */
+    val lastResult: SetRecord? get() = results.lastOrNull()
 }
 
+/** Zdarzenia z ekranu treningu. */
 sealed interface ExerciseSessionAction {
+    /** Rozpoczęcie serii – z ekranu startowego albo „Rozpocznij kolejną serię” z podsumowania serii. */
     data object StartSet : ExerciseSessionAction
+    /** Zakończenie serii – ekran przechodzi do jej podsumowania. */
     data object EndSet : ExerciseSessionAction
+    /** Zapis ćwiczenia i przejście do podsumowania (także „Zakończ ćwiczenie” w dowolnym momencie). */
     data object FinishExercise : ExerciseSessionAction
+    /** Zamknięcie treningu bez zapisu (po nieudanym zapisie). */
     data object CloseWithoutSaving : ExerciseSessionAction
+    /** Zamknięcie komunikatu. */
     data object DismissMessage : ExerciseSessionAction
+    /**
+     * Ręczna korekta serii: `null` = brak korekty (wartość wykryta / z planu).
+     *
+     * @property setNumber numer serii, od 1
+     * @property reps poprawiona liczba powtórzeń
+     * @property weightKg poprawiony ciężar (kg)
+     */
+    data class CorrectSet(val setNumber: Int, val reps: Int?, val weightKg: Double?) : ExerciseSessionAction
+    /** Potwierdzenie, że ekran przeszedł do podsumowania. */
+    data object FinishedHandled : ExerciseSessionAction
 }
 
 /**
  * Przepływ danych w trakcie serii:
  *
- *   IBleSensorManager.imuDataFlow ──► ModuleService ──► RepCounterModule ─► StateFlow<RepCountState>
- *                                           ├──► DynamicsModule   ─► StateFlow<DynamicsState>  ──► ten ViewModel ──► UI
- *                                           └──► PauseModule      ─► StateFlow<PauseState>
+ *   IBleSensorManager.imuDataFlow ──► ModuleService ──► RepCounterModule / DynamicsModule / PauseModule
+ *                                           │            + w trybie symetrii: SideDynamicsModule, moduł symetrii
+ *                                           └──► StateFlow-y stanów modułów ──► ten ViewModel ──► UI
  *
- * ViewModel nie analizuje próbek sam – rejestruje moduły (tylko te włączone w szablonie)
- * i przekłada ich stany na UiState. Dodatkowo pilnuje progu pauzy, dźwięku i zapisu treningu.
- *
- * ModuleService jest wspólny dla całej aplikacji (singleton z ModulesProvider), więc każda sesja
- * rejestruje moduły pod własnymi identyfikatorami i zawsze je po sobie wyrejestrowuje.
+ * ViewModel nie analizuje próbek sam – rejestruje moduły wynikające z szablonu ([TrackingSettingsStep.requiredAnalyses],
+ * czyli także te, które są potrzebne innym metrykom, choć niewidoczne) i przekłada ich stany na UiState.
+ * Po każdej serii składa jej wynik ([SetRecord]) i zapisuje postęp ćwiczenia (wynik w [Exercise.result]).
  */
 @OptIn(ExperimentalTime::class)
 @HiltViewModel
@@ -136,13 +209,26 @@ class ExerciseSessionViewModel @Inject constructor(
     private val bleSensorManager: IBleSensorManager,
     private val moduleService: IModuleService,
     private val soundNotifier: ISoundNotifier,
-    /** Zasięg aplikacji (DatabaseProvider) – do sprzątania modułów, gdy viewModelScope jest już anulowany. */
+    private val symmetryModules: ISymmetryModuleFactory,
+    private val recentResults: RecentExerciseResults,
+    /** Zasięg aplikacji – sprzątanie modułów musi się wykonać także po zamknięciu ekranu. */
     private val applicationScope: CoroutineScope,
 ) : ViewModel() {
 
     private val templateId: String? = savedStateHandle[NavArgs.TEMPLATE_ID]
 
-    private val _uiState = MutableStateFlow(ExerciseSessionUiState())
+    /** Przypisanie stron z argumentów trasy (tylko po ekranie przygotowania ćwiczenia z symetrią). */
+    private val sideAssignment: SideAssignment? = run {
+        val left: String? = savedStateHandle[NavArgs.LEFT_DEVICE]
+        val right: String? = savedStateHandle[NavArgs.RIGHT_DEVICE]
+        val method: String? = savedStateHandle[NavArgs.SIDE_METHOD]
+        if (left == null || right == null || left == right) return@run null
+        val parsedMethod = SideAssignment.Method.entries.firstOrNull { it.name == method } ?: SideAssignment.Method.MANUAL
+        SideAssignment(leftDeviceId = left, rightDeviceId = right, method = parsedMethod)
+    }
+
+    private val _uiState = MutableStateFlow(ExerciseSessionUiState(sideAssignment = sideAssignment))
+    /** Stan ekranu treningu. */
     val uiState: StateFlow<ExerciseSessionUiState> = _uiState.asStateFlow()
 
     /** Unikalne identyfikatory modułów tej sesji – ModuleService jest współdzielony z resztą aplikacji. */
@@ -150,21 +236,37 @@ class ExerciseSessionViewModel @Inject constructor(
     private val moduleReps = "session-$sessionKey-reps"
     private val moduleDynamics = "session-$sessionKey-dynamics"
     private val modulePause = "session-$sessionKey-pause"
+    private val moduleSides = "session-$sessionKey-sides"
+    private val moduleSymmetry = "session-$sessionKey-symmetry"
+    private val allModules = listOf(moduleReps, moduleDynamics, modulePause, moduleSides, moduleSymmetry)
 
     private var setJob: Job? = null
     /** Wyrejestrowanie modułów po serii – następna seria czeka na jego zakończenie. */
     private var cleanupJob: Job? = null
     private var setStartedAtMs = 0L
+    private var setStartedAtEpochMs = 0L
     private var activeRoutes: Set<String> = emptySet()
     private var lastPauseCount = 0
     private var pauseAlertPlayed = false
 
+    // Ostatnie stany modułów bieżącej serii – z nich powstaje SetRecord po „Zakończ serię”.
+    private var repsState: RepCountState? = null
+    private var dynamicsState: DynamicsState? = null
+    private var pauseState: PauseState? = null
+    private var sideState: SideDynamicsState? = null
+    private var symmetryState: SymmetryState? = null
+
     /** Próbki IMU zebrane w trakcie serii – zapisywane w ExerciseData przy zakończeniu treningu. */
     private val recordedSamples = ArrayList<ImuData>()
+    private var setSamplesFrom = 0
 
     private var exerciseId: String? = null
     private var exerciseCreatedAt: Instant? = null
     private var exerciseCreationJob: Job? = null
+    /** Wynik ćwiczenia budowany seria po serii. */
+    private var result: ExerciseResult? = null
+    /** Zapisy wykonujemy po kolei – późniejszy stan nie może zostać nadpisany wcześniejszym. */
+    private val saveMutex = Mutex()
 
     /** Ostatni znany stan połączeń (pusty, dopóki BLE niczego nie zgłosi). */
     private var lastConnectionStates: Map<String, DeviceConnectionState> = emptyMap()
@@ -199,6 +301,7 @@ class ExerciseSessionViewModel @Inject constructor(
         }
     }
 
+    /** Obsługuje zdarzenie [action] z ekranu treningu. */
     fun onAction(action: ExerciseSessionAction) {
         when (action) {
             ExerciseSessionAction.StartSet -> startSet()
@@ -206,10 +309,12 @@ class ExerciseSessionViewModel @Inject constructor(
             ExerciseSessionAction.FinishExercise -> finishExercise()
             ExerciseSessionAction.CloseWithoutSaving -> _uiState.update { it.copy(isClosed = true) }
             ExerciseSessionAction.DismissMessage -> _uiState.update { it.copy(message = null) }
+            is ExerciseSessionAction.CorrectSet -> correctSet(action)
+            ExerciseSessionAction.FinishedHandled -> _uiState.update { it.copy(finishedExerciseId = null) }
         }
     }
 
-    /** Uzupełnia stan o informacje z IDeviceManager: kto jest połączony, czego brakuje, czy seria nie straciła czujnika. */
+    /** Uzupełnia stan o informacje z IBleSensorManager: kto jest połączony, czego brakuje, czy seria nie straciła czujnika. */
     private fun ExerciseSessionUiState.withDevices(states: Map<String, DeviceConnectionState>): ExerciseSessionUiState {
         val connected = states.filterValues { it == DeviceConnectionState.DEVICE_STATE_CONNECTED }.keys
         val missing = template?.requiredDevices.orEmpty().filter { it.id !in connected }.map { it.name }
@@ -217,8 +322,15 @@ class ExerciseSessionViewModel @Inject constructor(
         return copy(connectedDeviceIds = connected, missingDeviceNames = missing, live = live.copy(sensorsConnected = liveConnected))
     }
 
-    /** Moduły, z których liczymy serię: wymagane przez szablon (jeśli są połączone), w przeciwnym razie wszystkie połączone. */
+    /**
+     * Moduły, z których liczymy serię:
+     * - z symetrią: dokładnie lewy i prawy z przypisania,
+     * - bez: wymagane przez szablon (jeśli są połączone), w przeciwnym razie wszystkie połączone.
+     */
     private fun resolveRoutes(state: ExerciseSessionUiState): Set<String> {
+        state.sideAssignment?.takeIf { state.settings.symmetryTracking }?.let { sides ->
+            return setOf(sides.leftDeviceId, sides.rightDeviceId) intersect state.connectedDeviceIds
+        }
         val required = state.template?.requiredDevices.orEmpty().map { it.id }.toSet()
         val requiredConnected = state.connectedDeviceIds intersect required
         return requiredConnected.ifEmpty { state.connectedDeviceIds }
@@ -226,44 +338,64 @@ class ExerciseSessionViewModel @Inject constructor(
 
     private fun startSet() {
         val state = _uiState.value
-        if (state.phase != SessionPhase.READY) return
+        if (state.phase != SessionPhase.READY && !(state.phase == SessionPhase.SET_SUMMARY && state.hasMoreSets)) return
+        if (state.isFinishing) return
         val template = state.template ?: return
         val routes = resolveRoutes(state)
-        if (routes.isEmpty()) {
-            _uiState.update { it.copy(message = "Brak połączonych modułów pomiarowych. Połącz czujnik w zakładce „Czujniki”.") }
+        if (routes.isEmpty() || !state.canStartSet) {
+            _uiState.update {
+                it.copy(
+                    message = if (state.isSymmetryMode) {
+                        "Połącz oba przypisane moduły (lewy i prawy), aby rozpocząć serię."
+                    } else {
+                        "Brak połączonych modułów pomiarowych. Połącz czujnik w zakładce „Czujniki”."
+                    },
+                )
+            }
             return
         }
         val settings = state.settings
+        val analyses = settings.requiredAnalyses
+        val sides = state.sideAssignment?.takeIf { settings.symmetryTracking }
 
         activeRoutes = routes
         setStartedAtMs = SystemClock.elapsedRealtime()
+        setStartedAtEpochMs = Clock.System.now().toEpochMilliseconds()
         lastPauseCount = 0
         pauseAlertPlayed = false
-        _uiState.update { it.copy(phase = SessionPhase.IN_SET, live = LiveSetUiState()) }
+        repsState = null
+        dynamicsState = null
+        pauseState = null
+        sideState = null
+        symmetryState = null
+        setSamplesFrom = recordedSamples.size
+        _uiState.update { it.copy(phase = SessionPhase.IN_SET, live = LiveSetUiState(), message = null) }
 
-        ensureExerciseRecord(template)
+        ensureExerciseRecord(template, state)
 
         val previousCleanup = cleanupJob
         setJob = viewModelScope.launch {
             previousCleanup?.join() // sprzątanie po poprzedniej serii musi się skończyć przed nową rejestracją
 
-            // 1. Rejestracja modułów – tylko tych włączonych w szablonie. Rejestracja pod tym samym
-            //    identyfikatorem podmienia moduł na nowy, więc każda seria startuje od zera.
-            //    Czujnik nadaje cały czas od połączenia – moduły zaczynają liczyć od chwili rejestracji.
-            val repsFlow = if (settings.repCounting) {
+            // 1. Rejestracja modułów wynikających z szablonu (także niewidocznych, gdy wymaga ich inna metryka).
+            //    Rejestracja pod tym samym identyfikatorem podmienia moduł na nowy, więc każda seria startuje od zera.
+            val repsFlow = if (MotionAnalysis.REPS in analyses) {
                 moduleService.registerModule({ RepCounterModule() }, routes, moduleReps, RepCountState::class)
             } else null
-            val dynamicsFlow = if (settings.movementDynamics) {
+            val dynamicsFlow = if (MotionAnalysis.DYNAMICS in analyses) {
                 moduleService.registerModule({ DynamicsModule() }, routes, moduleDynamics, DynamicsState::class)
             } else null
-            val pauseFlow = if (settings.pauseTracking) {
+            val pauseFlow = if (MotionAnalysis.PAUSES in analyses) {
                 moduleService.registerModule({ PauseModule() }, routes, modulePause, PauseState::class)
             } else null
+            val sidesFlow = sides?.let { moduleService.registerModule({ SideDynamicsModule(it) }, routes, moduleSides, SideDynamicsState::class) }
+            val symmetryFlow = sides?.let { moduleService.registerModule({ symmetryModules.create(it) }, routes, moduleSymmetry, SymmetryState::class) }
 
-            // 2. Zbieranie stanów modułów → UiState.
+            // 2. Zbieranie stanów modułów → UiState (i zapamiętanie do wyniku serii).
             repsFlow?.let { flow ->
                 launch {
                     flow.filterNotNull().collect { reps ->
+                        repsState = reps
                         _uiState.update { it.copy(live = it.live.copy(repCount = reps.count, isMoving = reps.isMoving)) }
                     }
                 }
@@ -271,6 +403,7 @@ class ExerciseSessionViewModel @Inject constructor(
             dynamicsFlow?.let { flow ->
                 launch {
                     flow.filterNotNull().collect { dynamics ->
+                        dynamicsState = dynamics
                         _uiState.update {
                             it.copy(live = it.live.copy(dynamics = dynamics.currentAcceleration, peakDynamics = dynamics.peakAcceleration))
                         }
@@ -278,6 +411,31 @@ class ExerciseSessionViewModel @Inject constructor(
                 }
             }
             pauseFlow?.let { flow -> launch { flow.filterNotNull().collect { onPauseState(it, settings) } } }
+            sidesFlow?.let { flow ->
+                launch {
+                    flow.filterNotNull().collect { side ->
+                        sideState = side
+                        _uiState.update {
+                            it.copy(
+                                live = it.live.copy(
+                                    leftAcceleration = side.left,
+                                    rightAcceleration = side.right,
+                                    peakLeft = side.peakLeft,
+                                    peakRight = side.peakRight,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+            symmetryFlow?.let { flow ->
+                launch {
+                    flow.filterNotNull().collect { symmetry ->
+                        symmetryState = symmetry
+                        _uiState.update { it.copy(live = it.live.copy(lastRepSymmetry = symmetry.lastRep, symmetryIsTest = symmetry.isTestResult)) }
+                    }
+                }
+            }
 
             // 3. Nagrywanie surowych próbek serii do zapisu w ExerciseData.
             launch { bleSensorManager.imuDataFlow.filter { it.deviceId in routes }.collect { recordedSamples += it } }
@@ -294,6 +452,7 @@ class ExerciseSessionViewModel @Inject constructor(
 
     /** Próg pauzy i dźwięk – logika prezentacji, więc należy do ViewModelu, nie do modułu analizy. */
     private fun onPauseState(pause: PauseState, settings: TrackingSettingsStep) {
+        pauseState = pause
         if (pause.pauseCount != lastPauseCount) {
             lastPauseCount = pause.pauseCount
             pauseAlertPlayed = false // nowa pauza = nowy sygnał
@@ -318,53 +477,124 @@ class ExerciseSessionViewModel @Inject constructor(
     private fun endSet() {
         val state = _uiState.value
         if (state.phase != SessionPhase.IN_SET) return
-        val settings = state.settings
 
         setJob?.cancel()
         setJob = null
         cleanupJob = viewModelScope.launch { deregisterModules() }
 
-        val live = state.live
-        val result = SetResult(
-            setNumber = state.currentSetNumber,
-            plan = state.currentPlan ?: SetStep(),
-            durationMs = SystemClock.elapsedRealtime() - setStartedAtMs,
-            reps = live.repCount.takeIf { settings.repCounting },
-            peakDynamics = live.peakDynamics.takeIf { settings.movementDynamics },
-            longestPauseMs = live.longestPauseMs.takeIf { settings.pauseTracking },
-        )
+        val record = buildSetRecord(state)
+        result = result?.copy(sets = result?.sets.orEmpty() + record)
         val nextIndex = state.currentSetIndex + 1
         _uiState.update {
             it.copy(
-                results = it.results + result,
+                results = it.results + record,
                 currentSetIndex = nextIndex,
-                phase = if (nextIndex >= it.totalSets) SessionPhase.FINISHED else SessionPhase.READY,
+                phase = SessionPhase.SET_SUMMARY,
                 live = it.live.copy(sensorsConnected = true),
             )
         }
+        persistProgress()
     }
 
-    /** Przy pierwszej serii tworzymy rekord wykonania ćwiczenia (status IN_PROGRESS). */
-    private fun ensureExerciseRecord(template: ExerciseTemplate) {
+    /** Składa wynik serii z ostatnich stanów modułów i nagranych próbek tej serii. */
+    private fun buildSetRecord(state: ExerciseSessionUiState): SetRecord {
+        val settings = state.settings
+        val analyses = settings.requiredAnalyses
+        val plan = state.currentPlan ?: SetStep()
+        val setSamples = recordedSamples.subList(setSamplesFrom, recordedSamples.size).toList()
+        val sides = state.sideAssignment?.takeIf { settings.symmetryTracking }
+
+        val reps = repsState
+        val trace = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) {
+            val perDevice = AccelerationTrace.build(setSamples)
+            if (sides != null) {
+                TraceRecord(AccelerationTrace.DEFAULT_INTERVAL_MS, left = perDevice[sides.leftDeviceId], right = perDevice[sides.rightDeviceId])
+            } else {
+                TraceRecord(AccelerationTrace.DEFAULT_INTERVAL_MS, combined = AccelerationTrace.combine(perDevice.values))
+            }
+        } else {
+            null
+        }
+        val peak = listOfNotNull(dynamicsState?.peakAcceleration, sideState?.peakLeft, sideState?.peakRight).maxOrNull()
+        return SetRecord(
+            setNumber = state.currentSetNumber,
+            plannedReps = plan.reps,
+            plannedWeightKg = plan.weightKg,
+            detectedReps = if (MotionAnalysis.REPS in analyses) reps?.count ?: 0 else null,
+            startedAtEpochMs = setStartedAtEpochMs,
+            durationMs = SystemClock.elapsedRealtime() - setStartedAtMs,
+            pauses = if (MotionAnalysis.PAUSES in analyses) pauseState?.pauses.orEmpty().map { PauseRecord(it.startOffsetMs, it.durationMs) } else null,
+            peakAccelerationMs2 = if (MotionAnalysis.DYNAMICS in analyses) peak ?: 0f else null,
+            reps = reps?.reps.orEmpty().map { RepRecord(it.number, it.startOffsetMs, it.endOffsetMs, it.peakAcceleration) },
+            symmetry = symmetryState?.let { symmetry ->
+                SymmetryRecord(
+                    algorithmVersion = symmetry.algorithmVersion,
+                    isTestResult = symmetry.isTestResult,
+                    reps = symmetry.reps.map { RepSymmetryRecord(it.repNumber, it.symmetryPercent, it.dominantSide) },
+                )
+            } ?: if (sides != null) SymmetryRecord(algorithmVersion = "brak", isTestResult = true, reps = emptyList()) else null,
+            trace = trace,
+            sampleRange = setSamples.takeIf { it.isNotEmpty() }?.let { SampleRange(it.first().receptionTimestampUs, it.last().receptionTimestampUs) },
+        )
+    }
+
+    private fun correctSet(action: ExerciseSessionAction.CorrectSet) {
+        val current = _uiState.value.results.firstOrNull { it.setNumber == action.setNumber } ?: return
+        val reps = action.reps?.takeIf { it in 0..MAX_REPS }
+        val weight = action.weightKg?.takeIf { it in 0.0..MAX_WEIGHT_KG }
+        if ((action.reps != null && reps == null) || (action.weightKg != null && weight == null)) {
+            _uiState.update { it.copy(message = "Popraw wartości: powtórzenia 0–$MAX_REPS, ciężar 0–${MAX_WEIGHT_KG.toInt()} kg.") }
+            return
+        }
+        val updated = current.copy(correctedReps = reps, correctedWeightKg = weight)
+        result = result?.withSet(updated)
+        _uiState.update { state -> state.copy(results = state.results.map { if (it.setNumber == updated.setNumber) updated else it }) }
+        persistProgress()
+    }
+
+    /** Przy pierwszej serii tworzymy rekord wykonania ćwiczenia (status IN_PROGRESS) i początek wyniku. */
+    private fun ensureExerciseRecord(template: ExerciseTemplate, state: ExerciseSessionUiState) {
         if (exerciseCreationJob != null) return
         val createdAt = Clock.System.now()
         exerciseCreatedAt = createdAt
+        val plan = state.plan ?: template.trainingPlan()
+        val initial = ExerciseResult(
+            template = TemplateSnapshot(templateId = template.id, name = template.name, settings = plan.settings, plannedSets = plan.sets),
+            sideAssignment = state.sideAssignment?.takeIf { plan.settings.symmetryTracking },
+            simulated = state.connectedDeviceIds.any(::isSimulatedDeviceId),
+            startedAtEpochMs = createdAt.toEpochMilliseconds(),
+        )
+        result = initial
         exerciseCreationJob = viewModelScope.launch {
             try {
-                exerciseId = exerciseRepository.upsert(
-                    Exercise(
-                        name = template.name,
-                        description = template.description,
-                        exerciseTemplate = template,
-                        status = Exercise.Status.IN_PROGRESS,
-                        createdAt = createdAt,
-                    ),
-                )
+                val id = exerciseRepository.upsert(buildExercise(id = null, template = template, status = Exercise.Status.IN_PROGRESS, result = initial))
+                exerciseId = id
+                recentResults.put(id, initial)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
                 // Pomiar trwa dalej – nie przerywamy treningu z powodu bazy.
                 _uiState.update { it.copy(message = "Trening nie zostanie zapisany (${error.message})") }
+            }
+        }
+    }
+
+    /** Zapis postępu po serii / korekcie (bez surowych próbek – te dopiero na końcu). */
+    private fun persistProgress() {
+        val snapshot = result ?: return
+        val template = _uiState.value.template ?: return
+        viewModelScope.launch {
+            exerciseCreationJob?.join()
+            val id = exerciseId ?: return@launch
+            recentResults.put(id, snapshot)
+            saveMutex.withLock {
+                try {
+                    exerciseRepository.upsert(buildExercise(id = id, template = template, status = Exercise.Status.IN_PROGRESS, result = snapshot))
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    _uiState.update { it.copy(message = "Nie udało się zapisać postępu (${error.message})") }
+                }
             }
         }
     }
@@ -380,26 +610,30 @@ class ExerciseSessionViewModel @Inject constructor(
             val state = _uiState.value
             val id = exerciseId
             val template = state.template
-            val createdAt = exerciseCreatedAt
-            if (id == null || template == null || createdAt == null) {
+            val current = result
+            if (id == null || template == null || current == null) {
                 // Nie rozpoczęto żadnej serii albo rekordu nie udało się utworzyć – nie ma czego aktualizować.
                 _uiState.update { it.copy(isFinishing = false, isClosed = true) }
                 return@launch
             }
+            val finished = current.copy(finishedAtEpochMs = Clock.System.now().toEpochMilliseconds())
+            result = finished
             try {
-                exerciseRepository.upsert(
-                    Exercise(
-                        id = id,
-                        name = template.name,
-                        description = template.description,
-                        exerciseTemplate = template,
-                        data = ExerciseData(imuSamples = recordedSamples.toList()),
-                        status = if (state.results.isEmpty()) Exercise.Status.CANCELED else Exercise.Status.FINISHED,
-                        createdAt = createdAt,
-                        updatedAt = Clock.System.now(),
-                    ),
-                )
-                _uiState.update { it.copy(isFinishing = false, isClosed = true) }
+                saveMutex.withLock {
+                    exerciseRepository.upsert(
+                        buildExercise(
+                            id = id,
+                            template = template,
+                            status = if (finished.sets.isEmpty()) Exercise.Status.CANCELED else Exercise.Status.FINISHED,
+                            result = finished,
+                            data = ExerciseData(imuSamples = recordedSamples.toList()),
+                        ),
+                    )
+                }
+                recentResults.put(id, finished)
+                _uiState.update {
+                    if (finished.sets.isEmpty()) it.copy(isFinishing = false, isClosed = true) else it.copy(isFinishing = false, finishedExerciseId = id)
+                }
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (error: Exception) {
@@ -408,9 +642,30 @@ class ExerciseSessionViewModel @Inject constructor(
         }
     }
 
+    private fun buildExercise(
+        id: String?,
+        template: ExerciseTemplate,
+        status: Exercise.Status,
+        result: ExerciseResult,
+        data: ExerciseData? = null,
+    ): Exercise {
+        val createdAt = exerciseCreatedAt ?: Clock.System.now()
+        return Exercise(
+            id = id,
+            name = template.name,
+            description = template.description,
+            exerciseTemplate = template,
+            data = data,
+            result = result,
+            status = status,
+            createdAt = createdAt,
+            updatedAt = maxOf(createdAt, Clock.System.now()),
+        )
+    }
+
     /** Wyrejestrowuje moduły tej sesji (tylko te, które są zarejestrowane). */
     private suspend fun deregisterModules() {
-        for (id in listOf(moduleReps, moduleDynamics, modulePause)) {
+        for (id in allModules) {
             try {
                 if (moduleService.contains(id)) moduleService.deregisterModule(id)
             } catch (cancellation: CancellationException) {
@@ -430,5 +685,7 @@ class ExerciseSessionViewModel @Inject constructor(
 
     private companion object {
         const val CLOCK_TICK_MS = 200L
+        const val MAX_REPS = 999
+        const val MAX_WEIGHT_KG = 999.0
     }
 }

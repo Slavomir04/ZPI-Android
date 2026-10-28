@@ -46,6 +46,7 @@ import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.common.components.SwitchRow
 import com.example.zpi_android.ui.theme.*
 
+/** Edytor szablonu ćwiczenia: nowy szablon, edycja własnego albo kopia udostępnionego. */
 @Composable
 fun TemplateEditorRoute(
     onClose: () -> Unit,
@@ -62,6 +63,7 @@ fun TemplateEditorRoute(
     TemplateEditorScreen(state = state, onAction = viewModel::onAction, onBack = onClose)
 }
 
+/** Widok edytora dla gotowego [TemplateEditorUiState]. */
 @Composable
 fun TemplateEditorScreen(
     state: TemplateEditorUiState,
@@ -210,6 +212,30 @@ private fun EditorForm(
                     )
                 }
             }
+            HorizontalDivider(color = Slate800)
+            SwitchRow(
+                title = "Pomiar symetrii",
+                // Użytkownik od razu wie, czego potrzebuje do takiego ćwiczenia.
+                subtitle = "Pomiar symetrii wymaga dwóch aktywnych urządzeń GIMU.",
+                checked = state.symmetryTracking,
+                onCheckedChange = { onAction(TemplateEditorAction.SymmetryTrackingToggled(it)) },
+            )
+            AnimatedVisibility(visible = state.symmetryTracking) {
+                Text(
+                    "Na podglądzie na żywo speedometer zastąpią dwa słupki (Lewe / Prawe) i poziomica symetrii.",
+                    color = Slate500,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+            AnimatedVisibility(visible = state.symmetryTracking && !state.repCounting) {
+                Text(
+                    "Symetria jest liczona dla każdego powtórzenia, więc powtórzenia będą wykrywane w tle, choć licznik pozostanie ukryty.",
+                    color = Slate500,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
             state.measurementError?.let { Text(it, color = Red400, fontSize = 12.sp) }
         }
 
@@ -249,7 +275,7 @@ private fun EditorForm(
     }
 }
 
-/** Przypisanie modułów pomiarowych (z bazy) do szablonu – wymaganie „przypisywanie modułów w ramach konfiguracji ćwiczenia”. */
+/** Przypisanie modułów pomiarowych (z bazy) do szablonu. */
 @Composable
 private fun DevicesPanel(
     devices: List<Device>,

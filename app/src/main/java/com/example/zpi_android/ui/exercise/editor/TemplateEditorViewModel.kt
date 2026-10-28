@@ -40,6 +40,12 @@ enum class EditorMode {
  * Wiersz serii w formularzu. Liczby trzymamy jako String, bo użytkownik w trakcie pisania
  * wpisuje stany pośrednie („62,” albo puste pole) – parsujemy dopiero przy zapisie.
  * `key` to stały identyfikator wiersza (potrzebny, gdy usuwamy serię ze środka listy).
+ *
+ * @property key stały identyfikator wiersza
+ * @property reps liczba powtórzeń w postaci tekstu z pola
+ * @property weight ciężar (kg) w postaci tekstu z pola
+ * @property repsError czy pole powtórzeń ma błąd walidacji
+ * @property weightError czy pole ciężaru ma błąd walidacji
  */
 data class SetDraft(
     val key: Long,
@@ -49,36 +55,63 @@ data class SetDraft(
     val weightError: Boolean = false,
 )
 
+/** Stan formularza edytora szablonu. */
 data class TemplateEditorUiState(
+    /** Tryb edytora. */
     val mode: EditorMode = EditorMode.NEW,
+    /** Czy szablon jest jeszcze wczytywany. */
     val isLoading: Boolean = false,
+    /** Czy szablonu nie znaleziono (edycja albo kopia). */
     val notFound: Boolean = false,
+    /** Czy użytkownik jest zalogowany – zapis wymaga zalogowania. */
     val isSignedIn: Boolean = true,
+    /** Nazwa szablonu. */
     val name: String = "",
+    /** Opis szablonu. */
     val description: String = "",
+    /** Wiersze serii w formularzu. */
     val sets: List<SetDraft> = emptyList(),
+    /** Czy mierzyć dynamikę ruchu. */
     val movementDynamics: Boolean = true,
+    /** Czy liczyć powtórzenia. */
     val repCounting: Boolean = true,
+    /** Czy wykrywać pauzy. */
     val pauseTracking: Boolean = false,
+    /** Próg pauzy w sekundach, w postaci tekstu z pola. */
     val pauseThresholdSeconds: String = (TrackingSettingsStep.DEFAULT_PAUSE_THRESHOLD_MILLIS / 1000).toString(),
+    /** Czy po przekroczeniu progu pauzy odtworzyć sygnał dźwiękowy. */
     val pauseSoundAlert: Boolean = true,
+    /** Pomiar symetrii (wymaga dwóch aktywnych modułów GIMU w trakcie ćwiczenia). */
+    val symmetryTracking: Boolean = false,
     /** Aktywne moduły pomiarowe z bazy (IDeviceRepository) – do przypisania do szablonu. */
     val availableDevices: List<Device> = emptyList(),
+    /** Identyfikatory modułów przypisanych do szablonu. */
     val selectedDeviceIds: Set<String> = emptySet(),
     /** Liczba kroków Movement/Stop w sekwencji – edytor ich nie zmienia, ale zachowuje. */
     val preservedStepCount: Int = 0,
+    /** Błąd walidacji nazwy albo `null`. */
     val nameError: String? = null,
+    /** Błąd walidacji progu pauzy albo `null`. */
     val pauseThresholdError: String? = null,
+    /** Błąd, gdy nie wybrano żadnego mierzonego parametru, albo `null`. */
     val measurementError: String? = null,
+    /** Błąd zapisu w repozytorium albo `null`. */
     val saveError: String? = null,
+    /** Czy trwa zapis. */
     val isSaving: Boolean = false,
+    /** Czy szablon zapisano – ekran wtedy się zamyka. */
     val isSaved: Boolean = false,
 ) {
+    /** Czy można dodać serię (limit [MAX_SETS]). */
     val canAddSet: Boolean get() = sets.size < MAX_SETS
+    /** Czy można usunąć serię – szablon ma co najmniej jedną. */
     val canRemoveSet: Boolean get() = sets.size > 1
+    /** Czy któryś wiersz serii ma błąd walidacji. */
     val hasSetErrors: Boolean get() = sets.any { it.repsError || it.weightError }
 
+    /** Ograniczenia formularza. */
     companion object {
+        /** Największa liczba serii w szablonie. */
         const val MAX_SETS = 20
     }
 }
@@ -89,22 +122,78 @@ data class TemplateEditorUiState(
  * przypadków, więc `when` w ViewModelu musi obsłużyć każdy z nich.
  */
 sealed interface TemplateEditorAction {
+    /**
+     * Zmiana nazwy.
+     * @property value nowa nazwa
+     */
     data class NameChanged(val value: String) : TemplateEditorAction
+    /**
+     * Zmiana opisu.
+     * @property value nowy opis
+     */
     data class DescriptionChanged(val value: String) : TemplateEditorAction
+    /**
+     * Zmiana liczby powtórzeń w serii.
+     * @property setKey stały identyfikator wiersza serii ([SetDraft.key])
+     * @property value tekst z pola
+     */
     data class RepsChanged(val setKey: Long, val value: String) : TemplateEditorAction
+    /**
+     * Zmiana ciężaru w serii.
+     * @property setKey stały identyfikator wiersza serii ([SetDraft.key])
+     * @property value tekst z pola (kg)
+     */
     data class WeightChanged(val setKey: Long, val value: String) : TemplateEditorAction
+    /** Dodanie serii z wartościami skopiowanymi z ostatniej. */
     data object AddSet : TemplateEditorAction
+    /**
+     * Usunięcie serii.
+     * @property setKey stały identyfikator wiersza serii ([SetDraft.key])
+     */
     data class RemoveSet(val setKey: Long) : TemplateEditorAction
+    /**
+     * Włączenie albo wyłączenie pomiaru dynamiki.
+     * @property enabled nowy stan
+     */
     data class MovementDynamicsToggled(val enabled: Boolean) : TemplateEditorAction
+    /**
+     * Włączenie albo wyłączenie liczenia powtórzeń.
+     * @property enabled nowy stan
+     */
     data class RepCountingToggled(val enabled: Boolean) : TemplateEditorAction
+    /**
+     * Włączenie albo wyłączenie wykrywania pauz.
+     * @property enabled nowy stan
+     */
     data class PauseTrackingToggled(val enabled: Boolean) : TemplateEditorAction
+    /**
+     * Zmiana progu pauzy.
+     * @property value tekst z pola (s)
+     */
     data class PauseThresholdChanged(val value: String) : TemplateEditorAction
+    /**
+     * Włączenie albo wyłączenie sygnału dźwiękowego pauzy.
+     * @property enabled nowy stan
+     */
     data class PauseSoundToggled(val enabled: Boolean) : TemplateEditorAction
+    /**
+     * Włączenie albo wyłączenie pomiaru symetrii.
+     * @property enabled nowy stan
+     */
+    data class SymmetryTrackingToggled(val enabled: Boolean) : TemplateEditorAction
+    /**
+     * Zaznaczenie albo odznaczenie modułu.
+     * @property deviceId identyfikator modułu
+     * @property selected `true` = moduł przypisany do szablonu
+     */
     data class DeviceToggled(val deviceId: String, val selected: Boolean) : TemplateEditorAction
+    /** Zamknięcie komunikatu o błędzie zapisu. */
     data object DismissSaveError : TemplateEditorAction
+    /** Walidacja i zapis szablonu. */
     data object Save : TemplateEditorAction
 }
 
+/** Wczytuje szablon według argumentów trasy, waliduje formularz i zapisuje szablon w repozytorium. */
 @OptIn(ExperimentalTime::class)
 @HiltViewModel
 class TemplateEditorViewModel @Inject constructor(
@@ -131,6 +220,7 @@ class TemplateEditorViewModel @Inject constructor(
             sets = listOf(SetDraft(key = newSetKey())),
         ),
     )
+    /** Stan formularza. */
     val uiState: StateFlow<TemplateEditorUiState> = _uiState.asStateFlow()
 
     init {
@@ -186,12 +276,14 @@ class TemplateEditorViewModel @Inject constructor(
                 pauseTracking = plan.settings.pauseTracking,
                 pauseThresholdSeconds = (plan.settings.pauseThresholdMillis / 1000.0).roundToInt().toString(),
                 pauseSoundAlert = plan.settings.pauseSoundAlert,
+                symmetryTracking = plan.settings.symmetryTracking,
                 selectedDeviceIds = template.requiredDevices.map { it.id }.toSet(),
                 preservedStepCount = plan.otherSteps.size,
             )
         }
     }
 
+    /** Obsługuje zdarzenie [action] z ekranu edytora. */
     fun onAction(action: TemplateEditorAction) {
         when (action) {
             is TemplateEditorAction.NameChanged ->
@@ -235,6 +327,9 @@ class TemplateEditorViewModel @Inject constructor(
             is TemplateEditorAction.PauseSoundToggled ->
                 _uiState.update { it.copy(pauseSoundAlert = action.enabled) }
 
+            is TemplateEditorAction.SymmetryTrackingToggled ->
+                _uiState.update { it.copy(symmetryTracking = action.enabled, measurementError = null) }
+
             is TemplateEditorAction.DeviceToggled -> _uiState.update { state ->
                 state.copy(
                     selectedDeviceIds = if (action.selected) state.selectedDeviceIds + action.deviceId else state.selectedDeviceIds - action.deviceId,
@@ -263,7 +358,7 @@ class TemplateEditorViewModel @Inject constructor(
         } else {
             null
         }
-        val measurementError = if (!state.movementDynamics && !state.repCounting && !state.pauseTracking) {
+        val measurementError = if (!state.movementDynamics && !state.repCounting && !state.pauseTracking && !state.symmetryTracking) {
             "Wybierz co najmniej jeden mierzony parametr."
         } else {
             null
@@ -294,6 +389,7 @@ class TemplateEditorViewModel @Inject constructor(
                 pauseThresholdMillis = (thresholdSeconds?.takeIf { it in range }
                     ?: (TrackingSettingsStep.DEFAULT_PAUSE_THRESHOLD_MILLIS / 1000)) * 1000,
                 pauseSoundAlert = state.pauseSoundAlert,
+                symmetryTracking = state.symmetryTracking,
             ),
             otherSteps = preservedSteps,
         )

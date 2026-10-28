@@ -21,7 +21,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -40,8 +39,14 @@ import com.example.zpi_android.ui.deviceconnection.DeviceConnectionRoute
 import com.example.zpi_android.ui.exercise.ExerciseTemplatesRoute
 import com.example.zpi_android.ui.exercise.editor.TemplateEditorRoute
 import com.example.zpi_android.ui.exercise.session.ExerciseSessionRoute
+import com.example.zpi_android.ui.exercise.setup.ExerciseSetupRoute
+import com.example.zpi_android.ui.exercise.summary.ExerciseSummaryRoute
+import com.example.zpi_android.ui.exercise.summary.SetSummaryRoute
+import com.example.zpi_android.ui.history.HistoryRoute
+import com.example.zpi_android.ui.mainscreen.MainScreenActions
 import com.example.zpi_android.ui.mainscreen.MainScreenDestination
 import com.example.zpi_android.ui.mainscreen.mainScreenNavigation
+import com.example.zpi_android.ui.statistics.StatisticsRoute
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Slate200
 import com.example.zpi_android.ui.theme.Slate400
@@ -50,6 +55,7 @@ import com.example.zpi_android.ui.theme.Slate900
 import com.example.zpi_android.ui.theme.Slate950
 import kotlinx.coroutines.launch
 
+/** Główny graf nawigacji: ekrany logowania, szuflada menu i przejścia sterowane stanem sesji. */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 fun AppNavigation(
@@ -79,9 +85,11 @@ fun AppNavigation(
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
     val isAuthenticated = route != null && route != AppDestination.LOGIN.route && route != AppDestination.REGISTER.route
-    // Edytor i trening to ekrany „w głąb” – mają strzałkę powrotu, a gest szuflady jest wyłączony,
-    // żeby przypadkowe przeciągnięcie od krawędzi nie przerwało serii.
-    val isFocusedFlow = route == AppRoutes.templateEditorPattern || route == AppRoutes.exerciseSessionPattern
+    // Edytor, przygotowanie, trening i podsumowania to ekrany „w głąb” – mają strzałkę powrotu, a gest szuflady
+    // jest w nich wyłączony, żeby przypadkowe przeciągnięcie od krawędzi nie przerwało serii.
+    val isFocusedFlow = route == AppRoutes.templateEditorPattern || route == AppRoutes.exerciseSessionPattern ||
+        route == AppRoutes.exerciseSetupPattern || route == AppDestination.EXERCISE_DEVICES.route ||
+        route == AppRoutes.exerciseSummaryPattern || route == AppRoutes.setSummaryPattern
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
@@ -111,11 +119,21 @@ fun AppNavigation(
         }
     }
 
-    fun navigateTo(destination: MainScreenDestination) {
-        navController.navigate(destination.route) {
-            popUpTo(AppDestination.MAINSCREEN.route) { inclusive = false }
+    /**
+     * Pozycja menu: ekran zastępuje poprzedni z menu, a „wstecz” zawsze wraca na Start.
+     * Zdejmujemy stos do samego ekranu Start (nie do całego grafu „mainscreen”), żeby Start został pod spodem.
+     */
+    fun navigateTo(item: AppMenuItem) {
+        navController.navigate(item.route) {
+            popUpTo(MainScreenDestination.DASHBOARD.route) { inclusive = false }
             launchSingleTop = true
         }
+    }
+
+    /** Rozpoczęcie ćwiczenia z listy szablonów albo ze Startu. */
+    fun startExercise(templateId: String, requiresSetup: Boolean) {
+        // Ćwiczenie z symetrią najpierw przechodzi przez przygotowanie (dwa moduły, montaż, strony).
+        navController.navigate(if (requiresSetup) AppRoutes.exerciseSetup(templateId) else AppRoutes.exerciseSession(templateId))
     }
     fun logout() {
         scope.launch { drawerState.close() }
@@ -151,8 +169,8 @@ fun AppNavigation(
                             }
                         }
                         Spacer(Modifier.height(12.dp))
-                        MainScreenDestination.entries.forEach { item ->
-                            val selected = route == item.route
+                        AppMenuItem.entries.forEach { item ->
+                            val selected = item.isSelected(route)
                             Surface(
                                 modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).clickable {
                                     scope.launch {
@@ -164,7 +182,7 @@ fun AppNavigation(
                                 shape = RoundedCornerShape(8.dp),
                             ) {
                                 Box(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-                                    Text(stringResource(item.labelRes), color = if (selected) Cyan400 else Slate400, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                                    Text(item.label, color = if (selected) Cyan400 else Slate400, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }
@@ -199,15 +217,36 @@ fun AppNavigation(
             composable(AppDestination.REGISTER.route) {
                 RegisterScreenRoute(onNavigateToLogin = { navController.popBackStack() })
             }
-            mainScreenNavigation(navController, displayName, onOpenMenu = { scope.launch { drawerState.open() } }, onOpenTemplates = { navController.navigate(AppDestination.EXERCISE_TEMPLATES.route) }, onOpenDevices = { navController.navigate(AppDestination.DEVICE_CONNECTION.route) })
+            mainScreenNavigation(
+                navController = navController,
+                userName = displayName,
+                actions = MainScreenActions(
+                    onOpenMenu = { scope.launch { drawerState.open() } },
+                    onOpenTemplates = { navigateTo(AppMenuItem.TEMPLATES) },
+                    onOpenDevices = { navigateTo(AppMenuItem.DEVICES) },
+                    onOpenHistory = { navigateTo(AppMenuItem.HISTORY) },
+                    onOpenStatistics = { navigateTo(AppMenuItem.STATISTICS) },
+                    onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) },
+                    onStartExercise = ::startExercise,
+                ),
+            )
             composable(AppDestination.EXERCISE_TEMPLATES.route) {
                 ExerciseTemplatesRoute(
                     onOpenMenu = { scope.launch { drawerState.open() } },
                     onAddTemplate = { navController.navigate(AppRoutes.templateEditor()) },
                     onEditTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id)) },
                     onCopyTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id, copy = true)) },
-                    onStartExercise = { id -> navController.navigate(AppRoutes.exerciseSession(id)) },
+                    onStartExercise = ::startExercise,
                 )
+            }
+            composable(AppDestination.HISTORY.route) {
+                HistoryRoute(
+                    onOpenMenu = { scope.launch { drawerState.open() } },
+                    onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) },
+                )
+            }
+            composable(AppDestination.STATISTICS.route) {
+                StatisticsRoute(onOpenMenu = { scope.launch { drawerState.open() } })
             }
             composable(
                 route = AppRoutes.templateEditorPattern,
@@ -227,9 +266,58 @@ fun AppNavigation(
             }
             composable(
                 route = AppRoutes.exerciseSessionPattern,
+                arguments = listOf(
+                    navArgument(NavArgs.TEMPLATE_ID) { type = NavType.StringType },
+                    navArgument(NavArgs.LEFT_DEVICE) { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument(NavArgs.RIGHT_DEVICE) { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument(NavArgs.SIDE_METHOD) { type = NavType.StringType; nullable = true; defaultValue = null },
+                ),
+            ) {
+                ExerciseSessionRoute(
+                    onClose = { navController.popBackStack() },
+                    onFinished = { exerciseId ->
+                        // Trening znika ze stosu: „wstecz” z podsumowania wraca tam, skąd trening uruchomiono (szablony / Start).
+                        navController.navigate(AppRoutes.exerciseSummary(exerciseId)) {
+                            popUpTo(AppRoutes.exerciseSessionPattern) { inclusive = true }
+                        }
+                    },
+                )
+            }
+            composable(
+                route = AppRoutes.exerciseSetupPattern,
                 arguments = listOf(navArgument(NavArgs.TEMPLATE_ID) { type = NavType.StringType }),
             ) {
-                ExerciseSessionRoute(onClose = { navController.popBackStack() })
+                ExerciseSetupRoute(
+                    onBack = { navController.popBackStack() },
+                    onOpenDevices = { navController.navigate(AppDestination.EXERCISE_DEVICES.route) },
+                    onStartExercise = { request ->
+                        // Przygotowanie znika ze stosu: „wstecz” z treningu wraca do listy szablonów.
+                        navController.navigate(AppRoutes.exerciseSession(request.templateId, request.assignment)) {
+                            popUpTo(AppRoutes.exerciseSetupPattern) { inclusive = true }
+                        }
+                    },
+                )
+            }
+            composable(
+                route = AppRoutes.exerciseSummaryPattern,
+                arguments = listOf(navArgument(NavArgs.EXERCISE_ID) { type = NavType.StringType }),
+            ) {
+                ExerciseSummaryRoute(
+                    onBack = { navController.popBackStack() },
+                    onOpenSet = { exerciseId, setNumber -> navController.navigate(AppRoutes.setSummary(exerciseId, setNumber)) },
+                )
+            }
+            composable(
+                route = AppRoutes.setSummaryPattern,
+                arguments = listOf(
+                    navArgument(NavArgs.EXERCISE_ID) { type = NavType.StringType },
+                    navArgument(NavArgs.SET_NUMBER) { type = NavType.IntType },
+                ),
+            ) {
+                SetSummaryRoute(onBack = { navController.popBackStack() })
+            }
+            composable(AppDestination.EXERCISE_DEVICES.route) {
+                DeviceConnectionRoute(onOpenMenu = {}, onBack = { navController.popBackStack() })
             }
             composable(AppDestination.DEVICE_CONNECTION.route) { DeviceConnectionRoute(onOpenMenu = { scope.launch { drawerState.open() } }) }
         }

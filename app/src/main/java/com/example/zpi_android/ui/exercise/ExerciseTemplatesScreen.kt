@@ -1,28 +1,32 @@
 package com.example.zpi_android.ui.exercise
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -35,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -46,13 +51,14 @@ import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.trainingPlan
 import com.example.zpi_android.ui.common.components.AppConfirmDialog
+import com.example.zpi_android.ui.common.components.AppIcons
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.InfoChip
 import com.example.zpi_android.ui.common.components.MenuTopBar
-import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.theme.*
+import kotlin.time.Clock
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -62,7 +68,8 @@ fun ExerciseTemplatesRoute(
     onAddTemplate: () -> Unit,
     onEditTemplate: (String) -> Unit,
     onCopyTemplate: (String) -> Unit,
-    onStartExercise: (String) -> Unit,
+    /** Drugi argument: czy szablon wymaga przygotowania (symetria → dwa moduły, montaż, strony). */
+    onStartExercise: (templateId: String, requiresSetup: Boolean) -> Unit,
     viewModel: ExerciseTemplatesViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -70,26 +77,28 @@ fun ExerciseTemplatesRoute(
         state = state,
         onOpenMenu = onOpenMenu,
         onAddTemplate = onAddTemplate,
-        onSelect = viewModel::selectTemplate,
+        onQueryChange = viewModel::onQueryChange,
         onEdit = onEditTemplate,
         onCopy = onCopyTemplate,
         onDelete = viewModel::deleteTemplate,
-        onStart = onStartExercise,
+        onStart = { item -> onStartExercise(item.template.id, item.requiresSetup) },
         onDismissError = viewModel::dismissError,
     )
 }
 
+@OptIn(ExperimentalTime::class)
 @Composable
 fun ExerciseTemplatesScreen(
     state: ExerciseTemplatesUiState,
     onOpenMenu: () -> Unit,
     onAddTemplate: () -> Unit,
-    onSelect: (String) -> Unit,
+    onQueryChange: (String) -> Unit,
     onEdit: (String) -> Unit,
     onCopy: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onStart: (String) -> Unit,
+    onStart: (TemplateListItem) -> Unit,
     onDismissError: () -> Unit,
+    now: Instant = Clock.System.now(),
 ) {
     // Stan czysto wizualny (który dialog jest otwarty) – zostaje w UI, nie w ViewModelu.
     var templateToDelete by remember { mutableStateOf<ExerciseTemplate?>(null) }
@@ -97,9 +106,11 @@ fun ExerciseTemplatesScreen(
     Scaffold(containerColor = Slate950, topBar = { MenuTopBar(onOpenMenu) }) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            ScreenHeader("Szablony ćwiczeń", "Wybierz zapisany protokół pomiaru lub zarządzaj szablonami.")
+            SearchField(state.query, onQueryChange)
+
+            ScreenHeader("Szablony ćwiczeń", "Ostatnio używane są na górze. Naciśnij ▶, aby rozpocząć ćwiczenie.")
 
             state.errorMessage?.let { message -> ErrorBanner(message, onDismissError) }
             if (!state.isSignedIn) {
@@ -113,44 +124,27 @@ fun ExerciseTemplatesScreen(
                 Text("+ Dodaj szablon", fontWeight = FontWeight.Bold)
             }
 
-            AppPanel(contentSpacing = 10.dp) {
-                PanelTitle("Twoje szablony", "Własne oraz udostępnione konfiguracje ćwiczeń")
-                HorizontalDivider(color = Slate800, modifier = Modifier.padding(vertical = 4.dp))
-                when {
-                    state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Cyan400)
-                    }
-                    state.items.isEmpty() -> EmptyState("Brak szablonów ćwiczeń", "Dodaj pierwszy szablon, aby rozpocząć trening.")
-                    else -> state.items.forEach { item ->
-                        // key() pozwala Compose rozpoznać kartę po id, a nie po pozycji na liście.
-                        key(item.template.id) {
-                            TemplateCard(
-                                item = item,
-                                selected = item.template.id == state.selectedTemplateId,
-                                onSelect = { onSelect(item.template.id) },
-                                onEdit = { onEdit(item.template.id) },
-                                onCopy = { onCopy(item.template.id) },
-                                onDelete = { templateToDelete = item.template },
-                            )
-                        }
+            when {
+                state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = Cyan400)
+                }
+                state.totalCount == 0 -> AppPanel { EmptyState("Brak szablonów ćwiczeń", "Dodaj pierwszy szablon, aby rozpocząć trening.") }
+                state.items.isEmpty() -> AppPanel {
+                    EmptyState("Brak wyników", "Żaden szablon nie pasuje do „${state.query.trim()}”.")
+                }
+                else -> state.items.forEach { item ->
+                    // key() pozwala Compose rozpoznać kartę po id, a nie po pozycji na liście (kolejność się zmienia).
+                    key(item.template.id) {
+                        TemplateCard(
+                            item = item,
+                            now = now,
+                            onEdit = { onEdit(item.template.id) },
+                            onCopy = { onCopy(item.template.id) },
+                            onDelete = { templateToDelete = item.template },
+                            onStart = { onStart(item) },
+                        )
                     }
                 }
-            }
-
-            val selected = state.selectedItem
-            Button(
-                onClick = { if (selected != null) onStart(selected.template.id) },
-                enabled = selected?.isOwned == true,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-            ) {
-                Text(
-                    when {
-                        selected == null -> "Zaznacz szablon, aby rozpocząć"
-                        !selected.isOwned -> "Utwórz kopię, aby rozpocząć"
-                        else -> "Rozpocznij ćwiczenie"
-                    },
-                    fontWeight = FontWeight.Bold,
-                )
             }
         }
     }
@@ -158,7 +152,7 @@ fun ExerciseTemplatesScreen(
     templateToDelete?.let { template ->
         AppConfirmDialog(
             title = "Usunąć szablon?",
-            // Repozytorium usuwa razem z szablonem wszystkie wykonane na nim treningi (deleteWithChildren).
+            // Repozytorium usuwa szablon razem z wykonanymi ćwiczeniami (deleteWithChildren), stąd ostrzeżenie o historii.
             text = "Szablon „${template.name}” zostanie usunięty razem z historią treningów wykonanych na jego podstawie.",
             confirmLabel = "Usuń",
             destructive = true,
@@ -171,6 +165,36 @@ fun ExerciseTemplatesScreen(
     }
 }
 
+/** Pasek wyszukiwania – filtruje na bieżąco, bez przycisku „Szukaj”. */
+@Composable
+private fun SearchField(query: String, onQueryChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = Modifier.fillMaxWidth(),
+        placeholder = { Text("Szukaj szablonu...", color = Slate500) },
+        leadingIcon = { Icon(AppIcons.Search, contentDescription = null, tint = Slate400) },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(AppIcons.Close, contentDescription = "Wyczyść wyszukiwanie", tint = Slate400)
+                }
+            }
+        },
+        singleLine = true,
+        shape = RoundedCornerShape(12.dp),
+        colors = OutlinedTextFieldDefaults.colors(
+            focusedBorderColor = Cyan400,
+            unfocusedBorderColor = Slate800,
+            focusedTextColor = Slate200,
+            unfocusedTextColor = Slate200,
+            cursorColor = Cyan400,
+            focusedContainerColor = Slate900,
+            unfocusedContainerColor = Slate900,
+        ),
+    )
+}
+
 @Composable
 private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     AppPanel(borderColor = Red400, contentSpacing = 4.dp) {
@@ -179,61 +203,79 @@ private fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     }
 }
 
+/**
+ * Karta szablonu: z lewej informacje, z prawej małe ikony (ołówek, kosz) i duży przycisk Play.
+ * Szablon udostępniony trzeba najpierw skopiować – zamiast ołówka i kosza jest ikona kopii, a Play jest wyłączony.
+ */
+@OptIn(ExperimentalLayoutApi::class, ExperimentalTime::class)
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 private fun TemplateCard(
     item: TemplateListItem,
-    selected: Boolean,
-    onSelect: () -> Unit,
+    now: Instant,
     onEdit: () -> Unit,
     onCopy: () -> Unit,
     onDelete: () -> Unit,
+    onStart: () -> Unit,
 ) {
     val template = item.template
     Card(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onSelect),
-        colors = CardDefaults.cardColors(containerColor = Slate950),
-        border = BorderStroke(1.dp, if (selected) Cyan400 else Slate800),
-        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Slate900),
+        border = BorderStroke(1.dp, Slate800),
+        shape = RoundedCornerShape(16.dp),
     ) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(
-                    selected = selected,
-                    onClick = onSelect,
-                    colors = RadioButtonDefaults.colors(selectedColor = Cyan400, unselectedColor = Slate500),
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 14.dp)) {
+            Column(Modifier.weight(1f).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(template.name, color = Slate200, fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                template.description?.takeIf { it.isNotBlank() }?.let {
+                    Text(it, color = Slate400, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    if (!item.isOwned) InfoChip("Udostępniony")
+                    InfoChip(setsCountLabel(item.plan.sets.size))
+                    item.plan.settings.labels().forEach { InfoChip(it, accent = true) }
+                }
+                Text(item.plan.sets.joinToString("  ·  ") { it.describe() }, color = Slate500, fontSize = 12.sp, lineHeight = 16.sp)
+                Text(
+                    item.usage?.let { "Ostatnio: ${formatLastRun(it.lastRunAt, now)} · wykonano ${timesLabel(it.runCount)}" }
+                        ?: "Jeszcze nie wykonywano",
+                    color = if (item.usage != null) Slate400 else Slate500,
+                    fontSize = 12.sp,
                 )
-                Column(Modifier.weight(1f)) {
-                    Text(template.name, color = Slate200, fontWeight = FontWeight.Bold)
-                    template.description?.takeIf { it.isNotBlank() }?.let {
-                        Text(it, color = Slate400, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Row {
+                    if (item.isOwned) {
+                        SmallIconAction(AppIcons.Edit, "Edytuj szablon", Slate400, onEdit)
+                        SmallIconAction(AppIcons.Delete, "Usuń szablon", Red400.copy(alpha = 0.85f), onDelete)
+                    } else {
+                        SmallIconAction(AppIcons.ContentCopy, "Utwórz własną kopię", Slate400, onCopy)
                     }
                 }
-            }
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (!item.isOwned) InfoChip("Udostępniony")
-                InfoChip(setsCountLabel(item.plan.sets.size))
-                item.plan.settings.labels().forEach { InfoChip(it, accent = true) }
-                template.requiredDevices.forEach { InfoChip(it.name) }
-            }
-            Text(
-                item.plan.sets.joinToString("  ·  ") { it.describe() },
-                color = Slate500,
-                fontSize = 12.sp,
-                lineHeight = 16.sp,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (item.isOwned) {
-                    OutlinedButton(onClick = onEdit, modifier = Modifier.weight(1f)) { Text("Edytuj") }
-                    OutlinedButton(onClick = onDelete, modifier = Modifier.weight(1f)) { Text("Usuń", color = Red400) }
-                } else {
-                    OutlinedButton(onClick = onCopy, modifier = Modifier.fillMaxWidth()) { Text("Utwórz własną kopię") }
+                Spacer(Modifier.height(12.dp))
+                FilledIconButton(
+                    onClick = onStart,
+                    enabled = item.isOwned,
+                    modifier = Modifier.padding(end = 6.dp).size(60.dp),
+                    shape = CircleShape,
+                    colors = IconButtonDefaults.filledIconButtonColors(
+                        containerColor = Cyan400,
+                        contentColor = Slate950,
+                        disabledContainerColor = Slate800,
+                        disabledContentColor = Slate500,
+                    ),
+                ) {
+                    Icon(AppIcons.PlayArrow, contentDescription = "Rozpocznij ćwiczenie", modifier = Modifier.size(34.dp))
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SmallIconAction(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, tint: androidx.compose.ui.graphics.Color, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
+        Icon(icon, contentDescription = description, tint = tint, modifier = Modifier.size(20.dp))
     }
 }
 
@@ -241,7 +283,7 @@ private fun TemplateCard(
 @Preview(showBackground = true, backgroundColor = 0xFF020617, heightDp = 900)
 @Composable
 private fun ExerciseTemplatesScreenPreview() {
-    val now = Instant.fromEpochMilliseconds(0)
+    val now = Instant.fromEpochMilliseconds(1_790_000_000_000)
     val squat = ExerciseTemplate(
         id = "1",
         userId = "me",
@@ -249,7 +291,7 @@ private fun ExerciseTemplatesScreenPreview() {
         description = "Tempo 3-1-1, pełny zakres",
         sequenceJson = TrainingPlan(
             sets = listOf(SetStep(8, 60.0), SetStep(8, 60.0), SetStep(6, 70.0)),
-            settings = TrackingSettingsStep(pauseTracking = true, pauseThresholdMillis = 4_000),
+            settings = TrackingSettingsStep(pauseTracking = true, pauseThresholdMillis = 4_000, symmetryTracking = true),
         ).toSequence(),
         createdAt = now,
     )
@@ -260,13 +302,14 @@ private fun ExerciseTemplatesScreenPreview() {
         createdAt = now,
     )
     val items = listOf(
-        TemplateListItem(squat, squat.trainingPlan(), isOwned = true),
+        TemplateListItem(squat, squat.trainingPlan(), isOwned = true, usage = TemplateUsage(now, 4)),
         TemplateListItem(shared, shared.trainingPlan(), isOwned = false),
     )
     ZpiandroidTheme {
         ExerciseTemplatesScreen(
-            state = ExerciseTemplatesUiState(isLoading = false, items = items, selectedTemplateId = "1", isSignedIn = true),
-            onOpenMenu = {}, onAddTemplate = {}, onSelect = {}, onEdit = {}, onCopy = {}, onDelete = {}, onStart = {}, onDismissError = {},
+            state = ExerciseTemplatesUiState(isLoading = false, items = items, totalCount = 2, isSignedIn = true),
+            onOpenMenu = {}, onAddTemplate = {}, onQueryChange = {}, onEdit = {}, onCopy = {}, onDelete = {}, onStart = {}, onDismissError = {},
+            now = now,
         )
     }
 }
