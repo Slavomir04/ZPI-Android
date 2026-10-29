@@ -1,5 +1,7 @@
 package com.example.zpi_android.data.ble
 
+import com.example.zpi_android.ble.DeviceConnectionState
+import com.example.zpi_android.ble.DeviceInfo
 import com.example.zpi_android.data.ImuData
 import kotlinx.coroutines.flow.SharedFlow
 

@@ -28,6 +28,7 @@ import java.util.UUID
 import kotlin.collections.iterator
 
 import android.util.Log
+import com.example.zpi_android.data.ble.IBleSensorManager
 
 enum class DeviceConnectionState
 {
