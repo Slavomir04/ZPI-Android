@@ -1,7 +1,7 @@
 package com.example.zpi_android.di
 
 import android.content.Context
-import com.example.zpi_android.data.ble.BleSensorManager
+import com.example.zpi_android.ble.BleSensorManager
 import com.example.zpi_android.data.ble.IBleSensorManager
 import dagger.Module
 import dagger.Provides

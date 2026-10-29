@@ -8,6 +8,8 @@ data class ImuData(
     val controllerTimestampUs: Long,
     val receptionTimestampUs: Long,
     val refreshHz: Int,
+    val accelRangeRaw: Int,
+    val gyroRangeRaw: Int,
     val accelX: Short,
     val accelY: Short,
     val accelZ: Short,

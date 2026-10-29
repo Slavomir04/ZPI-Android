@@ -195,6 +195,8 @@ class PowerSyncRepositoryObservationTest {
                 controllerTimestampUs = 1,
                 receptionTimestampUs = 2,
                 refreshHz = 60,
+                accelRangeRaw = 1,
+                gyroRangeRaw = 2,
                 accelX = 0,
                 accelY = 0,
                 accelZ = 0,
