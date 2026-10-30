@@ -158,7 +158,6 @@ class ModuleService (
         }
     }
 
-
     override suspend fun <State : Any> getModuleState(
         identifier: String,
         stateType: KClass<State>,
@@ -205,11 +204,14 @@ class ModuleService (
         }
     }
 
-    data class ModuleHolder<State : Any>(
+    private class ModuleHolder<State : Any>(
         private var module : IModule<ImuData, State>,
-        var routes: Set<String>,
+        routes: Set<String>,
         val stateType: KClass<State>,
     ){
+        var routes: Set<String> = routes.toSet()
+            private set
+
         private var _state : MutableStateFlow<State> = MutableStateFlow(module.getState())
         val state : StateFlow<State?> = _state
 
@@ -228,7 +230,7 @@ class ModuleService (
 
         fun overrideModule(module: IModule<ImuData, State>, routes: Set<String>){
             this.module = module
-            this.routes = routes
+            this.routes = routes.toSet()
             _state.value = module.getState()
         }
     }
