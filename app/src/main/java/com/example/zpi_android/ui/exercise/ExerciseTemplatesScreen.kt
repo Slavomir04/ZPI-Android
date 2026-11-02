@@ -55,7 +55,6 @@ import com.example.zpi_android.ui.common.components.AppIcons
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.InfoChip
-import com.example.zpi_android.ui.common.components.MenuTopBar
 import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.theme.*
 import kotlin.time.Clock
@@ -64,7 +63,6 @@ import kotlin.time.Instant
 
 @Composable
 fun ExerciseTemplatesRoute(
-    onOpenMenu: () -> Unit,
     onAddTemplate: () -> Unit,
     onEditTemplate: (String) -> Unit,
     onCopyTemplate: (String) -> Unit,
@@ -75,7 +73,6 @@ fun ExerciseTemplatesRoute(
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     ExerciseTemplatesScreen(
         state = state,
-        onOpenMenu = onOpenMenu,
         onAddTemplate = onAddTemplate,
         onQueryChange = viewModel::onQueryChange,
         onEdit = onEditTemplate,
@@ -90,7 +87,6 @@ fun ExerciseTemplatesRoute(
 @Composable
 fun ExerciseTemplatesScreen(
     state: ExerciseTemplatesUiState,
-    onOpenMenu: () -> Unit,
     onAddTemplate: () -> Unit,
     onQueryChange: (String) -> Unit,
     onEdit: (String) -> Unit,
@@ -103,7 +99,7 @@ fun ExerciseTemplatesScreen(
     // Stan czysto wizualny (który dialog jest otwarty) – zostaje w UI, nie w ViewModelu.
     var templateToDelete by remember { mutableStateOf<ExerciseTemplate?>(null) }
 
-    Scaffold(containerColor = Slate950, topBar = { MenuTopBar(onOpenMenu) }) { padding ->
+    Scaffold(containerColor = Slate950) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -308,7 +304,7 @@ private fun ExerciseTemplatesScreenPreview() {
     ZpiandroidTheme {
         ExerciseTemplatesScreen(
             state = ExerciseTemplatesUiState(isLoading = false, items = items, totalCount = 2, isSignedIn = true),
-            onOpenMenu = {}, onAddTemplate = {}, onQueryChange = {}, onEdit = {}, onCopy = {}, onDelete = {}, onStart = {}, onDismissError = {},
+            onAddTemplate = {}, onQueryChange = {}, onEdit = {}, onCopy = {}, onDelete = {}, onStart = {}, onDismissError = {},
             now = now,
         )
     }

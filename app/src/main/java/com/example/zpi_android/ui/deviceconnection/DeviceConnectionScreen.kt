@@ -68,7 +68,6 @@ import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.BackTopBar
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.InfoChip
-import com.example.zpi_android.ui.common.components.MenuTopBar
 import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.theme.Cyan400
@@ -91,8 +90,7 @@ private val ConnectedGreen = Color(0xFF34D399)
 /** Ekran urządzeń GIMU z obsługą uprawnień i włączania Bluetooth. */
 @Composable
 fun DeviceConnectionRoute(
-    onOpenMenu: () -> Unit,
-    /** Podane, gdy ekran otwarto z przygotowania ćwiczenia – wtedy górny pasek ma strzałkę powrotu zamiast menu. */
+    /** Podane, gdy ekran otwarto z przygotowania ćwiczenia – wtedy pojawia się górny pasek ze strzałką powrotu. */
     onBack: (() -> Unit)? = null,
     viewModel: DeviceConnectionViewModel = hiltViewModel(),
 ) {
@@ -144,7 +142,6 @@ fun DeviceConnectionRoute(
         onRequestPermissions = requestPermissions,
         onOpenAppSettings = openAppSettings,
         onEnableBluetooth = enableBluetooth,
-        onOpenMenu = onOpenMenu,
         onBack = onBack,
     )
 }
@@ -174,7 +171,6 @@ fun DeviceConnectionScreen(
     onRequestPermissions: () -> Unit,
     onOpenAppSettings: () -> Unit,
     onEnableBluetooth: () -> Unit,
-    onOpenMenu: () -> Unit,
     onBack: (() -> Unit)? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
@@ -188,7 +184,7 @@ fun DeviceConnectionScreen(
 
     Scaffold(
         containerColor = Slate950,
-        topBar = { if (onBack != null) BackTopBar(onBack) else MenuTopBar(onOpenMenu) },
+        topBar = { if (onBack != null) BackTopBar(onBack) },
         snackbarHost = {
             SnackbarHost(snackbarHostState) { data ->
                 Snackbar(
@@ -536,6 +532,5 @@ private fun DeviceConnectionScreenPreview() {
         onRequestPermissions = {},
         onOpenAppSettings = {},
         onEnableBluetooth = {},
-        onOpenMenu = {},
     )
 }

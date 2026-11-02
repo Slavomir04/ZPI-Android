@@ -1,19 +1,14 @@
 package com.example.zpi_android.ui.common
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -43,6 +38,7 @@ import com.example.zpi_android.ui.exercise.setup.ExerciseSetupRoute
 import com.example.zpi_android.ui.exercise.summary.ExerciseSummaryRoute
 import com.example.zpi_android.ui.exercise.summary.SetSummaryRoute
 import com.example.zpi_android.ui.history.HistoryRoute
+import com.example.zpi_android.ui.mainscreen.AccountInfo
 import com.example.zpi_android.ui.mainscreen.MainScreenActions
 import com.example.zpi_android.ui.mainscreen.MainScreenDestination
 import com.example.zpi_android.ui.mainscreen.mainScreenNavigation
@@ -50,12 +46,16 @@ import com.example.zpi_android.ui.statistics.StatisticsRoute
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Slate200
 import com.example.zpi_android.ui.theme.Slate400
-import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate900
 import com.example.zpi_android.ui.theme.Slate950
-import kotlinx.coroutines.launch
 
-/** Główny graf nawigacji: ekrany logowania, szuflada menu i przejścia sterowane stanem sesji. */
+/**
+ * Główny graf nawigacji: ekrany logowania, dolny pasek z pięcioma zakładkami i przejścia sterowane stanem sesji.
+ *
+ * Dolny pasek jest widoczny tylko na ekranach zakładek ([AppMenuItem]). Ekrany „w głąb” – edytor, przygotowanie,
+ * trening i podsumowania – zajmują cały ekran i mają strzałkę powrotu, żeby przypadkowe dotknięcie zakładki
+ * nie przerwało serii.
+ */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 fun AppNavigation(
@@ -80,22 +80,10 @@ fun AppNavigation(
     val signedIn = session as? AppSession.SignedIn
     val isSigningOut = signedIn?.isSigningOut == true
     val displayName = signedIn?.user?.email?.substringBefore('@')?.takeIf { it.isNotBlank() } ?: "Użytkownik"
-    val initials = displayName.split(' ', '_', '.', '-').filter { it.isNotBlank() }.take(2).joinToString("") { it.take(1).uppercase() }
 
     val entry by navController.currentBackStackEntryAsState()
     val route = entry?.destination?.route
-    val isAuthenticated = route != null && route != AppDestination.LOGIN.route && route != AppDestination.REGISTER.route
-    // Edytor, przygotowanie, trening i podsumowania to ekrany „w głąb” – mają strzałkę powrotu, a gest szuflady
-    // jest w nich wyłączony, żeby przypadkowe przeciągnięcie od krawędzi nie przerwało serii.
-    val isFocusedFlow = route == AppRoutes.templateEditorPattern || route == AppRoutes.exerciseSessionPattern ||
-        route == AppRoutes.exerciseSetupPattern || route == AppDestination.EXERCISE_DEVICES.route ||
-        route == AppRoutes.exerciseSummaryPattern || route == AppRoutes.setSummaryPattern
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
-
-    LaunchedEffect(Unit) {
-        drawerState.snapTo(DrawerValue.Closed)
-    }
+    val showBottomBar = AppMenuItem.isTabRoute(route)
 
     // Nawigacja sterowana sesją: zalogowanie → dashboard, wylogowanie / wygaśnięcie sesji → logowanie.
     LaunchedEffect(session) {
@@ -109,7 +97,6 @@ fun AppNavigation(
                 }
             }
             AppSession.SignedOut -> if (!onAuthScreen) {
-                drawerState.close()
                 navController.navigate(AppDestination.LOGIN.route) {
                     popUpTo(navController.graph.id) { inclusive = true }
                     launchSingleTop = true
@@ -120,13 +107,14 @@ fun AppNavigation(
     }
 
     /**
-     * Pozycja menu: ekran zastępuje poprzedni z menu, a „wstecz” zawsze wraca na Start.
-     * Zdejmujemy stos do samego ekranu Start (nie do całego grafu „mainscreen”), żeby Start został pod spodem.
+     * Przejście do zakładki. Stos jest zdejmowany do ekranu Start, więc „wstecz” z każdej zakładki wraca na Start.
+     * `saveState` / `restoreState` zachowują stan zakładki (np. przewinięcie listy Historii) przy przełączaniu.
      */
     fun navigateTo(item: AppMenuItem) {
         navController.navigate(item.route) {
-            popUpTo(MainScreenDestination.DASHBOARD.route) { inclusive = false }
+            popUpTo(MainScreenDestination.DASHBOARD.route) { saveState = true }
             launchSingleTop = true
+            restoreState = true
         }
     }
 
@@ -135,82 +123,22 @@ fun AppNavigation(
         // Ćwiczenie z symetrią najpierw przechodzi przez przygotowanie (dwa moduły, montaż, strony).
         navController.navigate(if (requiresSetup) AppRoutes.exerciseSetup(templateId) else AppRoutes.exerciseSession(templateId))
     }
-    fun logout() {
-        scope.launch { drawerState.close() }
-        // Przejście na ekran logowania nastąpi samo, gdy repozytorium potwierdzi wylogowanie.
-        sessionViewModel.signOut()
-    }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        gesturesEnabled = isAuthenticated && !isFocusedFlow,
-        drawerContent = {
-            if (isAuthenticated) {
-                ModalDrawerSheet(modifier = Modifier.width(288.dp), drawerContainerColor = Slate900) {
-                    Column(Modifier.fillMaxHeight()) {
-                        Spacer(Modifier.height(24.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Surface(
-                                modifier = Modifier.size(36.dp),
-                                shape = RoundedCornerShape(8.dp),
-                                color = Cyan400,
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text("G", color = Color.Black, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                                }
-                            }
-                            Text("GIMU", Modifier.padding(start = 12.dp), color = Cyan400, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Black)
-                            Spacer(Modifier.weight(1f))
-                            IconButton(onClick = { scope.launch { drawerState.close() } }) {
-                                Text("×", color = Slate400, style = MaterialTheme.typography.headlineSmall)
-                            }
-                        }
-                        Spacer(Modifier.height(12.dp))
-                        AppMenuItem.entries.forEach { item ->
-                            val selected = item.isSelected(route)
-                            Surface(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp).clickable {
-                                    scope.launch {
-                                        drawerState.close()
-                                        navigateTo(item)
-                                    }
-                                },
-                                color = if (selected) Cyan400.copy(alpha = 0.10f) else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp),
-                            ) {
-                                Box(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
-                                    Text(item.label, color = if (selected) Cyan400 else Slate400, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                                }
-                            }
-                        }
-                        Spacer(Modifier.weight(1f))
-                        HorizontalDivider(color = Slate800)
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Surface(modifier = Modifier.size(36.dp), shape = RoundedCornerShape(18.dp), color = Slate800, border = androidx.compose.foundation.BorderStroke(1.dp, Slate400.copy(alpha = .35f))) {
-                                Box(contentAlignment = Alignment.Center) { Text(initials, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge) }
-                            }
-                            Column(Modifier.padding(start = 12.dp)) {
-                                Text(displayName, color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Medium, style = MaterialTheme.typography.bodyMedium)
-                                Text(signedIn?.user?.email ?: "Konto użytkownika", color = Slate400, style = MaterialTheme.typography.bodySmall)
-                            }
-                        }
-                        TextButton(
-                            onClick = ::logout,
-                            enabled = !isSigningOut,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                        ) {
-                            Text(if (isSigningOut) "Wylogowywanie…" else "Wyloguj się", modifier = Modifier.fillMaxWidth(), fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
-        },
-    ) {
-        NavHost(navController, startDestination) {
+    // Przejście na ekran logowania nastąpi samo, gdy repozytorium potwierdzi wylogowanie.
+    fun logout() = sessionViewModel.signOut()
+
+    Scaffold(
+        containerColor = Slate950,
+        // Odstępy systemowe (pasek stanu, gesty) obsługują Scaffoldy poszczególnych ekranów i sam NavigationBar.
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        bottomBar = { if (showBottomBar) AppBottomBar(route, onSelect = ::navigateTo) },
+    ) { padding ->
+        NavHost(
+            navController = navController,
+            startDestination = startDestination,
+            // consumeWindowInsets: ekran pod paskiem nie dolicza drugi raz odstępu na pasek gestów systemu.
+            modifier = Modifier.padding(padding).consumeWindowInsets(padding),
+        ) {
             composable(AppDestination.LOGIN.route) {
                 LoginScreenRoute(onNavigateToRegister = { navController.navigate(AppDestination.REGISTER.route) })
             }
@@ -220,8 +148,9 @@ fun AppNavigation(
             mainScreenNavigation(
                 navController = navController,
                 userName = displayName,
+                account = AccountInfo(email = signedIn?.user?.email, isSigningOut = isSigningOut),
                 actions = MainScreenActions(
-                    onOpenMenu = { scope.launch { drawerState.open() } },
+                    onLogout = ::logout,
                     onOpenTemplates = { navigateTo(AppMenuItem.TEMPLATES) },
                     onOpenDevices = { navigateTo(AppMenuItem.DEVICES) },
                     onOpenHistory = { navigateTo(AppMenuItem.HISTORY) },
@@ -232,7 +161,6 @@ fun AppNavigation(
             )
             composable(AppDestination.EXERCISE_TEMPLATES.route) {
                 ExerciseTemplatesRoute(
-                    onOpenMenu = { scope.launch { drawerState.open() } },
                     onAddTemplate = { navController.navigate(AppRoutes.templateEditor()) },
                     onEditTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id)) },
                     onCopyTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id, copy = true)) },
@@ -240,13 +168,10 @@ fun AppNavigation(
                 )
             }
             composable(AppDestination.HISTORY.route) {
-                HistoryRoute(
-                    onOpenMenu = { scope.launch { drawerState.open() } },
-                    onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) },
-                )
+                HistoryRoute(onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) })
             }
             composable(AppDestination.STATISTICS.route) {
-                StatisticsRoute(onOpenMenu = { scope.launch { drawerState.open() } })
+                StatisticsRoute()
             }
             composable(
                 route = AppRoutes.templateEditorPattern,
@@ -317,9 +242,9 @@ fun AppNavigation(
                 SetSummaryRoute(onBack = { navController.popBackStack() })
             }
             composable(AppDestination.EXERCISE_DEVICES.route) {
-                DeviceConnectionRoute(onOpenMenu = {}, onBack = { navController.popBackStack() })
+                DeviceConnectionRoute(onBack = { navController.popBackStack() })
             }
-            composable(AppDestination.DEVICE_CONNECTION.route) { DeviceConnectionRoute(onOpenMenu = { scope.launch { drawerState.open() } }) }
+            composable(AppDestination.DEVICE_CONNECTION.route) { DeviceConnectionRoute() }
         }
     }
 
@@ -333,6 +258,30 @@ fun AppNavigation(
             text = { Text(message) },
             confirmButton = { TextButton(onClick = sessionViewModel::dismissMessage) { Text("OK", color = Cyan400) } },
         )
+    }
+}
+
+/** Dolny pasek nawigacji z zakładkami [AppMenuItem]; podświetla zakładkę bieżącej trasy [route]. */
+@Composable
+private fun AppBottomBar(route: String?, onSelect: (AppMenuItem) -> Unit) {
+    NavigationBar(containerColor = Slate900, tonalElevation = 0.dp) {
+        AppMenuItem.entries.forEach { item ->
+            val selected = item.isSelected(route)
+            NavigationBarItem(
+                selected = selected,
+                // Ponowne dotknięcie aktywnej zakładki niczego nie zmienia.
+                onClick = { if (!selected) onSelect(item) },
+                icon = { Icon(item.icon, contentDescription = null) },
+                label = { Text(item.label, fontSize = 11.sp, maxLines = 1) },
+                colors = NavigationBarItemDefaults.colors(
+                    selectedIconColor = Cyan400,
+                    selectedTextColor = Cyan400,
+                    indicatorColor = Cyan400.copy(alpha = 0.15f),
+                    unselectedIconColor = Slate400,
+                    unselectedTextColor = Slate400,
+                ),
+            )
+        }
     }
 }
 

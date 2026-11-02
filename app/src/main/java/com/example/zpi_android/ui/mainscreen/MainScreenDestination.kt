@@ -6,7 +6,7 @@ import com.example.zpi_android.ui.common.AppDestination
 
 /**
  * Ekrany w grafie „mainscreen” – tylko Start. Historia, Statystyki, Szablony i Urządzenia to osobne trasy
- * w AppNavigation, a menu boczne opisuje [com.example.zpi_android.ui.common.AppMenuItem].
+ * w AppNavigation, a zakładki dolnego paska opisuje [com.example.zpi_android.ui.common.AppMenuItem].
  */
 enum class MainScreenDestination(
     val route: String,

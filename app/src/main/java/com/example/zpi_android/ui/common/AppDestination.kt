@@ -12,13 +12,13 @@ enum class AppDestination(val route: String) {
     EXERCISE_SESSION("exercise_session"),
     /** Przygotowanie ćwiczenia z symetrią: dwa moduły, montaż, wskazanie stron. */
     EXERCISE_SETUP("exercise_setup"),
-    /** Ekran urządzeń otwarty z przygotowania ćwiczenia – ze strzałką powrotu zamiast menu. */
+    /** Ekran urządzeń otwarty z przygotowania ćwiczenia – ze strzałką powrotu, bez dolnego paska. */
     EXERCISE_DEVICES("exercise_devices"),
     /** Podsumowanie wykonanego ćwiczenia – po treningu, z Historii i ze Startu. */
     EXERCISE_SUMMARY("exercise_summary"),
-    /** Historia treningów (menu boczne). */
+    /** Historia treningów (zakładka dolnego paska). */
     HISTORY("history"),
-    /** Statystyki: przegląd tygodni i postęp szablonu (menu boczne). */
+    /** Statystyki: przegląd tygodni i postęp szablonu (zakładka dolnego paska). */
     STATISTICS("statistics"),
 }
 

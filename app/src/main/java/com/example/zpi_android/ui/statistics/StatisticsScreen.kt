@@ -35,7 +35,6 @@ import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.ChoiceChips
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.ErrorBanner
-import com.example.zpi_android.ui.common.components.MenuTopBar
 import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.exercise.formatPercent
@@ -54,21 +53,20 @@ import java.time.format.DateTimeFormatter
 
 /** Statystyki: przegląd zakresu i postęp wybranego szablonu. */
 @Composable
-fun StatisticsRoute(onOpenMenu: () -> Unit, viewModel: StatisticsViewModel = hiltViewModel()) {
+fun StatisticsRoute(viewModel: StatisticsViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    StatisticsScreen(state, onOpenMenu, viewModel::selectRange, viewModel::selectTemplate, viewModel::dismissError)
+    StatisticsScreen(state, viewModel::selectRange, viewModel::selectTemplate, viewModel::dismissError)
 }
 
 /** Widok Statystyk dla gotowego [StatisticsUiState]. */
 @Composable
 fun StatisticsScreen(
     state: StatisticsUiState,
-    onOpenMenu: () -> Unit,
     onSelectRange: (StatsRange) -> Unit,
     onSelectTemplate: (String) -> Unit,
     onDismissError: () -> Unit,
 ) {
-    Scaffold(containerColor = Slate950, topBar = { MenuTopBar(onOpenMenu) }) { padding ->
+    Scaffold(containerColor = Slate950) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -235,7 +233,6 @@ private fun StatisticsScreenPreview() {
             progress = selected?.let { StatisticsCalculator.progress(entries, it) },
             hasAnyTraining = true,
         ),
-        onOpenMenu = {},
         onSelectRange = {},
         onSelectTemplate = {},
         onDismissError = {},

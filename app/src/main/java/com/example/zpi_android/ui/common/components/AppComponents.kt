@@ -50,14 +50,8 @@ import com.example.zpi_android.ui.theme.Slate900
 import com.example.zpi_android.ui.theme.Slate950
 
 /*
- * Wspólne klocki UI w stylistyce projektu (ciemne karty Slate900, ramka Slate800, akcent Cyan400).
- * Te same wzorce występują dziś jako prywatne kopie w MainScreen / DeviceConnection / ExerciseTemplates –
- * docelowo warto, żeby wszystkie ekrany korzystały z tego pliku.
+ * Wspólne elementy UI w stylistyce aplikacji: ciemne karty Slate900, ramka Slate800, akcent Cyan400.
  */
-
-/** Górny pasek z przyciskiem menu (☰) – dla ekranów dostępnych z szuflady. */
-@Composable
-fun MenuTopBar(onOpenMenu: () -> Unit) = GlyphTopBar(glyph = "☰", onClick = onOpenMenu)
 
 /** Górny pasek z przyciskiem powrotu (←) – dla ekranów „w głąb” (edytor, trening). */
 @Composable

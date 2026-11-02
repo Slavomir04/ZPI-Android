@@ -24,8 +24,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -35,6 +39,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -49,7 +56,6 @@ import com.example.zpi_android.data.exercise.HistoryEntry
 import com.example.zpi_android.data.simulation.SimulatedHistoryGenerator
 import com.example.zpi_android.ui.common.components.AppIcons
 import com.example.zpi_android.ui.common.components.ErrorBanner
-import com.example.zpi_android.ui.common.components.MenuTopBar
 import com.example.zpi_android.ui.exercise.TemplateListItem
 import com.example.zpi_android.ui.exercise.describe
 import com.example.zpi_android.ui.exercise.formatDateTime
@@ -60,6 +66,7 @@ import com.example.zpi_android.ui.exercise.setsCountLabel
 import com.example.zpi_android.ui.exercise.summary.TestBadge
 import com.example.zpi_android.ui.history.rowSummary
 import com.example.zpi_android.ui.theme.Cyan400
+import com.example.zpi_android.ui.theme.Red400
 import com.example.zpi_android.ui.theme.Slate200
 import com.example.zpi_android.ui.theme.Slate400
 import com.example.zpi_android.ui.theme.Slate500
@@ -72,10 +79,18 @@ import kotlin.time.ExperimentalTime
 
 private val Emerald400 = Color(0xFF34D399)
 
+/**
+ * Konto zalogowanego użytkownika do menu konta na ekranie Start.
+ *
+ * @property email adres konta; `null`, gdy niedostępny
+ * @property isSigningOut trwa wylogowywanie – przycisk jest wtedy nieaktywny
+ */
+data class AccountInfo(val email: String?, val isSigningOut: Boolean)
+
 /** Akcje ekranu Start – nawigacja należy do AppNavigation. */
 data class MainScreenActions(
-    /** Otwarcie menu bocznego. */
-    val onOpenMenu: () -> Unit,
+    /** Wylogowanie (z menu konta w nagłówku). */
+    val onLogout: () -> Unit,
     /** Przejście do listy szablonów. */
     val onOpenTemplates: () -> Unit,
     /** Przejście do ekranu urządzeń. */
@@ -92,24 +107,34 @@ data class MainScreenActions(
 
 /** Ekran Start: tydzień w liczbach, ostatni trening, szybki start i stan modułów. */
 @Composable
-fun MainScreenRoute(userName: String, actions: MainScreenActions, viewModel: MainScreenViewModel = hiltViewModel()) {
+fun MainScreenRoute(
+    userName: String,
+    account: AccountInfo,
+    actions: MainScreenActions,
+    viewModel: MainScreenViewModel = hiltViewModel(),
+) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     LaunchedEffect(userName) { viewModel.onUserNameChanged(userName) }
-    MainScreen(state, actions, onDismissError = viewModel::dismissError)
+    MainScreen(state, account, actions, onDismissError = viewModel::dismissError)
 }
 
 /** Widok ekranu Start dla gotowego [MainScreenUiState]. */
 @Composable
-fun MainScreen(state: MainScreenUiState, actions: MainScreenActions, onDismissError: () -> Unit) {
-    Scaffold(containerColor = Slate950, topBar = { MenuTopBar(actions.onOpenMenu) }) { padding ->
+fun MainScreen(state: MainScreenUiState, account: AccountInfo, actions: MainScreenActions, onDismissError: () -> Unit) {
+    Scaffold(containerColor = Slate950) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ScreenHeader(
-                title = "Dzień dobry, ${state.name.ifBlank { "Użytkowniku" }.substringBefore(' ').substringBefore('_')}",
-                subtitle = "Twój tydzień, ostatni trening i szybki start.",
-            )
+            Row(verticalAlignment = Alignment.Top) {
+                Box(Modifier.weight(1f)) {
+                    ScreenHeader(
+                        title = "Dzień dobry, ${state.name.ifBlank { "Użytkowniku" }.substringBefore(' ').substringBefore('_')}",
+                        subtitle = "Twój tydzień, ostatni trening i szybki start.",
+                    )
+                }
+                AccountMenuButton(account, onLogout = actions.onLogout)
+            }
             state.errorMessage?.let { ErrorBanner(it, onDismissError) }
 
             if (state.isLoading) {
@@ -120,6 +145,35 @@ fun MainScreen(state: MainScreenUiState, actions: MainScreenActions, onDismissEr
                 LastTrainingCard(state.lastTraining, actions)
             }
             Spacer(Modifier.height(8.dp))
+        }
+    }
+}
+
+/** Ikona konta w nagłówku Startu: menu z adresem e-mail i wylogowaniem. */
+@Composable
+private fun AccountMenuButton(account: AccountInfo, onLogout: () -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { expanded = true }) {
+            Icon(AppIcons.AccountCircle, contentDescription = "Konto", tint = Slate400, modifier = Modifier.size(30.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }, containerColor = Slate900) {
+            Text(
+                account.email ?: "Konto użytkownika",
+                color = Slate400,
+                fontSize = 13.sp,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            HorizontalDivider(color = Slate800)
+            DropdownMenuItem(
+                text = { Text(if (account.isSigningOut) "Wylogowywanie…" else "Wyloguj się", color = Red400, fontWeight = FontWeight.SemiBold) },
+                leadingIcon = { Icon(AppIcons.Logout, contentDescription = null, tint = Red400) },
+                enabled = !account.isSigningOut,
+                onClick = {
+                    expanded = false
+                    onLogout()
+                },
+            )
         }
     }
 }
@@ -307,6 +361,7 @@ private fun MainScreenPreview() {
             connectedDevices = 2,
             isSignedIn = true,
         ),
+        account = AccountInfo(email = "jan.kowalski@example.com", isSigningOut = false),
         actions = MainScreenActions({}, {}, {}, {}, {}, {}, { _, _ -> }),
         onDismissError = {},
     )

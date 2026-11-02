@@ -41,7 +41,6 @@ import com.example.zpi_android.ui.common.components.AppSearchField
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.ErrorBanner
 import com.example.zpi_android.ui.common.components.InfoChip
-import com.example.zpi_android.ui.common.components.MenuTopBar
 import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.exercise.formatPercent
@@ -65,14 +64,12 @@ private val WarningAccent = Color(0xFFFBBF24)
 /** Historia treningów z wyszukiwaniem, pogrupowana po dniach. */
 @Composable
 fun HistoryRoute(
-    onOpenMenu: () -> Unit,
     onOpenExercise: (exerciseId: String) -> Unit,
     viewModel: HistoryViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     HistoryScreen(
         state = state,
-        onOpenMenu = onOpenMenu,
         onQueryChange = viewModel::onQueryChange,
         onOpenExercise = onOpenExercise,
         onGenerateTestData = viewModel::generateTestData,
@@ -85,14 +82,13 @@ fun HistoryRoute(
 @Composable
 fun HistoryScreen(
     state: HistoryUiState,
-    onOpenMenu: () -> Unit,
     onQueryChange: (String) -> Unit,
     onOpenExercise: (String) -> Unit,
     onGenerateTestData: () -> Unit,
     onClearTestData: () -> Unit,
     onDismissError: () -> Unit,
 ) {
-    Scaffold(containerColor = Slate950, topBar = { MenuTopBar(onOpenMenu) }) { padding ->
+    Scaffold(containerColor = Slate950) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -222,7 +218,6 @@ private fun HistoryScreenPreview() {
             generatorAvailable = true,
             hasGeneratedData = true,
         ),
-        onOpenMenu = {},
         onQueryChange = {},
         onOpenExercise = {},
         onGenerateTestData = {},

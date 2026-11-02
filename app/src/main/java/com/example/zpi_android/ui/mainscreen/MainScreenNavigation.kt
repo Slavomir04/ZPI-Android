@@ -11,6 +11,7 @@ import com.example.zpi_android.ui.common.AppDestination
 fun NavGraphBuilder.mainScreenNavigation(
     navController: NavHostController,
     userName: String,
+    account: AccountInfo,
     actions: MainScreenActions,
 ) {
     navigation(
@@ -21,6 +22,7 @@ fun NavGraphBuilder.mainScreenNavigation(
             val parent = remember(entry) { navController.getBackStackEntry(AppDestination.MAINSCREEN.route) }
             MainScreenRoute(
                 userName = userName,
+                account = account,
                 actions = actions,
                 viewModel = hiltViewModel(parent),
             )
