@@ -4,21 +4,33 @@
 
 Architekturę systemu przedstawiono przy pomocy modelu C4, obejmującego poziomy kontekstu (C1), kontenerów (C2) i komponentów (C3). Zastosowanie kilku poziomów abstrakcji pozwala oddzielić odpowiedzialność systemu jako całości od szczegółów aplikacji mobilnej i firmware. Diagramy C4 pokazują **strukturę i zależności logiczne**, natomiast widoki dynamiczne uzupełniają je o kolejność interakcji w wybranych scenariuszach. Słowo „kontener” w C4 oznacza osobny uruchamialny składnik oprogramowania lub magazyn danych, **a nie kontener Docker**.
 
-Elementy infrastruktury zewnętrznej (Supabase i PowerSync) potraktowano jako zewnętrzne systemy programowe, a nie kod tworzony przez zespół. Firmware pracujące na mikrokontrolerze jest osobnym kontenerem uruchomieniowym. Lokalna baza SQLite i magazyn plików występują jako odrębne zasoby logiczne, choć działają na tym samym smartfonie co aplikacja Android. Podział ten nie sugeruje oddzielnego procesu dla bazy SQLite.
+Usługi Supabase i PowerSync potraktowano jako zewnętrzne systemy programowe, a nie kod tworzony przez zespół. Baza danych PostgreSQL jest natomiast kontenerem systemu GIMU: jej schemat (`app`) projektuje i utrzymuje zespół (`database/baza.sql`), a Supabase jedynie ją hostuje. Firmware pracujące na mikrokontrolerze jest osobnym kontenerem uruchomieniowym. Lokalna baza SQLite występuje jako odrębny magazyn danych, choć działa na tym samym smartfonie co aplikacja Android – podział nie sugeruje oddzielnego procesu dla bazy.
+
+Widoki C1 i C2 opisują stan zaimplementowany (listopad 2026). Widoki C3, dynamiczne i wymagań pozostają modelem projektowym z października 2026.
 
 Obok modelu C4 zbudowano diagramy katalogu wymagań jako niestandardowe widoki Structurizr. Obejmują one wszystkie wymagania oznaczone F01–F31 i NF01–NF16. Nie należy przedstawiać tych widoków jako formalnej notacji SysML, ponieważ Structurizr jej nie implementuje. Pełne brzmienie każdego wymagania przechowywane jest we właściwościach modelu i w katalogu `requirements_catalog.csv`.
 
 ## 2. Widok C1 – kontekst systemu
 
-**Cel:** określenie granic GIMU, podmiotów korzystających z niego i zewnętrznych zależności. Osoba ćwicząca korzysta z aplikacji mobilnej w celu konfiguracji szablonów, rejestrowania serii, przeglądania analiz i porównywania wyników. Trener lub fizjoterapeuta może interpretować wyniki okazane mu przez ćwiczącego. Nie zakłada to jednak wdrożenia odrębnej roli trenera, udostępniania kont czy zdalnego nadzoru podopiecznych – takich funkcji nie ma w zatwierdzonych wymaganiach.
+**Cel:** określenie granic GIMU, podmiotów korzystających z systemu i zewnętrznych zależności. System GIMU – moduły pomiarowe, aplikacja mobilna i baza danych – jest tu jednym elementem.
 
-GIMU integruje się z Supabase (tożsamość użytkownika, dane relacyjne, ewentualne pliki) i PowerSync (synchronizacja relacyjna). Krytyczna funkcja pomiaru działa niezależnie od tych usług, kiedy brak połączenia z internetem. Strzałki pokazują zależności logiczne, a nie fizyczną lokalizację urządzeń.
+- **Osoba ćwicząca** zakłada moduły pomiarowe, prowadzi trening w aplikacji, przegląda wyniki, historię i statystyki.
+- **Trener lub fizjoterapeuta** interpretuje wyniki pokazane mu przez ćwiczącego. Nie oznacza to odrębnej roli w systemie, udostępniania kont ani zdalnego nadzoru – takich funkcji nie ma w wymaganiach.
+- **Supabase** loguje użytkowników (Supabase Auth) i przyjmuje zmiany wysyłane z telefonu (REST API PostgREST), które zapisuje w bazie danych GIMU.
+- **PowerSync** odczytuje zmiany z bazy danych GIMU (replikacja logiczna PostgreSQL) i dostarcza je do lokalnych baz na telefonach. Tokeny użytkowników weryfikuje na podstawie Supabase Auth.
+
+Pomiar i analiza działają bez internetu; Supabase i PowerSync są potrzebne tylko do logowania i synchronizacji. Strzałki pokazują kierunek inicjowania komunikacji, a nie fizyczną lokalizację urządzeń.
 
 ## 3. Widok C2 – kontenery
 
-**Android:** Kotlin, Jetpack Compose, MVVM; komunikacja BLE, zarządzanie ćwiczeniem i seriami, bieżące analizy oraz historia. **Firmware:** C++/Arduino na modułach XIAO BLE; sterowanie stanami, odczyt IMU, datowanie próbek i wysyłanie pakietów. **SQLite/Room:** metadane użytkownika, szablony, wykonania, serie i raporty. **Pliki lokalne:** potencjalny magazyn danych IMU o dużej objętości; sposób serializacji i synchronizacji pozostaje decyzją projektową.
+- **Firmware modułu XIAO** (C++/Arduino, ArduinoBLE, SparkFun BMI270, nRF52840) – po jednym egzemplarzu na moduł. Odczytuje akcelerometr i żyroskop BMI270 i wysyła próbki jako powiadomienia BLE GATT: ramka 17 B zawiera znacznik czasu modułu (µs), aktualną częstotliwość oraz po trzy surowe wartości przyspieszenia i prędkości kątowej. Częstotliwość nadawania (domyślnie 10 Hz) aplikacja ustawia zapisem do osobnej charakterystyki – podczas treningu 100 Hz.
+- **Aplikacja Android** (Kotlin, Jetpack Compose, MVVM, Hilt) – szablony ćwiczeń, trening z podglądem na żywo, podsumowania z ręczną korektą, historia i statystyki. W tym kontenerze działa **moduł analizy ruchu**: wyrównanie zegarów modułów, licznik powtórzeń, dynamika ruchu, wykrywanie pauz i symetria lewej/prawej strony. Nie jest osobnym kontenerem, bo działa w procesie aplikacji; jego budowę pokazuje widok C3B.
+- **Lokalna baza danych** (SQLite przez PowerSync SDK) – kopia danych użytkownika na telefonie: szablony, ćwiczenia z wynikiem (JSON) i surowe próbki IMU. Aplikacja zapisuje do niej także bez internetu, a zmiany czekają w kolejce wysyłki.
+- **Baza danych GIMU** (PostgreSQL, schemat `app`, hosting Supabase) – dane wszystkich użytkowników: moduły (DEVICE), szablony (EXERCISE_TEMPLATE, EXERCISE_TEMPLATE_DEVICE), ćwiczenia z wynikiem (EXERCISE) i surowe próbki (DATA).
 
-Nie rysowano osobnego serwera aplikacyjnego Spring, ponieważ nie jest on przyjętym elementem projektu. Supabase i PowerSync pokazano jako systemy zarządzane przez zewnętrznych dostawców. Ich wewnętrzna infrastruktura nie należy do zakresu implementacyjnego zespołu.
+**Przepływ synchronizacji.** Aplikacja zapisuje zmiany lokalnie. PowerSync SDK wysyła je przez Supabase (PostgREST, operacje upsert/delete z kontrolą dostępu) do bazy danych GIMU. Usługa PowerSync odczytuje zmiany z bazy przez replikację logiczną i według reguł synchronizacji dostarcza każdemu telefonowi tylko jego dane oraz szablony udostępnione. Telefon łączy się z PowerSync z tokenem JWT wydanym przez Supabase Auth.
+
+Nie rysowano osobnego serwera aplikacyjnego, bo projekt go nie ma – rolę API pełnią Supabase i PowerSync. Do testów integracyjnych zespół uruchamia lokalnie w Dockerze odpowiedniki tych usług (`backend/compose.yaml`: PostgreSQL, Supabase Auth, PowerSync).
 
 ## 4. Widoki C3 – podział odpowiedzialności
 
@@ -32,7 +44,7 @@ Rejestrator przekazuje dane do modułu analitycznego, który na ich podstawie id
 
 ### C3C – dane i synchronizacja
 
-Repozytoria izolują warstwę biznesową od szczegółów utrwalania danych. Room/SQLite przechowuje dane podstawowe lokalnie, a komponent synchronizacji obsługuje konto i wymianę danych z usługami zewnętrznymi. Należy zdecydować, które rekordy synchronizuje PowerSync, jak implementowany jest autoryzowany upload zmian do Supabase i w jaki sposób utrzymywana jest spójność z ewentualnymi plikami IMU w Storage. Diagram nie zakłada, że usługa PowerSync automatycznie przesyła binarne dane pomiarowe.
+Repozytoria izolują warstwę biznesową od szczegółów utrwalania danych. Lokalna baza SQLite (PowerSync SDK) przechowuje wszystkie dane użytkownika, w tym surowe próbki IMU jako JSON w tabeli DATA, a komponent synchronizacji obsługuje konto i wymianę danych z usługami zewnętrznymi. Zmiany są wysyłane przez Supabase (PostgREST), a odbierane przez PowerSync – szczegóły w opisie widoku C2.
 
 ### C3D – oprogramowanie modułu pomiarowego
 

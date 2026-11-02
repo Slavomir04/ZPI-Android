@@ -2,9 +2,9 @@
 
 **Status:** model projektowy, przygotowany na podstawie fiszki GIMU i specyfikacji 31 wymagań funkcjonalnych oraz 16 niefunkcjonalnych. Nie jest raportem zakończonej implementacji ani potwierdzeniem spełnienia wymagań. Data: 24.10.2026.
 
-## Szybki start (macOS / Android Studio)
+## Szybki start
 
-1. Zainstaluj i uruchom **Docker Desktop**. Upewnij się, że `docker info` działa.
+1. Zainstaluj i uruchom Docker. Upewnij się, że `docker info` działa.
 2. Skopiuj cały ten katalog `structurizr/` do `docs/structurizr/` w katalogu głównym repozytorium projektu Android Studio. Nie kopiuj samego `workspace.dsl`.
 3. Otwórz terminal Android Studio w katalogu `docs/structurizr/` i wykonaj:
 

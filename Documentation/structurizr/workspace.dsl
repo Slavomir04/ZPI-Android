@@ -1,15 +1,15 @@
-workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań systemu GIMU (wersja projektowa, 2026-10-24)." {
+workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań systemu GIMU. C1 i C2 według stanu implementacji (2026-11-02), C3, widoki dynamiczne i wymagania – wersja projektowa (2026-10-24)." {
     model {
         athlete = person "Osoba ćwicząca" "Konfiguruje ćwiczenia, wykonuje serie, analizuje historię i raporty."
         coach = person "Trener / fizjoterapeuta" "Interpretacja wyników okazywanych przez ćwiczącego; bez założenia o osobnym dostępie do jego konta."
-        supabase = softwareSystem "Supabase" "Zewnętrzna platforma: PostgreSQL, uwierzytelnianie oraz opcjonalnie Storage dla plików." {
+        supabase = softwareSystem "Supabase" "Zewnętrzna platforma backendowa: konta i logowanie (Supabase Auth), REST API do bazy PostgreSQL (PostgREST) z kontrolą dostępu oraz hosting bazy danych GIMU." {
             tags "External"
         }
-        powersync = softwareSystem "PowerSync" "Zewnętrzna usługa replikacji zmian bazodanowych; współpraca z lokalnym SDK w Androidzie." {
+        powersync = softwareSystem "PowerSync" "Zewnętrzna usługa synchronizacji: replikuje dane z PostgreSQL do lokalnych baz SQLite na telefonach według reguł synchronizacji (każdy użytkownik dostaje swoje dane i szablony udostępnione)." {
             tags "External"
         }
-        gimu = softwareSystem "GIMU" "System pomiaru i analizy ćwiczeń na podstawie danych z wielu modułów IMU." {
-            mobile = container "Aplikacja Android" "Interfejs, obsługa BLE, sterowanie seriami, przetwarzanie i prezentacja danych." "Kotlin / Jetpack Compose / MVVM" {
+        gimu = softwareSystem "GIMU" "System pomiaru i analizy ćwiczeń siłowych: moduły IMU, aplikacja mobilna z analizą ruchu i synchronizowana baza wyników." {
+            mobile = container "Aplikacja Android" "Szablony ćwiczeń, trening z podglądem na żywo, podsumowania z korektą wyników, historia i statystyki. Zawiera moduł analizy ruchu działający na telefonie: powtórzenia, dynamika, pauzy i symetria lewej/prawej strony." "Kotlin / Jetpack Compose / MVVM / Hilt" {
                 ui = component "Interfejs użytkownika" "Ekrany szablonów, połączeń, serii, historii i raportów." "Jetpack Compose"
                 vm = component "Warstwa prezentacji" "Stan ekranów, akcje użytkownika i obserwacja strumieni danych." "Kotlin ViewModel / MVVM"
                 exercise = component "Sterowanie wykonaniem ćwiczenia" "Cykl życia wykonania ćwiczenia i kolejnych serii pomiarowych." "Kotlin / Use cases"
@@ -21,16 +21,16 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 reports = component "Generator raportów" "Zestaw wyników analizy jednej serii; porównania między seriami." "Kotlin"
                 charts = component "Wizualizacja i podgląd" "Wykresy, bieżące wskaźniki ruchu i odczyt historii." "Jetpack Compose"
                 audio = component "Powiadomienia dźwiękowe" "Sygnał osiągnięcia zadanego progu czasu pauzy." "Android audio"
-                repo = component "Repozytoria danych" "Granica dostępu do trwałych danych, raportów i plików pomiarowych." "Repository / Room"
+                repo = component "Repozytoria danych" "Granica dostępu do trwałych danych: szablonów, ćwiczeń z wynikami i surowych próbek." "Repository / PowerSync SQLite"
                 accountsSync = component "Konta i synchronizacja" "Supabase Auth, PowerSync SDK, uzgadnianie zmian i obsługa trybu offline." "Kotlin / Supabase / PowerSync"
             }
-            localDb = container "Lokalna baza danych" "Szablony, wykonania, serie, metadane i wyniki analizy dostępne offline." "SQLite / Room" {
+            localDb = container "Lokalna baza danych" "Kopia danych użytkownika na telefonie: szablony, ćwiczenia z wynikami (JSON) i surowe próbki IMU. Aplikacja działa na niej także bez internetu; zmiany czekają w kolejce wysyłki." "SQLite / PowerSync SDK" {
                 tags "Database"
             }
-            localFiles = container "Lokalne pliki pomiarowe" "Planowane binarne dane IMU / artefakty o dużej objętości; zakres synchronizacji do ustalenia." "Android app storage" {
+            gimuDb = container "Baza danych GIMU" "Dane wszystkich użytkowników: moduły (DEVICE), szablony (EXERCISE_TEMPLATE, EXERCISE_TEMPLATE_DEVICE), ćwiczenia z wynikiem w JSON (EXERCISE) i surowe próbki IMU (DATA)." "PostgreSQL / schemat app / hosting Supabase" {
                 tags "Database"
             }
-            firmware = container "Firmware modułu XIAO" "Program działający na każdym module pomiarowym; jeden egzemplarz na urządzenie." "C++ / Arduino / nRF52840" {
+            firmware = container "Firmware modułu XIAO" "Program działający na każdym module pomiarowym (jeden egzemplarz na urządzenie): odczyt BMI270 i wysyłanie próbek przez BLE; częstotliwość nadawania ustawia aplikacja (domyślnie 10 Hz, podczas treningu 100 Hz)." "C++ / Arduino (ArduinoBLE, SparkFun BMI270) / nRF52840" {
                 fwState = component "Sterownik stanów" "Przełączanie stanu bezczynności, parowania, połączenia i pomiaru." "C++ / FSM"
                 fwImu = component "Sterownik BMI270" "Odczyt przyspieszeń i prędkości kątowych w osiach X, Y, Z." "C++ / I²C"
                 fwSampler = component "Harmonogram próbkowania" "Wyzwalanie próbek z docelową częstotliwością co najmniej 100 Hz." "C++"
@@ -40,16 +40,26 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 fwIdentity = component "Tożsamość modułu" "Udostępnia stabilny identyfikator źródła danych pomiarowych." "C++"
             }
         }
-        // Powiązania kontekstowe i przepływy pomiędzy kontenerami.
-        athlete -> mobile "Konfiguruje ćwiczenia, rejestruje serie i ogląda raporty" "UI"
+        // Powiązania na poziomie systemów (widok C1). Zdefiniowane przed powiązaniami kontenerów, żeby Structurizr
+        // nie wyprowadzał ich sam z niższych poziomów – wtedy etykieta na C1 byłaby kopią pierwszego takiego powiązania.
+        athlete -> gimu "Prowadzi trening z modułami pomiarowymi, przegląda wyniki, historię i statystyki"
+        coach -> gimu "Ogląda wyniki pokazane przez ćwiczącego"
+        gimu -> supabase "Loguje użytkowników i wysyła zmiany zapisane na telefonie" "HTTPS / TLS"
+        gimu -> powersync "Pobiera zmiany do lokalnej bazy na telefonie" "HTTPS / TLS"
+        supabase -> gimu "Zapisuje zmiany w bazie danych GIMU" "SQL"
+        powersync -> gimu "Odczytuje zmiany z bazy danych GIMU" "Replikacja logiczna PostgreSQL"
+        // Powiązania kontenerów (widok C2).
+        athlete -> mobile "Tworzy szablony, prowadzi trening, poprawia wyniki, przegląda historię i statystyki" "Ekran dotykowy"
+        athlete -> firmware "Zakłada moduły (jeden albo dwa: lewa i prawa strona) i wykonuje ćwiczenie"
         coach -> mobile "Analizuje dane okazywane przez ćwiczącego" "UI"
-        mobile -> firmware "Konfiguruje urządzenia i odbiera strumienie próbek" "BLE GATT"
-        firmware -> mobile "Strumień IMU z ID, czasem i numerem próbki" "BLE Notifications"
-        mobile -> localDb "Zapisuje i odczytuje wyniki oraz metadane" "Room / SQLite"
-        mobile -> localFiles "Zapisuje i odczytuje pliki pomiarowe" "Storage API"
-        mobile -> supabase "Uwierzytelnia i wymienia uprawnione dane" "HTTPS / TLS"
-        mobile -> powersync "Synchronizuje dane relacyjne poprzez SDK" "PowerSync"
-        powersync -> supabase "Replikuje uprawnione zmiany danych PostgreSQL" "TLS"
+        mobile -> firmware "Łączy się z modułami i ustawia częstotliwość nadawania" "BLE GATT write"
+        firmware -> mobile "Strumień próbek IMU: ramka 17 B (czas µs, częstotliwość, 3× przyspieszenie, 3× prędkość kątowa)" "BLE GATT notify"
+        mobile -> localDb "Czyta i zapisuje szablony, ćwiczenia, wyniki i surowe próbki" "SQL / PowerSync SDK"
+        mobile -> supabase "Logowanie i rejestracja; wysyłka lokalnych zmian (upsert / delete)" "HTTPS / Supabase Auth, PostgREST"
+        mobile -> powersync "Pobiera zmiany z serwera do lokalnej bazy (token JWT użytkownika)" "HTTPS / PowerSync SDK"
+        supabase -> gimuDb "Zapisuje zmiany wysłane przez aplikację (z kontrolą dostępu)" "SQL"
+        powersync -> gimuDb "Odczytuje zmiany do synchronizacji" "Replikacja logiczna PostgreSQL"
+        powersync -> supabase "Weryfikuje tokeny użytkowników wydane przez Supabase Auth" "JWT"
         // Zależności komponentów aplikacji mobilnej.
         athlete -> ui "Korzysta z ekranów"
         coach -> ui "Ogląda przedstawione wyniki"
@@ -76,7 +86,6 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
         reports -> repo "Zapisuje raporty serii"
         charts -> repo "Pobiera historię do wykresów"
         repo -> localDb "Operacje relacyjne"
-        repo -> localFiles "Dane binarne / eksporty"
         accountsSync -> repo "Korzysta z lokalnych danych"
         accountsSync -> powersync "Replikuje dane przez SDK"
         accountsSync -> supabase "Uwierzytelnia i wysyła dopuszczone zmiany"
@@ -325,7 +334,7 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
     views {
         systemContext gimu "C1_Kontekst" {
             title "C1 · Kontekst systemu GIMU"
-            description "Użytkownicy systemu oraz zależności od Supabase i PowerSync."
+            description "System GIMU jako całość, jego użytkownicy oraz zewnętrzne usługi Supabase i PowerSync."
             include gimu
             include athlete
             include coach
@@ -335,12 +344,12 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
         }
         container gimu "C2_Kontenery" {
             title "C2 · Kontenery i granice uruchomieniowe"
-            description "Aplikacja, lokalne magazyny, firmware i usługi zewnętrzne."
+            description "Firmware modułów, aplikacja Android z analizą ruchu, lokalna baza na telefonie, baza danych GIMU oraz usługi Supabase i PowerSync."
             include athlete
             include coach
             include mobile
             include localDb
-            include localFiles
+            include gimuDb
             include firmware
             include supabase
             include powersync
@@ -386,7 +395,6 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
             include repo
             include accountsSync
             include localDb
-            include localFiles
             include powersync
             include supabase
             autoLayout lr

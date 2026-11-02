@@ -8,9 +8,16 @@
 | Firmware | Arduino i C++ | Kontrola sprzętu, komunikacji BLE i harmonogramu pomiarów. |
 | Aplikacja | Android 15+, Kotlin i Jetpack Compose | Wspólna docelowa platforma, deklaratywne UI. |
 | Architektura UI | MVVM + wydzielone repozytoria / przypadki użycia | Separacja UI, logiki i źródeł danych. |
-| Baza lokalna | Room / SQLite | Odczyt historii i analiza bez internetu. |
-| Backend zewnętrzny | Supabase (Auth i PostgreSQL; Storage planowany) | Konta i zdalne dane bez własnego serwera backendowego. |
+| Baza lokalna | SQLite przez PowerSync SDK | Odczyt historii i analiza bez internetu; ta sama baza służy do synchronizacji. |
+| Backend zewnętrzny | Supabase (Auth, PostgREST, hosting PostgreSQL) | Konta i zdalne dane bez własnego serwera backendowego. |
 | Mechanizm synchronizacji | PowerSync | Model offline-first dla części relacyjnej danych. |
+
+## Rozstrzygnięte w implementacji
+
+- **Model przechowywania danych IMU** (dawny punkt 1): surowe próbki jako JSON w tabeli DATA (jeden rekord na ćwiczenie), synchronizowane przez PowerSync jak pozostałe dane; wyniki analizy jako JSON w kolumnie EXERCISE.result. Bez osobnych plików i bez Supabase Storage.
+- **Integracja PowerSync z bazą lokalną** (dawny punkt 2): bez Room – aplikacja korzysta bezpośrednio z bazy SQLite PowerSync SDK.
+- **Ścieżka zapisu** (dawny punkt 3): PowerSync SDK wysyła lokalne zmiany przez Supabase PostgREST (upsert/delete); PowerSync odczytuje zmiany z PostgreSQL przez replikację logiczną i rozsyła je według reguł synchronizacji (`backend/powersync/sync-config.yaml`).
+- **Protokół transmisji** (dawny punkt 5): ramka BLE 17 B – znacznik czasu modułu u32 (µs), częstotliwość u8, przyspieszenie i prędkość kątowa 6 × i16; częstotliwość ustawiana zapisem do osobnej charakterystyki.
 
 ## Otwarte kwestie wymagające zatwierdzenia
 
