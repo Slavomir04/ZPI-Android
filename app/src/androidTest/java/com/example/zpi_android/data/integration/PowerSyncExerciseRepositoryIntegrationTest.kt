@@ -396,6 +396,8 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         controllerTimestampUs = sampleIndex * 1_000,
         receptionTimestampUs = sampleIndex * 1_000 + 50,
         refreshHz = 1_000,
+        accelRangeRaw = 1,
+        gyroRangeRaw = 2,
         accelX = accelX,
         accelY = accelY,
         accelZ = accelZ,

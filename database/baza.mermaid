@@ -44,6 +44,7 @@ erDiagram
         UUID template_id FK "NOT NULL"
         TEXT name_snapshot "NOT NULL"
         TEXT description "NULL"
+        JSON result "NULL"
         BIGINT started_at "NOT NULL; epoch ms UTC"
         BIGINT ended_at "NULL; >= started_at; epoch ms UTC"
         TEXT status "NOT NULL"

@@ -3,7 +3,9 @@ package com.example.zpi_android.data.powersync.exercise
 import com.example.zpi_android.data.powersync.exercise.queries.ExerciseTemplateQueries
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
+import com.example.zpi_android.domain.pagination.Page
 import com.powersync.PowerSyncDatabase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -64,6 +66,13 @@ class PowerSyncExerciseTemplateRepository(
         ExerciseTemplateQueries.findAvailable(database, auth.user.value?.id)
     }
 
+    override suspend fun search(filter: ExerciseTemplateFilter, limit: Int, offset: Int): Page<List<ExerciseTemplate>> {
+        validateSearch(limit, offset)
+        return withDomainErrors {
+            ExerciseTemplateQueries.search(database, auth.user.value?.id, filter, limit, offset)
+        }
+    }
+
     override fun observeById(id: String): Flow<ExerciseTemplate?> = auth.user
         .map { it?.id }
         .distinctUntilChanged()
@@ -77,6 +86,20 @@ class PowerSyncExerciseTemplateRepository(
         .flatMapLatest { userId -> ExerciseTemplateQueries.observeAvailable(database, userId) }
         .distinctUntilChanged()
         .withDomainErrors()
+
+    override fun observeSearch(
+        filter: ExerciseTemplateFilter,
+        limit: Int,
+        offset: Int,
+    ): Flow<Page<List<ExerciseTemplate>>> {
+        validateSearch(limit, offset)
+        return auth.user
+            .map { it?.id }
+            .distinctUntilChanged()
+            .flatMapLatest { userId -> ExerciseTemplateQueries.observeSearch(database, userId, filter, limit, offset) }
+            .distinctUntilChanged()
+            .withDomainErrors()
+    }
 
     override suspend fun deleteById(id: String) {
         val userId = auth.user.value?.id
@@ -95,5 +118,10 @@ class PowerSyncExerciseTemplateRepository(
         require(userId != null && template.userId == userId && template.deletedAt == null) {
             "Only the owner can change an active exercise template"
         }
+    }
+
+    private fun validateSearch(limit: Int, offset: Int) {
+        require(limit > 0) { "Exercise template search limit must be positive" }
+        require(offset >= 0) { "Exercise template search offset must not be negative" }
     }
 }

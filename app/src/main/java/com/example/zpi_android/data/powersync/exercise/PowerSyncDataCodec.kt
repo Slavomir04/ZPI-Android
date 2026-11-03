@@ -1,6 +1,7 @@
 package com.example.zpi_android.data.powersync.exercise
 
 import com.example.zpi_android.domain.exercise.ChartSettings
+import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseStep
 import com.example.zpi_android.data.ImuData
 import kotlinx.serialization.json.Json
@@ -22,6 +23,12 @@ internal class PowerSyncDataCodec {
 
     fun jsonToChartSettings(value: String?): ChartSettings? =
         value?.let { json.decodeFromString<ChartSettings>(it) }
+
+    fun exerciseResultToJson(value: ExerciseResult?): String? =
+        value?.let { json.encodeToString(it) }
+
+    fun jsonToExerciseResult(value: String?): ExerciseResult? =
+        value?.let { json.decodeFromString<ExerciseResult>(it) }
 
     fun exerciseStepsToJson(value: List<ExerciseStep>): String =
         json.encodeToString(value)

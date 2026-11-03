@@ -1,5 +1,6 @@
 package com.example.zpi_android.domain.exercise
 
+import com.example.zpi_android.domain.pagination.Page
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -35,6 +36,15 @@ interface IExerciseTemplateRepository {
     suspend fun getAvailable(): List<ExerciseTemplate>
 
     /**
+     * Gets a filtered page of shared and current-user templates with all their required active devices.
+     */
+    suspend fun search(
+        filter: ExerciseTemplateFilter = ExerciseTemplateFilter(),
+        limit: Int = 20,
+        offset: Int = 0,
+    ): Page<List<ExerciseTemplate>>
+
+    /**
      * Emits the current available template and subsequent changes, including required active devices.
      * Follows the signed-in user and emits null when the template is unavailable or gets deleted.
      */
@@ -46,6 +56,15 @@ interface IExerciseTemplateRepository {
      * Deleted templates are not included.
      */
     fun observeAvailable(): Flow<List<ExerciseTemplate>>
+
+    /**
+     * Emits a filtered page of available templates and subsequent content or matching-total changes.
+     */
+    fun observeSearch(
+        filter: ExerciseTemplateFilter = ExerciseTemplateFilter(),
+        limit: Int = 20,
+        offset: Int = 0,
+    ): Flow<Page<List<ExerciseTemplate>>>
 
     /**
      * Miękko usuwa szablon: ustawia [ExerciseTemplate.deletedAt] (i `updatedAt`) na bieżący czas, niczego nie kasuje.

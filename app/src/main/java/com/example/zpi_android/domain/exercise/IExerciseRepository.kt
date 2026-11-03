@@ -1,5 +1,6 @@
 package com.example.zpi_android.domain.exercise
 
+import com.example.zpi_android.domain.pagination.Page
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -43,6 +44,16 @@ interface IExerciseRepository {
     suspend fun getAll(): List<Exercise>
 
     /**
+     * Gets a filtered page of the signed-in user's exercises with complete templates, devices, results and data.
+     * Orders by start time descending, then exercise id ascending to keep pagination deterministic.
+     */
+    suspend fun search(
+        filter: ExerciseFilter = ExerciseFilter(),
+        limit: Int = 20,
+        offset: Int = 0,
+    ): Page<List<Exercise>>
+
+    /**
      * Emits the current exercise and subsequent changes, including its template, devices and data.
      * Follows the signed-in user and emits null when signed out or the exercise is unavailable.
      * Keeps emitting the exercise after its template gets deleted.
@@ -55,6 +66,15 @@ interface IExerciseRepository {
      * Includes exercises whose template has been deleted.
      */
     fun observeAll(): Flow<List<Exercise>>
+
+    /**
+     * Emits a filtered page and subsequent changes to its exercises, results, templates, devices and data.
+     */
+    fun observeSearch(
+        filter: ExerciseFilter = ExerciseFilter(),
+        limit: Int = 20,
+        offset: Int = 0,
+    ): Flow<Page<List<Exercise>>>
 
     /**
      * Lekka wersja [observeAll] na potrzeby list (szablony, Historia, Statystyki): ćwiczenia **bez**
