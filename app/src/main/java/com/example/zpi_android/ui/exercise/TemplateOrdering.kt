@@ -1,6 +1,7 @@
 package com.example.zpi_android.ui.exercise
 
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
 import java.text.Normalizer
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -23,6 +24,13 @@ data class TemplateUsage(val lastRunAt: Instant, val runCount: Int)
 fun templateUsage(exercises: List<Exercise>): Map<String, TemplateUsage> =
     exercises.groupBy { it.exerciseTemplate.id }.mapValues { (_, runs) ->
         TemplateUsage(lastRunAt = runs.maxOf { it.createdAt }, runCount = runs.size)
+    }
+
+/** Lekki wariant [templateUsage], niewymagający pełnych ćwiczeń ani ich danych pomiarowych. */
+@OptIn(ExperimentalTime::class)
+fun historyTemplateUsage(exercises: List<ExerciseHistoryItem>): Map<String, TemplateUsage> =
+    exercises.groupBy { it.templateId }.mapValues { (_, runs) ->
+        TemplateUsage(lastRunAt = runs.maxOf { it.startedAt }, runCount = runs.size)
     }
 
 /**

@@ -12,7 +12,7 @@ import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.ui.history.countThisWeek
 import com.example.zpi_android.ui.history.dayLabel
 import com.example.zpi_android.ui.history.groupByDay
-import com.example.zpi_android.ui.history.isVisibleInHistory
+import com.example.zpi_android.data.exercise.isVisibleInHistory
 import com.example.zpi_android.ui.history.matching
 import com.example.zpi_android.ui.history.rowSummary
 import com.example.zpi_android.ui.statistics.StatisticsCalculator

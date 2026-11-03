@@ -16,15 +16,6 @@ import java.util.Locale
  * Historia treningów – czyste funkcje (bez Androida): co pokazać, jak pogrupować, co napisać w wierszu.
  */
 
-/**
- * Czy trening ma sens na liście. Ukrywamy ćwiczenia porzucone przed pierwszą serią (sesja zapisuje wiersz
- * już przy otwarciu treningu). Zostają: treningi z seriami oraz zakończone treningi bez wyników.
- */
-fun HistoryEntry.isVisibleInHistory(): Boolean {
-    val result = result ?: return status == Exercise.Status.FINISHED
-    return result.sets.isNotEmpty()
-}
-
 /** Wyszukiwanie po nazwie – odporne na wielkość liter i polskie znaki (jak na liście szablonów). */
 fun List<HistoryEntry>.matching(query: String): List<HistoryEntry> {
     val needle = query.normalizedForSearch()

@@ -3,8 +3,10 @@ package com.example.zpi_android.exercise
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.domain.exercise.SetRecord
@@ -13,6 +15,7 @@ import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.withSet
+import com.example.zpi_android.domain.pagination.Page
 import java.util.UUID
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -51,7 +54,7 @@ class TemplateSoftDeleteTest {
         sequenceJson = TrainingPlan(listOf(SetStep())).toSequence(),
         createdAt = Instant.fromEpochMilliseconds(0),
     )
-    private val samples = listOf(ImuData("SIM-01", 1, 1, 100, 0, 0, 4096, 0, 0, 0))
+    private val samples = listOf(ImuData("SIM-01", 1, 1, 100, 2, 3, 0, 0, 4096, 0, 0, 0))
     private val result = ExerciseResult(
         template = TemplateSnapshot("t1", "Wyciskanie", TrackingSettingsStep(), listOf(SetStep(8, 60.0))),
         startedAtEpochMs = 0,
@@ -83,11 +86,10 @@ class TemplateSoftDeleteTest {
     @Test
     fun `historia zostaje - wynik i probki, szablon oznaczony jako usuniety`() = runBlocking<Unit> {
         val exerciseId = trainAndDelete()
-        val history = exercises.observeHistory().first()
+        val history = exercises.observeHistoryItems().first()
         assertEquals(1, history.size)
         assertEquals(result, history.single().result)
-        assertNull(history.single().data) // lista bez surowych próbek
-        assertEquals(Instant.fromEpochMilliseconds(5_000), history.single().exerciseTemplate.deletedAt)
+        assertTrue(history.single().templateDeleted)
 
         val details = exercises.getById(exerciseId)!!
         assertEquals(samples, details.data!!.imuSamples)
@@ -134,8 +136,14 @@ class TemplateSoftDeleteTest {
             }
             override suspend fun getById(id: String) = templateRows.value.active(id)
             override suspend fun getAvailable() = templateRows.value.values.filter { it.deletedAt == null }
+            override suspend fun search(filter: ExerciseTemplateFilter, limit: Int, offset: Int) =
+                getAvailable().let { Page(it.drop(offset).take(limit), limit, offset, it.size.toLong()) }
             override fun observeById(id: String): Flow<ExerciseTemplate?> = templateRows.map { it.active(id) }
             override fun observeAvailable(): Flow<List<ExerciseTemplate>> = templateRows.map { rows -> rows.values.filter { it.deletedAt == null } }
+            override fun observeSearch(filter: ExerciseTemplateFilter, limit: Int, offset: Int) =
+                observeAvailable().map { templates ->
+                    Page(templates.drop(offset).take(limit), limit, offset, templates.size.toLong())
+                }
             override suspend fun deleteById(id: String) {
                 val existing = requireNotNull(templateRows.value.active(id)) { "Exercise template does not exist" }
                 templateRows.update { it + (id to existing.copy(deletedAt = now, updatedAt = now)) }
@@ -154,8 +162,14 @@ class TemplateSoftDeleteTest {
             }
             override suspend fun getById(id: String) = exerciseRows.value[id]?.joined(templateRows.value)
             override suspend fun getAll() = exerciseRows.value.values.map { it.joined(templateRows.value) }
+            override suspend fun search(filter: ExerciseFilter, limit: Int, offset: Int) =
+                getAll().let { Page(it.drop(offset).take(limit), limit, offset, it.size.toLong()) }
             override fun observeById(id: String): Flow<Exercise?> = combine(exerciseRows, templateRows) { rows, t -> rows[id]?.joined(t) }
             override fun observeAll(): Flow<List<Exercise>> = combine(exerciseRows, templateRows) { rows, t -> rows.values.map { it.joined(t) } }
+            override fun observeSearch(filter: ExerciseFilter, limit: Int, offset: Int) =
+                observeAll().map { exercises ->
+                    Page(exercises.drop(offset).take(limit), limit, offset, exercises.size.toLong())
+                }
             override suspend fun deleteById(id: String) {
                 require(id in exerciseRows.value) { "Exercise does not exist" }
                 exerciseRows.update { it - id }

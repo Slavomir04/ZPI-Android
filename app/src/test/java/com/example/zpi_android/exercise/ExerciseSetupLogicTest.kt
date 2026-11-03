@@ -9,6 +9,7 @@ import com.example.zpi_android.data.simulation.SimulatedGimuHub
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.MotionAnalysis
@@ -17,6 +18,7 @@ import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.trainingPlan
+import com.example.zpi_android.domain.pagination.Page
 import com.example.zpi_android.ui.common.AppRoutes
 import com.example.zpi_android.ui.exercise.TemplateListItem
 import com.example.zpi_android.ui.exercise.TemplateUsage
@@ -65,8 +67,13 @@ class ExerciseSetupLogicTest {
         override suspend fun upsert(exercise: Exercise): String = error("nieużywane")
         override suspend fun getById(id: String) = store.value.firstOrNull { it.id == id }
         override suspend fun getAll() = store.value
+        override suspend fun search(filter: ExerciseFilter, limit: Int, offset: Int) =
+            store.value.let { Page(it.drop(offset).take(limit), limit, offset, it.size.toLong()) }
         override fun observeById(id: String): Flow<Exercise?> = store.map { list -> list.firstOrNull { it.id == id } }
         override fun observeAll(): Flow<List<Exercise>> = store
+        override fun observeSearch(filter: ExerciseFilter, limit: Int, offset: Int) = store.map { exercises ->
+            Page(exercises.drop(offset).take(limit), limit, offset, exercises.size.toLong())
+        }
         override suspend fun deleteById(id: String) = Unit
     }
 
@@ -94,14 +101,14 @@ class ExerciseSetupLogicTest {
     }
 
     @Test
-    fun `historia daje ostatnie uruchomienie i liczbe, a observeHistory pomija surowe probki`() = runBlocking {
+    fun `historia daje ostatnie uruchomienie i liczbe, a lekki model nie zawiera surowych probek`() = runBlocking {
         val t = template("C", "Martwy ciąg", epoch)
-        val runs = listOf(epoch, epoch + 5.days).map { at ->
-            Exercise(name = t.name, exerciseTemplate = t, status = Exercise.Status.FINISHED, createdAt = at, data = ExerciseData())
+        val runs = listOf(epoch, epoch + 5.days).mapIndexed { index, at ->
+            Exercise(id = "run-$index", name = t.name, exerciseTemplate = t, status = Exercise.Status.FINISHED, createdAt = at, data = ExerciseData())
         }
         assertEquals(TemplateUsage(epoch + 5.days, 2), templateUsage(runs)["C"])
         val repository = FakeExerciseRepository(runs)
-        assertTrue(repository.observeHistory().first().all { it.data == null })
+        assertEquals(2, repository.observeHistoryItems().first().size)
     }
 
     @Test

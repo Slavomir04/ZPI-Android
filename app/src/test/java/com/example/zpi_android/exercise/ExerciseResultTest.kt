@@ -4,6 +4,7 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
@@ -17,6 +18,7 @@ import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.totals
 import com.example.zpi_android.domain.exercise.withSet
+import com.example.zpi_android.domain.pagination.Page
 import java.util.UUID
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
@@ -98,7 +100,7 @@ class ExerciseResultTest {
     fun `updateResult zapisuje wynik i nie gubi surowych probek`() = runBlocking {
         val repository = MockExerciseRepository()
         val template = ExerciseTemplate("t", "me", name = "Wyciskanie", sequenceJson = TrainingPlan(listOf(SetStep())).toSequence(), createdAt = Instant.fromEpochMilliseconds(0))
-        val samples = listOf(ImuData("SIM-01", 1, 1, 100, 0, 0, 4096, 0, 0, 0))
+        val samples = listOf(ImuData("SIM-01", 1, 1, 100, 2, 3, 0, 0, 4096, 0, 0, 0))
         val id = repository.upsert(
             Exercise(name = "Wyciskanie", exerciseTemplate = template, data = ExerciseData(samples), result = result,
                 status = Exercise.Status.FINISHED, createdAt = Instant.fromEpochMilliseconds(0)),
@@ -122,8 +124,13 @@ class ExerciseResultTest {
         }
         override suspend fun getById(id: String) = store.value[id]
         override suspend fun getAll() = store.value.values.toList()
+        override suspend fun search(filter: ExerciseFilter, limit: Int, offset: Int) =
+            store.value.values.toList().let { Page(it.drop(offset).take(limit), limit, offset, it.size.toLong()) }
         override fun observeById(id: String): Flow<Exercise?> = store.map { it[id] }
         override fun observeAll(): Flow<List<Exercise>> = store.map { it.values.toList() }
+        override fun observeSearch(filter: ExerciseFilter, limit: Int, offset: Int) = observeAll().map { exercises ->
+            Page(exercises.drop(offset).take(limit), limit, offset, exercises.size.toLong())
+        }
         override suspend fun deleteById(id: String) { store.update { it - id } }
     }
 }

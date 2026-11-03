@@ -27,7 +27,7 @@ class MotionAnalysisModulesTest {
         for (n in 0 until seconds * 100) {
             val t = n * 10_000L
             listOf(Triple("L", left, 3_000_000_000L), Triple("R", right, 123_000L)).forEach { (id, g, offset) ->
-                if (!g.isPacketLost(t)) g.sampleAt(t).let { r -> out += ImuData(id, (offset + t) and 0xFFFFFFFFL, t, 100, r.accelX, r.accelY, r.accelZ, r.gyroX, r.gyroY, r.gyroZ) }
+                if (!g.isPacketLost(t)) g.sampleAt(t).let { r -> out += ImuData(id, (offset + t) and 0xFFFFFFFFL, t, 100, 2, 3, r.accelX, r.accelY, r.accelZ, r.gyroX, r.gyroY, r.gyroZ) }
             }
         }
         return out

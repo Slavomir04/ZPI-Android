@@ -47,7 +47,7 @@ class GimuSimulationTest {
                 null
             } else {
                 val r = generator.sampleAt(t)
-                ImuData("SIM-T", t, t, 100, r.accelX, r.accelY, r.accelZ, r.gyroX, r.gyroY, r.gyroZ)
+                ImuData("SIM-T", t, t, 100, 2, 3, r.accelX, r.accelY, r.accelZ, r.gyroX, r.gyroY, r.gyroZ)
             }
         }
     }
@@ -106,8 +106,8 @@ class GimuSimulationTest {
         for (n in 0 until 1_000) {
             val trueTime = phoneStart + n * 10_000L
             // zegary modułów: różne punkty startu (L tuż przed przekręceniem licznika 32-bit), opóźnienie 5–40 ms
-            val left = ImuData("SIM-01", ((1L shl 32) - 2_000_000L + n * 10_000L) and 0xFFFFFFFFL, trueTime + 5_000 + random.nextInt(35_000), 100, 0, 0, 4096, 0, 0, 0)
-            val right = ImuData("SIM-02", 777_000_000L + n * 10_000L, trueTime + 5_000 + random.nextInt(35_000), 100, 0, 0, 4096, 0, 0, 0)
+            val left = ImuData("SIM-01", ((1L shl 32) - 2_000_000L + n * 10_000L) and 0xFFFFFFFFL, trueTime + 5_000 + random.nextInt(35_000), 100, 2, 3, 0, 0, 4096, 0, 0, 0)
+            val right = ImuData("SIM-02", 777_000_000L + n * 10_000L, trueTime + 5_000 + random.nextInt(35_000), 100, 2, 3, 0, 0, 4096, 0, 0, 0)
             val l = aligner.alignedTimeMicros(left)
             val r = aligner.alignedTimeMicros(right)
             if (n == 999) { onsetL = l; onsetR = r }
@@ -121,7 +121,7 @@ class GimuSimulationTest {
         var ts = 0L
         for (i in 0 until 100) {
             ts += if (i % 10 == 9) 20_000 else 10_000 // co 10. pakiet zgubiony
-            meter.record(ImuData("A", ts, 0, 100, 0, 0, 0, 0, 0, 0), nowMs = 1_000L + i * 10)
+            meter.record(ImuData("A", ts, 0, 100, 0, 0, 0, 0, 0, 0, 0, 0), nowMs = 1_000L + i * 10)
         }
         val stats = meter.snapshot(nowMs = 1_995).getValue("A")
         assertEquals(100, stats.samplesPerSecond)
@@ -134,12 +134,12 @@ class GimuSimulationTest {
         val calls = mutableListOf<Long>()
         val controller = RefreshRateController(targetHz = 100, nowMillis = { now }) { _, _ -> calls += now }
         while (now < 20_000) {
-            controller.onSample(ImuData("A", now * 1_000, 0, 10, 0, 0, 0, 0, 0, 0))
+            controller.onSample(ImuData("A", now * 1_000, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0))
             now += 100
         }
         assertEquals(listOf(0L, 2_000L, 4_000L, 6_000L, 8_000L), calls)
         controller.forget("A")
-        controller.onSample(ImuData("A", 0, 0, 10, 0, 0, 0, 0, 0, 0))
+        controller.onSample(ImuData("A", 0, 0, 10, 0, 0, 0, 0, 0, 0, 0, 0))
         assertEquals(6, calls.size)
     }
 

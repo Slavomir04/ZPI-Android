@@ -7,10 +7,14 @@ import com.example.zpi_android.data.powersync.entity.ExerciseEntity.Companion.to
 import com.example.zpi_android.data.powersync.entity.ExerciseTemplateDeviceEntity
 import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
 import com.example.zpi_android.data.powersync.exercise.joinedDevice
+import com.example.zpi_android.data.powersync.exercise.PowerSyncDataCodec
 import com.example.zpi_android.data.powersync.exercise.toDomain
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
+import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
+import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
+import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
 import com.example.zpi_android.domain.pagination.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
@@ -21,6 +25,8 @@ import com.powersync.db.getStringOptional
 import com.powersync.db.internal.ConnectionContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.text.Normalizer
+import kotlin.time.Instant
 
 internal object ExerciseQueries {
     fun findEntityById(context: ConnectionContext, id: String): ExerciseEntity? = context.getOptional(
@@ -51,6 +57,47 @@ internal object ExerciseQueries {
         listOf(userId),
         mapper = ::toRow,
     ).map { it.toExercises() }
+
+    fun observeHistory(queries: Queries, userId: String): Flow<List<ExerciseHistoryItem>> = queries.watch(
+        SELECT_HISTORY,
+        listOf(userId),
+        mapper = ::toHistoryItem,
+    )
+
+    fun observeHistoryById(
+        queries: Queries,
+        id: String,
+        userId: String,
+    ): Flow<ExerciseHistoryItem?> = queries.watch(
+        SELECT_HISTORY_BY_ID,
+        listOf(id, userId),
+        mapper = ::toHistoryItem,
+    ).map { it.firstOrNull() }
+
+    fun observeHistoryPage(
+        queries: Queries,
+        userId: String,
+        limit: Int,
+        nameQuery: String,
+    ): Flow<ExerciseHistoryPage> {
+        val query = historyPageQuery(userId, limit, nameQuery)
+        return queries.watch(query.sql, query.parameters, mapper = ::toHistoryItem).map { rows ->
+            ExerciseHistoryPage(
+                items = rows.take(limit),
+                hasMore = rows.size > limit,
+            )
+        }
+    }
+
+    fun observeHistoryCounts(
+        queries: Queries,
+        userId: String,
+        weekStartedAtEpochMs: Long,
+    ): Flow<ExerciseHistoryCounts> = queries.watch(
+        SELECT_HISTORY_COUNTS,
+        listOf(weekStartedAtEpochMs, userId),
+        mapper = ::toHistoryCounts,
+    ).map { rows -> rows.single() }
 
     suspend fun search(
         queries: Queries,
@@ -125,6 +172,22 @@ internal object ExerciseQueries {
 
     private data class SearchQuery(val sql: String, val parameters: List<Any?>)
 
+    private fun historyPageQuery(userId: String, limit: Int, nameQuery: String): SearchQuery {
+        val conditions = mutableListOf(HISTORY_ACCESSIBLE, HISTORY_VISIBLE)
+        val parameters = mutableListOf<Any?>(userId)
+        val normalizedName = nameQuery.normalizedForHistorySearch()
+        if (normalizedName.isNotEmpty()) {
+            conditions += "$NORMALIZED_HISTORY_NAME LIKE ? ESCAPE '\\'"
+            parameters += "%${normalizedName.escapeLikePattern()}%"
+        }
+        parameters += limit + 1
+        return SearchQuery(
+            sql = "$SELECT_HISTORY_BASE WHERE ${conditions.joinToString(" AND ")} " +
+                "ORDER BY exercise.started_at DESC, exercise.id LIMIT ?",
+            parameters = parameters,
+        )
+    }
+
     private data class SearchRow(val exercise: ExerciseRow?, val totalItems: Long)
 
     private fun toSearchRow(cursor: SqlCursor): SearchRow = SearchRow(
@@ -168,6 +231,13 @@ internal object ExerciseQueries {
         )
     }
 
+    fun updateResult(context: ConnectionContext, id: String, result: String, updatedAt: Long) {
+        context.execute(
+            "UPDATE ${ExerciseEntity.tableName} SET result = ?, updated_at = ? WHERE id = ?",
+            listOf(result, updatedAt, id),
+        )
+    }
+
     fun deleteById(context: ConnectionContext, id: String) {
         context.execute("DELETE FROM ${ExerciseEntity.tableName} WHERE id = ?", listOf(id))
     }
@@ -200,6 +270,25 @@ internal object ExerciseQueries {
         )
     }
 
+    private fun toHistoryItem(cursor: SqlCursor): ExerciseHistoryItem = with(cursor) {
+        ExerciseHistoryItem(
+            id = getString("id"),
+            name = getString("name_snapshot"),
+            templateId = getString("template_id"),
+            startedAt = Instant.fromEpochMilliseconds(getLong("started_at")),
+            status = Exercise.Status.valueOf(getString("status")),
+            templateDeleted = getLongOptional("template_deleted_at") != null,
+            result = historyCodec.jsonToExerciseResult(getStringOptional("result")),
+        )
+    }
+
+    private fun toHistoryCounts(cursor: SqlCursor): ExerciseHistoryCounts = with(cursor) {
+        ExerciseHistoryCounts(
+            total = getLong("total_items").toInt(),
+            thisWeek = getLong("this_week_items").toInt(),
+        )
+    }
+
     private data class ExerciseRow(
         val exercise: ExerciseEntity,
         val template: ExerciseTemplateEntity,
@@ -216,8 +305,18 @@ internal object ExerciseQueries {
     }
 
     private const val ACCESSIBLE = """
-        exercise.deleted_at IS NULL AND template.deleted_at IS NULL
+        exercise.deleted_at IS NULL
         AND exercise.user_id = ? AND template.user_id = exercise.user_id
+    """
+
+    private const val HISTORY_ACCESSIBLE = """
+        exercise.deleted_at IS NULL
+        AND exercise.user_id = ? AND template.user_id = exercise.user_id
+    """
+
+    private const val HISTORY_VISIBLE = """
+        (exercise.status = 'FINISHED'
+        OR COALESCE(json_array_length(exercise.result, '$.sets'), 0) > 0)
     """
 
     private val SELECT_EXERCISES = """
@@ -240,4 +339,43 @@ internal object ExerciseQueries {
     private val SELECT_BY_ID = "$SELECT_EXERCISES WHERE exercise.id = ? AND $ACCESSIBLE ORDER BY device.id"
     private val SELECT_ALL =
         "$SELECT_EXERCISES WHERE $ACCESSIBLE ORDER BY exercise.started_at DESC, exercise.id, device.id"
+
+    private val SELECT_HISTORY_BASE = """
+        SELECT exercise.id, exercise.name_snapshot, exercise.template_id, exercise.result,
+            exercise.started_at, exercise.status, template.deleted_at AS template_deleted_at
+        FROM ${ExerciseEntity.tableName} AS exercise
+        INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
+    """.trimIndent()
+
+    private val SELECT_HISTORY =
+        "$SELECT_HISTORY_BASE WHERE $HISTORY_ACCESSIBLE ORDER BY exercise.started_at DESC, exercise.id"
+    private val SELECT_HISTORY_BY_ID =
+        "$SELECT_HISTORY_BASE WHERE exercise.id = ? AND $HISTORY_ACCESSIBLE"
+
+    private val SELECT_HISTORY_COUNTS = """
+        SELECT COUNT(*) AS total_items,
+            COALESCE(SUM(CASE WHEN exercise.started_at >= ? THEN 1 ELSE 0 END), 0) AS this_week_items
+        FROM ${ExerciseEntity.tableName} AS exercise
+        INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
+        WHERE $HISTORY_ACCESSIBLE AND $HISTORY_VISIBLE
+    """.trimIndent()
+
+    private val NORMALIZED_HISTORY_NAME = listOf(
+        "ą" to "a", "Ą" to "a", "ć" to "c", "Ć" to "c", "ę" to "e", "Ę" to "e",
+        "ł" to "l", "Ł" to "l", "ń" to "n", "Ń" to "n", "ó" to "o", "Ó" to "o",
+        "ś" to "s", "Ś" to "s", "ź" to "z", "Ź" to "z", "ż" to "z", "Ż" to "z",
+    ).fold("exercise.name_snapshot") { expression, (source, target) ->
+        "replace($expression, '$source', '$target')"
+    }.let { "lower($it)" }
+
+    private val historyCodec = PowerSyncDataCodec()
+
+    private fun String.normalizedForHistorySearch(): String =
+        Normalizer.normalize(trim().lowercase(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace('ł', 'l')
+            .replace(Regex("\\s+"), " ")
+
+    private fun String.escapeLikePattern(): String =
+        replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 }

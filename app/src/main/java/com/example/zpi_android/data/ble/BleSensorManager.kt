@@ -1,4 +1,4 @@
-package com.example.zpi_android.ble
+package com.example.zpi_android.data.ble
 
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothAdapter
@@ -28,8 +28,6 @@ import java.util.UUID
 import kotlin.collections.iterator
 
 import android.util.Log
-import com.example.zpi_android.data.ble.IBleSensorManager
-
 enum class DeviceConnectionState
 {
     DEVICE_STATE_CONNECTED,

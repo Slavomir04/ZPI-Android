@@ -7,15 +7,17 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,7 +25,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -58,6 +62,7 @@ import com.example.zpi_android.ui.theme.Slate900
 import com.example.zpi_android.ui.theme.Slate950
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val WarningAccent = Color(0xFFFBBF24)
 
@@ -74,6 +79,7 @@ fun HistoryRoute(
         onOpenExercise = onOpenExercise,
         onGenerateTestData = viewModel::generateTestData,
         onClearTestData = viewModel::clearTestData,
+        onLoadMore = viewModel::loadNextPage,
         onDismissError = viewModel::dismissError,
     )
 }
@@ -86,43 +92,90 @@ fun HistoryScreen(
     onOpenExercise: (String) -> Unit,
     onGenerateTestData: () -> Unit,
     onClearTestData: () -> Unit,
+    onLoadMore: () -> Unit,
     onDismissError: () -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LaunchedEffect(listState, state.hasMore, state.isLoadingMore, state.isLoading) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index }
+            .distinctUntilChanged()
+            .collect { lastVisibleIndex ->
+                val lastItemIndex = listState.layoutInfo.totalItemsCount - 1
+                if (
+                    lastVisibleIndex != null &&
+                    lastVisibleIndex >= lastItemIndex - LOAD_MORE_THRESHOLD &&
+                    state.hasMore && !state.isLoadingMore && !state.isLoading
+                ) {
+                    onLoadMore()
+                }
+            }
+    }
+
     Scaffold(containerColor = Slate950) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            state = listState,
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            AppSearchField(state.query, onQueryChange, placeholder = "Szukaj treningu...")
-            ScreenHeader("Historia treningów", "Dotknij treningu, aby zobaczyć podsumowanie i poprawić serie.")
-            state.errorMessage?.let { ErrorBanner(it, onDismissError) }
+            item(key = "search") { AppSearchField(state.query, onQueryChange, placeholder = "Szukaj treningu...") }
+            item(key = "header") {
+                ScreenHeader("Historia treningów", "Dotknij treningu, aby zobaczyć podsumowanie i poprawić serie.")
+            }
+            state.errorMessage?.let { message ->
+                item(key = "error") { ErrorBanner(message, onDismissError) }
+            }
 
             if (!state.isLoading && state.totalCount > 0) {
-                StatGrid(
-                    listOf<@Composable (Modifier) -> Unit>(
-                        { m -> StatTile("Treningi", state.totalCount.toString(), m, note = "wszystkie zapisane") },
-                        { m -> StatTile("Ten tydzień", state.thisWeekCount.toString(), m, note = "od poniedziałku", highlight = true) },
-                    ),
-                )
+                item(key = "stats") {
+                    StatGrid(
+                        listOf<@Composable (Modifier) -> Unit>(
+                            { m -> StatTile("Treningi", state.totalCount.toString(), m, note = "wszystkie zapisane") },
+                            { m -> StatTile("Ten tydzień", state.thisWeekCount.toString(), m, note = "od poniedziałku", highlight = true) },
+                        ),
+                    )
+                }
             }
 
             when {
-                state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Cyan400)
+                state.isLoading -> item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Cyan400)
+                    }
                 }
-                state.totalCount == 0 -> AppPanel {
-                    EmptyState("Brak zapisanych treningów", "Po pierwszym treningu jego podsumowanie pojawi się tutaj.")
+                state.totalCount == 0 -> item(key = "empty") {
+                    AppPanel {
+                        EmptyState("Brak zapisanych treningów", "Po pierwszym treningu jego podsumowanie pojawi się tutaj.")
+                    }
                 }
-                state.days.isEmpty() -> AppPanel {
-                    EmptyState("Brak wyników", "Żaden trening nie pasuje do „${state.query.trim()}”.")
+                state.days.isEmpty() -> item(key = "no-results") {
+                    AppPanel {
+                        EmptyState("Brak wyników", "Żaden trening nie pasuje do „${state.query.trim()}”.")
+                    }
                 }
                 else -> state.days.forEach { day ->
-                    Text(day.label.replaceFirstChar { it.uppercase() }, color = Slate400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                    day.entries.forEach { entry -> HistoryRow(entry, onClick = { onOpenExercise(entry.exerciseId) }) }
+                    item(key = "day-${day.date}") {
+                        Text(day.label.replaceFirstChar { it.uppercase() }, color = Slate400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    items(day.entries, key = { it.exerciseId }) { entry ->
+                        HistoryRow(entry, onClick = { onOpenExercise(entry.exerciseId) })
+                    }
                 }
             }
 
-            if (state.generatorAvailable) TestDataPanel(state.hasGeneratedData, onGenerateTestData, onClearTestData)
+            if (state.isLoadingMore) {
+                item(key = "loading-more") {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Cyan400)
+                    }
+                }
+            }
+
+            if (state.generatorAvailable) {
+                item(key = "test-data") {
+                    TestDataPanel(state.hasGeneratedData, onGenerateTestData, onClearTestData)
+                }
+            }
         }
     }
 }
@@ -222,6 +275,9 @@ private fun HistoryScreenPreview() {
         onOpenExercise = {},
         onGenerateTestData = {},
         onClearTestData = {},
+        onLoadMore = {},
         onDismissError = {},
     )
 }
+
+private const val LOAD_MORE_THRESHOLD = 5

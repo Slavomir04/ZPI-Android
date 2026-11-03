@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.data.exercise.ExerciseHistory
 import com.example.zpi_android.data.exercise.HistoryEntry
-import com.example.zpi_android.ui.history.isVisibleInHistory
+import com.example.zpi_android.data.exercise.isVisibleInHistory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.ZoneId
 import javax.inject.Inject

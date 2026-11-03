@@ -9,7 +9,6 @@ data class Exercise(
     val name: String,
     val description: String? = null,
     val exerciseTemplate: ExerciseTemplate,
-    val result: ExerciseResult? = null,
     val data: ExerciseData? = null,
     /**
      * Wyniki analizy i korekty (serie, powtórzenia, symetria) – kolumna EXERCISE.result_json.

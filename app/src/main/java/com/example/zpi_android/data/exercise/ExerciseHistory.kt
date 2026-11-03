@@ -1,10 +1,14 @@
 package com.example.zpi_android.data.exercise
 
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
+import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
+import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import javax.inject.Inject
 import javax.inject.Singleton
+import java.text.Normalizer
 import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
@@ -37,10 +41,22 @@ data class HistoryEntry(
     val isSimulated: Boolean get() = isGenerated || result?.simulated == true
 }
 
+/** Fragment historii przygotowany dla paginowanego ekranu. */
+data class HistoryEntriesPage(
+    val entries: List<HistoryEntry>,
+    val hasMore: Boolean,
+)
+
+/** Czy trening ma sens na listach Historii, Startu i Statystyk. */
+fun HistoryEntry.isVisibleInHistory(): Boolean {
+    val result = result ?: return status == Exercise.Status.FINISHED
+    return result.sets.isNotEmpty()
+}
+
 /**
  * Źródło historii treningów dla całego UI – łączy trzy miejsca, w których mogą leżeć wyniki:
  *
- * 1. [IExerciseRepository] – wiersze EXERCISE (bez surowych próbek, przez `observeHistory`),
+ * 1. [IExerciseRepository] – lekkie wiersze EXERCISE (bez DATA, sekwencji szablonu i urządzeń),
  * 2. [RecentExerciseResults] – wyniki z bieżącego uruchomienia
  *    (wynik z pamięci ma pierwszeństwo – jest najświeższy, np. korekta, której zapis jeszcze trwa),
  * 3. [SimulatedHistoryStore] – treningi z generatora danych testowych (tylko build deweloperski, tylko w pamięci).
@@ -55,11 +71,45 @@ class ExerciseHistory @Inject constructor(
 
     /** Wszystkie treningi, od najnowszego. Błąd odczytu bazy przechodzi dalej – obsługuje go ViewModel. */
     fun observeAll(): Flow<List<HistoryEntry>> =
-        combine(exercises.observeHistory(), recentResults.observeAll(), generated.observeAll()) { stored, recent, generatedEntries ->
+        combine(exercises.observeHistoryItems(), recentResults.observeAll(), generated.observeAll()) { stored, recent, generatedEntries ->
             // Lista bierze tylko treningi, które są w bazie (trening zapisuje wiersz EXERCISE od pierwszej serii).
             // Wynik bez wiersza – np. ćwiczenie usunięte razem z szablonem – nie wraca jako „duch” z pamięci.
-            val fromDatabase = stored.mapNotNull { exercise -> exercise.id?.let { id -> exercise.toEntry(id, recent[id]) } }
+            val fromDatabase = stored.map { exercise -> exercise.toEntry(recent[exercise.id]) }
             (fromDatabase + generatedEntries).sortedByDescending { it.startedAtEpochMs }
+        }
+
+    /**
+     * Pierwsze [limit] rekordów z lokalnej bazy oraz deweloperskie dane wygenerowane w pamięci.
+     * Zwiększenie limitu powoduje reaktywne dociągnięcie kolejnej partii bez odczytu DATA.imu_samples.
+     */
+    fun observePage(limit: Int, nameQuery: String): Flow<HistoryEntriesPage> =
+        combine(
+            exercises.observeHistoryPage(limit, nameQuery),
+            recentResults.observeAll(),
+            generated.observeAll(),
+        ) { storedPage: ExerciseHistoryPage, recent, generatedEntries ->
+            val fromDatabase = storedPage.items
+                .map { exercise -> exercise.toEntry(recent[exercise.id]) }
+                .filter { it.isVisibleInHistory() }
+            val generatedMatching = generatedEntries.filter { entry ->
+                entry.isVisibleInHistory() && entry.name.matchesHistoryQuery(nameQuery)
+            }
+            HistoryEntriesPage(
+                entries = (fromDatabase + generatedMatching)
+                    .distinctBy { it.exerciseId }
+                    .sortedWith(compareByDescending<HistoryEntry> { it.startedAtEpochMs }.thenBy { it.exerciseId }),
+                hasMore = storedPage.hasMore,
+            )
+        }
+
+    /** Liczniki całej historii, niezależne od liczby stron załadowanych przez UI. */
+    fun observeCounts(weekStartedAtEpochMs: Long): Flow<ExerciseHistoryCounts> =
+        combine(exercises.observeHistoryCounts(weekStartedAtEpochMs), generated.observeAll()) { stored, generatedEntries ->
+            val visibleGenerated = generatedEntries.filter { it.isVisibleInHistory() }
+            ExerciseHistoryCounts(
+                total = stored.total + visibleGenerated.size,
+                thisWeek = stored.thisWeek + visibleGenerated.count { it.startedAtEpochMs >= weekStartedAtEpochMs },
+            )
         }
 
     /** Jeden trening (podsumowanie). `null` = nie istnieje albo jest niedostępny. */
@@ -67,8 +117,8 @@ class ExerciseHistory @Inject constructor(
         if (SimulatedHistoryStore.isGeneratedId(exerciseId)) {
             generated.observe(exerciseId)
         } else {
-            combine(exercises.observeById(exerciseId), recentResults.observe(exerciseId)) { exercise, recent ->
-                exercise?.toEntry(exerciseId, recent) ?: recent?.toEntry(exerciseId)
+            combine(exercises.observeHistoryItemById(exerciseId), recentResults.observe(exerciseId)) { exercise, recent ->
+                exercise?.toEntry(recent) ?: recent?.toEntry(exerciseId)
             }
         }
 
@@ -85,15 +135,15 @@ class ExerciseHistory @Inject constructor(
         exercises.updateResult(exerciseId, result)
     }
 
-    private fun Exercise.toEntry(id: String, recent: ExerciseResult?): HistoryEntry {
+    private fun ExerciseHistoryItem.toEntry(recent: ExerciseResult?): HistoryEntry {
         val result = recent ?: result
         return HistoryEntry(
             exerciseId = id,
             name = name,
-            templateId = exerciseTemplate.id,
-            startedAtEpochMs = result?.startedAtEpochMs ?: createdAt.toEpochMilliseconds(),
+            templateId = templateId,
+            startedAtEpochMs = result?.startedAtEpochMs ?: startedAt.toEpochMilliseconds(),
             status = status,
-            templateDeleted = exerciseTemplate.deletedAt != null,
+            templateDeleted = templateDeleted,
             result = result,
         )
     }
@@ -107,3 +157,14 @@ class ExerciseHistory @Inject constructor(
         result = this,
     )
 }
+
+private fun String.matchesHistoryQuery(query: String): Boolean {
+    val needle = query.normalizedHistoryText()
+    return needle.isEmpty() || normalizedHistoryText().contains(needle)
+}
+
+private fun String.normalizedHistoryText(): String =
+    Normalizer.normalize(trim().lowercase(), Normalizer.Form.NFD)
+        .replace(Regex("\\p{Mn}+"), "")
+        .replace('ł', 'l')
+        .replace(Regex("\\s+"), " ")

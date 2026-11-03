@@ -6,11 +6,11 @@ import com.example.zpi_android.data.ble.DeviceConnectionState
 import com.example.zpi_android.data.ble.IBleSensorManager
 import com.example.zpi_android.data.exercise.ExerciseHistory
 import com.example.zpi_android.data.exercise.HistoryEntry
+import com.example.zpi_android.data.exercise.isVisibleInHistory
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.ui.exercise.TemplateListItem
-import com.example.zpi_android.ui.history.isVisibleInHistory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.ZoneId
 import javax.inject.Inject

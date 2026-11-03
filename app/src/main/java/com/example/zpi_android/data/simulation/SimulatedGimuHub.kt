@@ -258,6 +258,8 @@ class SimulatedGimuHub(
                         controllerTimestampUs = (controllerOffsetUs + timelineUs) and 0xFFFFFFFFL,
                         receptionTimestampUs = nowMicros(),
                         refreshHz = rate,
+                        accelRangeRaw = SIMULATED_ACCEL_RANGE_RAW,
+                        gyroRangeRaw = SIMULATED_GYRO_RANGE_RAW,
                         accelX = raw.accelX,
                         accelY = raw.accelY,
                         accelZ = raw.accelZ,
@@ -291,6 +293,10 @@ class SimulatedGimuHub(
         const val MAX_SIMULATED_DEVICES = 4
         /** Częstotliwość nadawania nowo dodanego modułu (Hz). */
         const val DEFAULT_REFRESH_HZ = 100
+        /** Kod zakresu ±8 g, zgodny ze skalą używaną przez [SimulatedMotionGenerator]. */
+        private const val SIMULATED_ACCEL_RANGE_RAW = 2
+        /** Kod zakresu ±2000°/s, zgodny ze skalą używaną przez [SimulatedMotionGenerator]. */
+        private const val SIMULATED_GYRO_RANGE_RAW = 3
         private const val TICK_MS = 10L
         private const val MAX_CATCH_UP_SAMPLES = 50L
         private const val CONTROLLER_CLOCK_RANGE = 1L shl 32

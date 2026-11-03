@@ -54,7 +54,7 @@ data class ExerciseTemplatesUiState(
 
 /**
  * Lista szablonów: wyszukiwanie po nazwie (na bieżąco) i kolejność według ostatniego uruchomienia.
- * Datę ostatniego uruchomienia bierze z historii ćwiczeń ([IExerciseRepository.observeHistory] – bez surowych próbek).
+ * Datę ostatniego uruchomienia bierze z lekkiej historii ćwiczeń ([IExerciseRepository.observeHistoryItems]).
  */
 @HiltViewModel
 class ExerciseTemplatesViewModel @Inject constructor(
@@ -76,8 +76,8 @@ class ExerciseTemplatesViewModel @Inject constructor(
         }
 
     /** Historia jest tylko do sortowania – jeśli się nie wczyta, lista i tak działa (kolejność wg daty utworzenia). */
-    private val usage: Flow<Map<String, TemplateUsage>> = exerciseRepository.observeHistory()
-        .map(::templateUsage)
+    private val usage: Flow<Map<String, TemplateUsage>> = exerciseRepository.observeHistoryItems()
+        .map(::historyTemplateUsage)
         .onStart { emit(emptyMap()) }
         .catch { emit(emptyMap()) }
 

@@ -5,7 +5,9 @@ import com.example.zpi_android.data.exercise.RecentExerciseResults
 import com.example.zpi_android.data.exercise.SimulatedHistoryStore
 import com.example.zpi_android.data.simulation.SimulatedHistoryGenerator
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
+import com.example.zpi_android.domain.pagination.Page
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.SetRecord
@@ -91,6 +93,26 @@ class ExerciseHistoryTest {
     }
 
     @Test
+    fun `historia zwraca pierwsza partie i sygnalizuje kolejne rekordy`() = runBlocking<Unit> {
+        repeat(25) { index ->
+            val timestamp = 1_000L + index
+            repository.put(exercise("page-$index", createdAt = timestamp, result = result(timestamp)))
+        }
+
+        val firstPage = history.observePage(limit = 20, nameQuery = "").first()
+
+        assertEquals(20, firstPage.entries.size)
+        assertTrue(firstPage.hasMore)
+        assertEquals("page-24", firstPage.entries.first().exerciseId)
+
+        val expandedPage = history.observePage(limit = 40, nameQuery = "").first()
+
+        assertEquals(25, expandedPage.entries.size)
+        assertFalse(expandedPage.hasMore)
+        assertEquals("page-0", expandedPage.entries.last().exerciseId)
+    }
+
+    @Test
     fun `wynik bez wiersza w bazie nie wraca na liste, ale podsumowanie go pokazuje`() = runBlocking<Unit> {
         recent.put("ghost", result(1_000))
         assertTrue(history.observeAll().first().isEmpty())
@@ -164,8 +186,13 @@ class ExerciseHistoryTest {
         }
         override suspend fun getById(id: String) = store.value[id]
         override suspend fun getAll() = store.value.values.toList()
+        override suspend fun search(filter: ExerciseFilter, limit: Int, offset: Int) =
+            store.value.values.toList().let { Page(it.drop(offset).take(limit), limit, offset, it.size.toLong()) }
         override fun observeById(id: String): Flow<Exercise?> = store.map { it[id] }
         override fun observeAll(): Flow<List<Exercise>> = store.map { it.values.toList() }
+        override fun observeSearch(filter: ExerciseFilter, limit: Int, offset: Int) = observeAll().map { exercises ->
+            Page(exercises.drop(offset).take(limit), limit, offset, exercises.size.toLong())
+        }
         override suspend fun updateResult(exerciseId: String, result: ExerciseResult) {
             updatedIds += exerciseId
             store.update { current -> current + (exerciseId to current.getValue(exerciseId).copy(result = result)) }

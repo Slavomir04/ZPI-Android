@@ -77,13 +77,45 @@ interface IExerciseRepository {
     ): Flow<Page<List<Exercise>>>
 
     /**
-     * Lekka wersja [observeAll] na potrzeby list (szablony, Historia, Statystyki): ćwiczenia **bez**
-     * surowych próbek ([Exercise.data] = null). Surowe próbki to megabajty na trening – listy ich nie potrzebują.
+     * Lekki strumień dla Historii, Statystyk i listy szablonów.
      *
-     * Domyślna implementacja tylko odrzuca dane po wczytaniu (nie oszczędza pamięci).
-     * Implementacja może nadpisać tę metodę zapytaniem bez JOIN-a do DATA.
+     * Domyślna implementacja zachowuje zgodność z prostymi repozytoriami. Implementacja bazodanowa powinna
+     * nadpisać tę metodę zapytaniem, które nie odczytuje DATA, pełnego szablonu ani urządzeń.
      */
-    fun observeHistory(): Flow<List<Exercise>> = observeAll().map { exercises -> exercises.map { it.copy(data = null) } }
+    fun observeHistoryItems(): Flow<List<ExerciseHistoryItem>> =
+        observeAll().map { exercises -> exercises.mapNotNull { it.toHistoryItem() } }
+
+    /** Lekki odpowiednik [observeById] dla ekranów podsumowania, które nie używają surowych próbek. */
+    fun observeHistoryItemById(id: String): Flow<ExerciseHistoryItem?> =
+        observeById(id).map { it?.toHistoryItem() }
+
+    /**
+     * Obserwuje pierwsze [limit] lekkich rekordów pasujących do [nameQuery]. Implementacja bazodanowa pobiera
+     * o jeden rekord więcej, aby ustalić [ExerciseHistoryPage.hasMore], ale nie materializuje dalszej historii.
+     */
+    fun observeHistoryPage(
+        limit: Int,
+        nameQuery: String = "",
+    ): Flow<ExerciseHistoryPage> {
+        require(limit > 0) { "History page limit must be positive" }
+        return observeHistoryItems().map { history ->
+            val matching = history
+                .filter(::isVisibleHistoryItem)
+                .filter { nameQuery.isBlank() || it.name.contains(nameQuery.trim(), ignoreCase = true) }
+                .sortedWith(compareByDescending<ExerciseHistoryItem> { it.startedAt }.thenBy { it.id })
+            ExerciseHistoryPage(matching.take(limit), matching.size > limit)
+        }
+    }
+
+    /** Liczniki całej widocznej historii; [weekStartedAtEpochMs] to początek bieżącego tygodnia w strefie UI. */
+    fun observeHistoryCounts(weekStartedAtEpochMs: Long): Flow<ExerciseHistoryCounts> =
+        observeHistoryItems().map { history ->
+            val visible = history.filter(::isVisibleHistoryItem)
+            ExerciseHistoryCounts(
+                total = visible.size,
+                thisWeek = visible.count { it.startedAt.toEpochMilliseconds() >= weekStartedAtEpochMs },
+            )
+        }
 
     /**
      * Zapisuje tylko wynik ćwiczenia (korekty po treningu), bez przepisywania surowych próbek w DATA.
@@ -105,3 +137,6 @@ interface IExerciseRepository {
      */
     suspend fun deleteById(id: String)
 }
+
+private fun isVisibleHistoryItem(item: ExerciseHistoryItem): Boolean =
+    item.result?.sets?.isNotEmpty() == true || item.status == Exercise.Status.FINISHED
