@@ -22,26 +22,19 @@ import com.example.zpi_android.data.ImuData
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import com.example.zpi_android.data.ble.BleScanState
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.collections.iterator
 
 import android.util.Log
+import com.example.zpi_android.data.ble.DeviceConnectionState
+import com.example.zpi_android.data.ble.DeviceInfo
 import com.example.zpi_android.data.ble.IBleSensorManager
-
-enum class DeviceConnectionState
-{
-    DEVICE_STATE_CONNECTED,
-    DEVICE_STATE_CONNECTING,
-    DEVICE_STATE_DISCONNECTED,
-    DEVICE_STATE_DISCONNECTING,
-}
-
-data class DeviceInfo(
-    val id: String,
-    val name: String? = null
-)
 
 @SuppressLint("MissingPermission")
 class BleSensorManager(private var context: Context) : IBleSensorManager
@@ -54,44 +47,57 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     private var bluetoothManager: BluetoothManager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
 
-    private var bluetoothAdapter: BluetoothAdapter = bluetoothManager.adapter
-    private var scanner: BluetoothLeScanner? = bluetoothAdapter.bluetoothLeScanner
+    private val bluetoothAdapter: BluetoothAdapter? = bluetoothManager.adapter
+    private var scanner: BluetoothLeScanner? = null
 
-    private var activeConnections: HashMap<String, BluetoothGatt> = HashMap()
-    private var connectionsStatesMap: HashMap<String, DeviceConnectionState> = HashMap()
-    private var availableDevicesMap: HashMap<String, DeviceInfo> = HashMap()
+    private val activeConnections = ConcurrentHashMap<String, BluetoothGatt>()
+    private val connectionsStatesMap = ConcurrentHashMap<String, DeviceConnectionState>()
+    private val availableDevicesMap = ConcurrentHashMap<String, DeviceInfo>()
 
-    private var _availableDevicesFlow: MutableSharedFlow<HashMap<String, DeviceInfo>> = MutableSharedFlow(replay = 1)
-    override val availableDevicesFlow: SharedFlow<HashMap<String, DeviceInfo>> = _availableDevicesFlow.asSharedFlow()
+    private var _availableDevicesFlow: MutableStateFlow<HashMap<String, DeviceInfo>> = MutableStateFlow(hashMapOf())
+    override val availableDevicesFlow: SharedFlow<HashMap<String, DeviceInfo>> = _availableDevicesFlow.asStateFlow()
 
-    private var _connectionStatesFlow: MutableSharedFlow<HashMap<String, DeviceConnectionState>> = MutableSharedFlow(replay = 1)
-    override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> = _connectionStatesFlow.asSharedFlow()
+    private var _connectionStatesFlow: MutableStateFlow<HashMap<String, DeviceConnectionState>> = MutableStateFlow(hashMapOf())
+    override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> = _connectionStatesFlow.asStateFlow()
 
     private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 64)
     override val imuDataFlow: SharedFlow<ImuData> = _imuDataFlow.asSharedFlow()
+
+    private val _scanState = MutableStateFlow(BleScanState())
+    override val scanStateFlow = _scanState.asStateFlow()
 
     var maxDeviceCount = 2
     var deviceCount = 0
 
     override fun connect(deviceId: String)
     {
-        if(this.activeConnections.containsKey(deviceId) || this.deviceCount >= this.maxDeviceCount)
+        if(this.activeConnections.containsKey(deviceId) || this.activeConnections.size >= this.maxDeviceCount)
         {
             return
         }
 
-        var device: BluetoothDevice = this.bluetoothAdapter.getRemoteDevice(deviceId)
+        val adapter = checkNotNull(bluetoothAdapter) { "Bluetooth unavailable" }
+        check(adapter.isEnabled) { "Bluetooth disabled" }
+        var device: BluetoothDevice = adapter.getRemoteDevice(deviceId)
         
         this.connectionsStatesMap.put(deviceId, DeviceConnectionState.DEVICE_STATE_CONNECTING)
-        this._connectionStatesFlow.tryEmit(this.connectionsStatesMap)
+        this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
 
         /*NOTE(bartek):
          * podajemy nasz gattCallback czyli ten obiekt w ktorym nadpisujemy onConnectionStateChanged
          * i inne. */
-        var gatt: BluetoothGatt = device.connectGatt(context, false, this.gattCallback)
-        this.activeConnections.put(deviceId, gatt)
-        this.deviceCount = this.activeConnections.size
+        try {
+            val gatt = checkNotNull(device.connectGatt(context, false, this.gattCallback))
+            this.activeConnections[deviceId] = gatt
+            this.deviceCount = this.activeConnections.size
+        } catch (error: RuntimeException) {
+            this.connectionsStatesMap[deviceId] = DeviceConnectionState.DEVICE_STATE_DISCONNECTED
+            this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
+            throw error
+        }
         /**/
+
+        this.setRefreshRate(deviceId,100)
     }
 
     override fun disconnect(deviceId: String)
@@ -100,7 +106,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         if(gatt != null)
         {
             this.connectionsStatesMap.put(deviceId, DeviceConnectionState.DEVICE_STATE_DISCONNECTING)
-            this._connectionStatesFlow.tryEmit(this.connectionsStatesMap)
+            this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
             gatt.disconnect()
         }
     }
@@ -119,7 +125,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 tempGatt.disconnect()
             }
         }
-        this._connectionStatesFlow.tryEmit(this.connectionsStatesMap)
+        this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
     }
 
     override fun setRefreshRate(deviceId: String, hz: Byte)
@@ -151,20 +157,21 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         {
             var address: String = gatt.device.address
 
-            if(newState == BluetoothProfile.STATE_CONNECTED)
+            if(newState == BluetoothProfile.STATE_CONNECTED && status == BluetoothGatt.GATT_SUCCESS)
             {
                 this@BleSensorManager.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_CONNECTED)
-                this@BleSensorManager._connectionStatesFlow.tryEmit(this@BleSensorManager.connectionsStatesMap)
+                this@BleSensorManager._connectionStatesFlow.value = HashMap(this@BleSensorManager.connectionsStatesMap)
+                gatt.requestConnectionPriority(BluetoothGatt.CONNECTION_PRIORITY_HIGH)
                 gatt.discoverServices()
             }
-            else if(newState == BluetoothProfile.STATE_DISCONNECTED)
+            else if(newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS)
             {
                 gatt.close()
                 this@BleSensorManager.activeConnections.remove(address)
                 this@BleSensorManager.deviceCount = this@BleSensorManager.activeConnections.size
                 
                 this@BleSensorManager.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_DISCONNECTED)
-                this@BleSensorManager._connectionStatesFlow.tryEmit(this@BleSensorManager.connectionsStatesMap)
+                this@BleSensorManager._connectionStatesFlow.value = HashMap(this@BleSensorManager.connectionsStatesMap)
             }
             return
         }
@@ -281,6 +288,10 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
 
     private var scanCallback: ScanCallback = object : ScanCallback()
     {
+        override fun onScanFailed(errorCode: Int) {
+            _scanState.value = BleScanState(errorCode = errorCode)
+        }
+
         override fun onScanResult(callbackType: Int, result: ScanResult)
         {
             var device: BluetoothDevice = result.device
@@ -291,15 +302,19 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             {
                 var info: DeviceInfo = DeviceInfo(macAddress, deviceName)
                 this@BleSensorManager.availableDevicesMap.put(macAddress, info)
-                this@BleSensorManager._availableDevicesFlow.tryEmit(this@BleSensorManager.availableDevicesMap)
+                this@BleSensorManager._availableDevicesFlow.value = HashMap(this@BleSensorManager.availableDevicesMap)
             }
         }
     }
 
     override fun startScanning()
     {
+        val adapter = checkNotNull(bluetoothAdapter) { "Bluetooth unavailable" }
+        check(adapter.isEnabled) { "Bluetooth disabled" }
+        scanner = checkNotNull(adapter.bluetoothLeScanner) { "BLE scanner unavailable" }
+        if (_scanState.value.isScanning) return
         this.availableDevicesMap.clear()
-        this._availableDevicesFlow.tryEmit(this.availableDevicesMap)
+        this._availableDevicesFlow.value = HashMap(this.availableDevicesMap)
 
         /*NOTE(bartek): filtrujemy wyniki skanowania tylko na takie ktore maja nasze serviceUUID */
         var serviceParcelUUID: ParcelUuid = ParcelUuid(SERVICE_UUID)
@@ -315,11 +330,21 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
             .build()
 
-        this.scanner?.startScan(filters, settings, this.scanCallback)
+        _scanState.value = BleScanState(isScanning = true)
+        try {
+            this.scanner?.startScan(filters, settings, this.scanCallback)
+        } catch (error: RuntimeException) {
+            _scanState.value = BleScanState()
+            throw error
+        }
     }
 
     override fun stopScanning()
     {
-        this.scanner?.stopScan(this.scanCallback)
+        try {
+            this.scanner?.stopScan(this.scanCallback)
+        } finally {
+            _scanState.value = BleScanState()
+        }
     }
 }
