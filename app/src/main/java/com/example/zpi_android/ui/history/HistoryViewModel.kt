@@ -3,6 +3,7 @@ package com.example.zpi_android.ui.history
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.data.exercise.ExerciseHistory
+import com.example.zpi_android.data.exercise.HistoryEntry
 import com.example.zpi_android.data.exercise.HistoryEntriesPage
 import com.example.zpi_android.data.exercise.SimulatedHistoryStore
 import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
@@ -75,11 +76,11 @@ class HistoryViewModel @Inject constructor(
             val pages = (0 until pageCount).map { pageIndex ->
                 history.observePage(limit = PAGE_SIZE, offset = pageIndex * PAGE_SIZE, nameQuery = query)
             }
-            combine(*pages.toTypedArray()) { loadedPages ->
+            combine<HistoryEntriesPage, HistoryEntriesPage>(*pages.toTypedArray()) { loadedPages: Array<HistoryEntriesPage> ->
                 HistoryEntriesPage(
                     entries = loadedPages.flatMap { it.entries }
                         .distinctBy { it.exerciseId }
-                        .sortedWith(compareByDescending { it.startedAtEpochMs }.thenBy { it.exerciseId }),
+                        .sortedWith(compareByDescending<HistoryEntry> { it.startedAtEpochMs }.thenBy { it.exerciseId }),
                     hasMore = loadedPages.lastOrNull()?.hasMore == true,
                 )
             }
