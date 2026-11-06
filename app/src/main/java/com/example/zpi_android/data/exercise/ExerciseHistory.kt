@@ -12,6 +12,8 @@ import java.text.Normalizer
 import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 
 /**
  * Jeden wykonany trening tak, jak widzą go Historia, Statystyki, Start i podsumowanie.
@@ -79,28 +81,36 @@ class ExerciseHistory @Inject constructor(
         }
 
     /**
-     * Pierwsze [limit] rekordów z lokalnej bazy oraz deweloperskie dane wygenerowane w pamięci.
-     * Zwiększenie limitu powoduje reaktywne dociągnięcie kolejnej partii bez odczytu DATA.imu_samples.
+     * Jedna strona lekkiej historii. Produkcyjna ścieżka czyta z bazy dokładnie [limit] rekordów
+     * od [offset], plus jeden do wyznaczenia [HistoryEntriesPage.hasMore], bez odczytu DATA.imu_samples.
+     * Dane generatora istnieją wyłącznie w debug w pamięci; dla nich zachowujemy poprawną globalną kolejność.
      */
-    fun observePage(limit: Int, nameQuery: String): Flow<HistoryEntriesPage> =
-        combine(
-            exercises.observeHistoryPage(limit, nameQuery),
-            recentResults.observeAll(),
-            generated.observeAll(),
-        ) { storedPage: ExerciseHistoryPage, recent, generatedEntries ->
-            val fromDatabase = storedPage.items
-                .map { exercise -> exercise.toEntry(recent[exercise.id]) }
-                .filter { it.isVisibleInHistory() }
-            val generatedMatching = generatedEntries.filter { entry ->
-                entry.isVisibleInHistory() && entry.name.matchesHistoryQuery(nameQuery)
+    fun observePage(limit: Int, offset: Int = 0, nameQuery: String): Flow<HistoryEntriesPage> {
+        require(limit > 0) { "History page limit must be positive" }
+        require(offset >= 0) { "History page offset must not be negative" }
+        return generated.observeAll().flatMapLatest { generatedEntries ->
+            if (generatedEntries.isEmpty()) {
+                combine(exercises.observeHistoryPage(limit, offset, nameQuery), recentResults.observeAll()) { storedPage, recent ->
+                    HistoryEntriesPage(
+                        entries = storedPage.items
+                            .map { exercise -> exercise.toEntry(recent[exercise.id]) }
+                            .filter { it.isVisibleInHistory() },
+                        hasMore = storedPage.hasMore,
+                    )
+                }
+            } else {
+                combine(exercises.observeHistoryItems(), recentResults.observeAll()) { stored, recent ->
+                    (stored.map { exercise -> exercise.toEntry(recent[exercise.id]) } + generatedEntries)
+                        .filter { it.isVisibleInHistory() && it.name.matchesHistoryQuery(nameQuery) }
+                        .distinctBy { it.exerciseId }
+                        .sortedWith(compareByDescending<HistoryEntry> { it.startedAtEpochMs }.thenBy { it.exerciseId })
+                }.map { entries ->
+                    val page = entries.drop(offset)
+                    HistoryEntriesPage(page.take(limit), hasMore = page.size > limit)
+                }
             }
-            HistoryEntriesPage(
-                entries = (fromDatabase + generatedMatching)
-                    .distinctBy { it.exerciseId }
-                    .sortedWith(compareByDescending<HistoryEntry> { it.startedAtEpochMs }.thenBy { it.exerciseId }),
-                hasMore = storedPage.hasMore,
-            )
         }
+    }
 
     /** Liczniki całej historii, niezależne od liczby stron załadowanych przez UI. */
     fun observeCounts(weekStartedAtEpochMs: Long): Flow<ExerciseHistoryCounts> =

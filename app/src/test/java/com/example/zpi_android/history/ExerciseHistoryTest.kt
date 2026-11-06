@@ -93,23 +93,31 @@ class ExerciseHistoryTest {
     }
 
     @Test
-    fun `historia zwraca pierwsza partie i sygnalizuje kolejne rekordy`() = runBlocking<Unit> {
+    fun `historia zwraca osobne strony i sygnalizuje kolejne rekordy`() = runBlocking<Unit> {
         repeat(25) { index ->
             val timestamp = 1_000L + index
             repository.put(exercise("page-$index", createdAt = timestamp, result = result(timestamp)))
         }
 
-        val firstPage = history.observePage(limit = 20, nameQuery = "").first()
+        val firstPage = history.observePage(limit = 10, offset = 0, nameQuery = "").first()
 
-        assertEquals(20, firstPage.entries.size)
+        assertEquals(10, firstPage.entries.size)
         assertTrue(firstPage.hasMore)
         assertEquals("page-24", firstPage.entries.first().exerciseId)
+        assertEquals("page-15", firstPage.entries.last().exerciseId)
 
-        val expandedPage = history.observePage(limit = 40, nameQuery = "").first()
+        val secondPage = history.observePage(limit = 10, offset = 10, nameQuery = "").first()
 
-        assertEquals(25, expandedPage.entries.size)
-        assertFalse(expandedPage.hasMore)
-        assertEquals("page-0", expandedPage.entries.last().exerciseId)
+        assertEquals(10, secondPage.entries.size)
+        assertTrue(secondPage.hasMore)
+        assertEquals("page-14", secondPage.entries.first().exerciseId)
+        assertEquals("page-5", secondPage.entries.last().exerciseId)
+
+        val thirdPage = history.observePage(limit = 10, offset = 20, nameQuery = "").first()
+        assertEquals(5, thirdPage.entries.size)
+        assertFalse(thirdPage.hasMore)
+        assertEquals("page-4", thirdPage.entries.first().exerciseId)
+        assertEquals("page-0", thirdPage.entries.last().exerciseId)
     }
 
     @Test

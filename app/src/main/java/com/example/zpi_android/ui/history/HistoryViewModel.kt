@@ -21,7 +21,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 
 /** Stan ekranu Historii. */
 data class HistoryUiState(
@@ -59,7 +58,8 @@ class HistoryViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
-    private val requestedLimit = MutableStateFlow(PAGE_SIZE)
+    /** Liczba stron pobranych do listy; każda strona ma stałe [PAGE_SIZE] rekordów. */
+    private val requestedPageCount = MutableStateFlow(1)
     private val isLoadingMore = MutableStateFlow(false)
     private val errorMessage = MutableStateFlow<String?>(null)
 
@@ -69,9 +69,21 @@ class HistoryViewModel @Inject constructor(
         .toInstant()
         .toEpochMilli()
 
-    /** `null` = jeszcze wczytujemy pierwszą partię. */
-    private val page: Flow<HistoryEntriesPage?> = combine(requestedLimit, query) { limit, query -> limit to query }
-        .flatMapLatest { (limit, query) -> history.observePage(limit, query) }
+    /** `null` = jeszcze wczytujemy pierwszą partię. Zachowuje już pobrane strony w jednej liście UI. */
+    private val page: Flow<HistoryEntriesPage?> = combine(requestedPageCount, query) { pageCount, query -> pageCount to query }
+        .flatMapLatest { (pageCount, query) ->
+            val pages = (0 until pageCount).map { pageIndex ->
+                history.observePage(limit = PAGE_SIZE, offset = pageIndex * PAGE_SIZE, nameQuery = query)
+            }
+            combine(*pages.toTypedArray()) { loadedPages ->
+                HistoryEntriesPage(
+                    entries = loadedPages.flatMap { it.entries }
+                        .distinctBy { it.exerciseId }
+                        .sortedWith(compareByDescending { it.startedAtEpochMs }.thenBy { it.exerciseId }),
+                    hasMore = loadedPages.lastOrNull()?.hasMore == true,
+                )
+            }
+        }
         .map<HistoryEntriesPage, HistoryEntriesPage?> { it }
         .onEach { isLoadingMore.value = false }
         .catch { error ->
@@ -124,16 +136,16 @@ class HistoryViewModel @Inject constructor(
     /** Ustawia frazę wyszukiwania [value]. */
     fun onQueryChange(value: String) {
         query.value = value
-        requestedLimit.value = PAGE_SIZE
+        requestedPageCount.value = 1
         isLoadingMore.value = false
     }
 
-    /** Dociąga kolejną partię, zachowując reaktywne odświeżanie już widocznych rekordów. */
+    /** Dociąga następną stronę po [PAGE_SIZE] rekordów, bez rozszerzania wcześniejszego zapytania SQL. */
     fun loadNextPage() {
         val current = uiState.value
         if (current.isLoading || current.isLoadingMore || !current.hasMore) return
         isLoadingMore.value = true
-        requestedLimit.update { it + PAGE_SIZE }
+        requestedPageCount.value += 1
     }
 
     /** Generuje przykładowe treningi (tylko build deweloperski). */

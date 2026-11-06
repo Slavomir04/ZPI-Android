@@ -163,8 +163,9 @@ class PowerSyncExerciseRepository(
         .distinctUntilChanged()
         .withDomainErrors()
 
-    override fun observeHistoryPage(limit: Int, nameQuery: String): Flow<ExerciseHistoryPage> {
+    override fun observeHistoryPage(limit: Int, offset: Int, nameQuery: String): Flow<ExerciseHistoryPage> {
         require(limit > 0) { "History page limit must be positive" }
+        require(offset >= 0) { "History page offset must not be negative" }
         return auth.user
             .map { it?.id }
             .distinctUntilChanged()
@@ -172,7 +173,7 @@ class PowerSyncExerciseRepository(
                 if (userId == null) {
                     flowOf(ExerciseHistoryPage(emptyList(), hasMore = false))
                 } else {
-                    ExerciseQueries.observeHistoryPage(database, userId, limit, nameQuery)
+                    ExerciseQueries.observeHistoryPage(database, userId, limit, offset, nameQuery)
                 }
             }
             .distinctUntilChanged()
