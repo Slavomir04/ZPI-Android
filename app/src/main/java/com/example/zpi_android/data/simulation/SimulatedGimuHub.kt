@@ -5,6 +5,7 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.ble.DeviceButtonPress
 import com.example.zpi_android.data.ble.DeviceConnectionState
 import com.example.zpi_android.data.ble.DeviceInfo
+import com.example.zpi_android.data.ble.BleScanState
 import com.example.zpi_android.data.ble.IBleSensorManager
 import com.example.zpi_android.data.ble.IDeviceButtonEvents
 import kotlinx.coroutines.CoroutineScope
@@ -88,6 +89,9 @@ class SimulatedGimuHub(
     private val _connectionStatesFlow = MutableStateFlow(HashMap<String, DeviceConnectionState>())
     /** Stany połączeń symulowanych modułów (id → stan). */
     override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> = _connectionStatesFlow.asStateFlow()
+
+    /** Symulator nie skanuje BLE: jego urządzenia są dostępne od razu. */
+    override val scanStateFlow: StateFlow<BleScanState> = MutableStateFlow(BleScanState()).asStateFlow()
 
     private val _imuDataFlow = MutableSharedFlow<ImuData>(extraBufferCapacity = 512, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     /** Próbki IMU symulowanych modułów w tym samym formacie co z BLE. */

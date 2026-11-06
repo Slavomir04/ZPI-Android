@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 /**
@@ -66,6 +68,11 @@ class CompositeSensorManager(
     override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> =
         mergeMaps(realManager.flatMapLatest { it?.connectionStatesFlow ?: emptyFlow() }, this.simulator?.connectionStatesFlow)
             .shareIn(scope, SharingStarted.Eagerly, replay = 1)
+
+    /** Stan skanowania rzeczywistych modułów BLE; symulator nie wymaga skanowania. */
+    override val scanStateFlow: StateFlow<BleScanState> =
+        realManager.flatMapLatest { it?.scanStateFlow ?: flowOf(BleScanState()) }
+            .stateIn(scope, SharingStarted.Eagerly, BleScanState())
 
     private val _imuDataFlow = MutableSharedFlow<ImuData>(extraBufferCapacity = 1_024, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     /** Próbki IMU z prawdziwych i symulowanych modułów w jednym strumieniu. */
