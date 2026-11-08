@@ -177,6 +177,9 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         if (settings.movementDynamics || settings.symmetryTracking) {
             record.peakAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
         }
+        if (record.connectionGaps.isNotEmpty()) {
+            add { m -> StatTile("Przerwy w połączeniu", "${record.connectionGaps.size}", m, note = connectionGapsNote(record)) }
+        }
         record.symmetry?.let { symmetry ->
             add { m ->
                 StatTile(
@@ -190,6 +193,13 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
     }
     StatGrid(tiles)
+}
+
+/** „łącznie 6 s · moduł nie wrócił” – pomiary z tych fragmentów serii są niepełne. */
+private fun connectionGapsNote(record: SetRecord): String {
+    val totalMs = record.connectionGaps.sumOf { it.durationMs }
+    val notRestored = record.connectionGaps.any { !it.restored }
+    return "łącznie ${formatPause(totalMs)}" + if (notRestored) " · moduł nie wrócił" else ""
 }
 
 @Composable

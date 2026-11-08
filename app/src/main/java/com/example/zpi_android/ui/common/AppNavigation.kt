@@ -119,9 +119,11 @@ fun AppNavigation(
     }
 
     /** Rozpoczęcie ćwiczenia z listy szablonów albo ze Startu. */
+    @Suppress("UNUSED_PARAMETER")
     fun startExercise(templateId: String, requiresSetup: Boolean) {
-        // Ćwiczenie z symetrią najpierw przechodzi przez przygotowanie (dwa moduły, montaż, strony).
-        navController.navigate(if (requiresSetup) AppRoutes.exerciseSetup(templateId) else AppRoutes.exerciseSession(templateId))
+        // Każde ćwiczenie przechodzi przez przygotowanie: z symetrią – montaż i strony, bez symetrii – wybór
+        // modułu pomiarowego, gdy połączonych jest kilka. Przy jednym module przygotowanie od razu przechodzi dalej.
+        navController.navigate(AppRoutes.exerciseSetup(templateId))
     }
 
     // Przejście na ekran logowania nastąpi samo, gdy repozytorium potwierdzi wylogowanie.
@@ -196,6 +198,7 @@ fun AppNavigation(
                     navArgument(NavArgs.LEFT_DEVICE) { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument(NavArgs.RIGHT_DEVICE) { type = NavType.StringType; nullable = true; defaultValue = null },
                     navArgument(NavArgs.SIDE_METHOD) { type = NavType.StringType; nullable = true; defaultValue = null },
+                    navArgument(NavArgs.MEASURING_DEVICE) { type = NavType.StringType; nullable = true; defaultValue = null },
                 ),
             ) {
                 ExerciseSessionRoute(
@@ -217,7 +220,7 @@ fun AppNavigation(
                     onOpenDevices = { navController.navigate(AppDestination.EXERCISE_DEVICES.route) },
                     onStartExercise = { request ->
                         // Przygotowanie znika ze stosu: „wstecz” z treningu wraca do listy szablonów.
-                        navController.navigate(AppRoutes.exerciseSession(request.templateId, request.assignment)) {
+                        navController.navigate(AppRoutes.exerciseSession(request.templateId, request.assignment, request.measuringDeviceId)) {
                             popUpTo(AppRoutes.exerciseSetupPattern) { inclusive = true }
                         }
                     },

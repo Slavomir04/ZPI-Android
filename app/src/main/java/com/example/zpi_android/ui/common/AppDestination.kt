@@ -34,6 +34,8 @@ object NavArgs {
     const val RIGHT_DEVICE = "right"
     /** Sposób wskazania prawego modułu ([SideAssignment.Method]). */
     const val SIDE_METHOD = "sideMethod"
+    /** Moduł pomiarowy w ćwiczeniu bez symetrii (gdy połączonych jest kilka). */
+    const val MEASURING_DEVICE = "measure"
     /** Wykonane ćwiczenie (EXERCISE.id) i numer serii w jego podsumowaniu. */
     const val EXERCISE_ID = "exerciseId"
     /** Numer serii w podsumowaniu ćwiczenia, od 1. */
@@ -46,7 +48,8 @@ object NavArgs {
  * - nowy szablon:  `template_editor`
  * - edycja:        `template_editor?templateId=abc`
  * - kopia:         `template_editor?templateId=abc&copy=true` (np. z szablonu udostępnionego)
- * - trening:       `exercise_session/abc` (z symetrią: `exercise_session/abc?left=…&right=…&sideMethod=MANUAL`)
+ * - trening:       `exercise_session/abc` (z symetrią: `exercise_session/abc?left=…&right=…&sideMethod=MANUAL`,
+ *                  z wybranym modułem pomiarowym: `exercise_session/abc?measure=…`)
  * - przygotowanie: `exercise_setup/abc`
  */
 object AppRoutes {
@@ -65,19 +68,28 @@ object AppRoutes {
     val exerciseSessionPattern =
         "${AppDestination.EXERCISE_SESSION.route}/{${NavArgs.TEMPLATE_ID}}" +
             "?${NavArgs.LEFT_DEVICE}={${NavArgs.LEFT_DEVICE}}&${NavArgs.RIGHT_DEVICE}={${NavArgs.RIGHT_DEVICE}}" +
-            "&${NavArgs.SIDE_METHOD}={${NavArgs.SIDE_METHOD}}"
+            "&${NavArgs.SIDE_METHOD}={${NavArgs.SIDE_METHOD}}&${NavArgs.MEASURING_DEVICE}={${NavArgs.MEASURING_DEVICE}}"
 
-    /** Adres treningu z szablonu [templateId]; przy ćwiczeniu z symetrią z przypisaniem stron [assignment]. */
-    fun exerciseSession(templateId: String, assignment: SideAssignment? = null): String {
+    /**
+     * Adres treningu z szablonu [templateId]: przy ćwiczeniu z symetrią z przypisaniem stron [assignment],
+     * bez symetrii – opcjonalnie z modułem pomiarowym [measuringDeviceId].
+     */
+    fun exerciseSession(templateId: String, assignment: SideAssignment? = null, measuringDeviceId: String? = null): String {
         val base = "${AppDestination.EXERCISE_SESSION.route}/$templateId"
-        if (assignment == null) return base
         // Adresy MAC zawierają ':' – w zapytaniu trzeba je zakodować.
         fun encode(value: String) = java.net.URLEncoder.encode(value, "UTF-8")
-        return "$base?${NavArgs.LEFT_DEVICE}=${encode(assignment.leftDeviceId)}" +
-            "&${NavArgs.RIGHT_DEVICE}=${encode(assignment.rightDeviceId)}&${NavArgs.SIDE_METHOD}=${assignment.method.name}"
+        val query = buildList {
+            if (assignment != null) {
+                add("${NavArgs.LEFT_DEVICE}=${encode(assignment.leftDeviceId)}")
+                add("${NavArgs.RIGHT_DEVICE}=${encode(assignment.rightDeviceId)}")
+                add("${NavArgs.SIDE_METHOD}=${assignment.method.name}")
+            }
+            if (measuringDeviceId != null) add("${NavArgs.MEASURING_DEVICE}=${encode(measuringDeviceId)}")
+        }
+        return if (query.isEmpty()) base else "$base?${query.joinToString("&")}"
     }
 
-    /** Wzorzec trasy przygotowania ćwiczenia z symetrią. */
+    /** Wzorzec trasy przygotowania ćwiczenia (symetria: strony; bez symetrii: wybór modułu pomiarowego). */
     val exerciseSetupPattern = "${AppDestination.EXERCISE_SETUP.route}/{${NavArgs.TEMPLATE_ID}}"
 
     /** Adres przygotowania ćwiczenia z szablonu [templateId]. */

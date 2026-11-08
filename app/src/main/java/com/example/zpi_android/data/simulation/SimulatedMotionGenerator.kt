@@ -17,11 +17,17 @@ import kotlin.math.sqrt
  * i długa pauza. Każde powtórzenie to ruch w górę (faza koncentryczna) i powrót w dół (ekscentryczna):
  * w każdej fazie ciało najpierw przyspiesza, potem hamuje (jeden okres sinusa przyspieszenia), więc
  * prędkość wraca do zera na górze i na dole, a przyspieszenie nie ma skoków – jak w prawdziwym ćwiczeniu.
- * Moduł jest lekko przechylony (lewy i prawy w przeciwne strony), więc grawitacja rozkłada się na dwie osie
- * jak na prawdziwej ręce. Do akcelerometru dochodzi szum, a w trakcie ruchu żyroskop pokazuje obrót.
  *
- * Wartości są w formacie surowych rejestrów BMI270 (tak jak wysyła firmware `main.c`):
- * akcelerometr ±8 g = 4096 LSB/g, żyroskop ±2000 °/s = 16,384 LSB/(°/s).
+ * Fizyka jest spójna, żeby algorytmy całkujące (prędkość z przyspieszenia, orientacja z żyroskopu)
+ * dostawały dane, które dają się poprawnie scałkować:
+ * - ruch odbywa się w pionie świata, więc akcelerometr mierzy siłę właściwą `g + a` skierowaną w górę;
+ * - moduł obraca się wokół własnej osi X proporcjonalnie do przemieszczenia ([ROTATION_DEG_PER_M]),
+ *   więc żyroskop X to pochodna tego kąta, a wektor siły właściwej w osiach czujnika obraca się razem z nim
+ *   (kąt = przechylenie spoczynkowe + obrót z ruchu);
+ * - [Moment] niesie „prawdę” symulacji: prędkość, przemieszczenie i kąt – do porównań w testach.
+ *
+ * Wartości są w formacie surowych rejestrów BMI270, z tymi samymi zakresami co firmware (`main_doxygen.c`):
+ * akcelerometr ±4 g = 8192 LSB/g (kod 1), żyroskop ±1000 °/s = 32,768 LSB/(°/s) (kod 1).
  */
 class SimulatedMotionGenerator(
     /** Profil ruchu. */
@@ -45,19 +51,23 @@ class SimulatedMotionGenerator(
         val linearAccelerationMs2: Float,
         /** Prędkość w osi ruchu, m/s (dodatnia = w górę). */
         val velocityMs: Float,
-        /** Prędkość obrotu w osi X, °/s (bez szumu). */
+        /** Prędkość obrotu w osi X, °/s (bez szumu) – pochodna [rotationDeg]. */
         val rotationDps: Float,
+        /** Przemieszczenie w górę od pozycji startowej powtórzenia, m (0 na dole). */
+        val displacementM: Float = 0f,
+        /** Obrót wokół osi X wynikający z ruchu, ° (0 na dole); bez przechylenia spoczynkowego. */
+        val rotationDeg: Float = 0f,
     )
 
     /**
      * Próbka w jednostkach surowych, jak w pakiecie z czujnika.
      *
-     * @property accelX przyspieszenie w osi X (LSB, 4096 LSB/g)
-     * @property accelY przyspieszenie w osi Y (LSB, 4096 LSB/g)
-     * @property accelZ przyspieszenie w osi Z (LSB, 4096 LSB/g)
-     * @property gyroX prędkość kątowa w osi X (LSB, 16,384 LSB/(°/s))
-     * @property gyroY prędkość kątowa w osi Y (LSB, 16,384 LSB/(°/s))
-     * @property gyroZ prędkość kątowa w osi Z (LSB, 16,384 LSB/(°/s))
+     * @property accelX przyspieszenie w osi X (LSB, [ACCEL_LSB_PER_G] LSB/g)
+     * @property accelY przyspieszenie w osi Y (LSB, [ACCEL_LSB_PER_G] LSB/g)
+     * @property accelZ przyspieszenie w osi Z (LSB, [ACCEL_LSB_PER_G] LSB/g)
+     * @property gyroX prędkość kątowa w osi X (LSB, [GYRO_LSB_PER_DPS] LSB/(°/s))
+     * @property gyroY prędkość kątowa w osi Y (LSB, [GYRO_LSB_PER_DPS] LSB/(°/s))
+     * @property gyroZ prędkość kątowa w osi Z (LSB, [GYRO_LSB_PER_DPS] LSB/(°/s))
      */
     data class RawSample(val accelX: Short, val accelY: Short, val accelZ: Short, val gyroX: Short, val gyroY: Short, val gyroZ: Short)
 
@@ -72,9 +82,8 @@ class SimulatedMotionGenerator(
     val sideFactor: Float =
         if (profile.symmetryPercent >= 100 || side == profile.dominantSide) 1f else profile.symmetryPercent / 100f
 
-    private val tiltRad = (if (side == SimulatedSide.LEFT) TILT_DEGREES else -TILT_DEGREES) * PI / 180.0
-    private val gravityY = sin(tiltRad).toFloat()
-    private val gravityZ = cos(tiltRad).toFloat()
+    /** Przechylenie spoczynkowe wokół osi X (lewy i prawy w przeciwne strony), °. */
+    private val restTiltDegrees = if (side == SimulatedSide.LEFT) TILT_DEGREES else -TILT_DEGREES
 
     /** Stan ruchu w chwili [timelineUs] osi czasu symulacji (µs). */
     fun momentAt(timelineUs: Long): Moment {
@@ -90,22 +99,35 @@ class SimulatedMotionGenerator(
         val repNumber = repsBefore + repInCycle + 1
         if (inner >= repUs) return Moment(Phase.REST, repNumber, 0f, 0f, 0f, 0f)
 
-        val progress = inner.toFloat() / repUs
-        val amplitude = repAmplitude(repNumber) * sideFactor
+        val progress = inner.toDouble() / repUs
+        val amplitude = repAmplitude(repNumber) * sideFactor.toDouble()
         // Dwie fazy po pół powtórzenia: w górę (+) i w dół (−); w każdej a = A·sin(2π·postęp fazy).
-        val direction = if (progress < 0.5f) 1.0 else -1.0
-        val phaseAngle = 2.0 * PI * ((progress * 2f) % 1f)
+        val goingUp = progress < 0.5
+        val direction = if (goingUp) 1.0 else -1.0
+        val phaseProgress = (progress * 2.0) % 1.0
+        val phaseAngle = 2.0 * PI * phaseProgress
         val halfRepSeconds = repUs / 2 / 1_000_000.0
+        val tau = phaseProgress * halfRepSeconds
+        val scale = amplitude * halfRepSeconds / (2.0 * PI)
+
         val acceleration = direction * amplitude * sin(phaseAngle)
-        val velocity = direction * amplitude * halfRepSeconds / (2.0 * PI) * (1.0 - cos(phaseAngle))
+        // v = ∫a dt, zero na początku fazy:  v = A·T/(2π)·(1 − cos φ)
+        val velocity = direction * scale * (1.0 - cos(phaseAngle))
+        // x = ∫v dt:  w górę rośnie od 0 do A·T²/(2π), w dół maleje z powrotem do 0.
+        val phaseDistance = scale * (tau - halfRepSeconds / (2.0 * PI) * sin(phaseAngle))
+        val topDisplacement = amplitude * halfRepSeconds * halfRepSeconds / (2.0 * PI)
+        val displacement = if (goingUp) phaseDistance else topDisplacement - phaseDistance
+
         return Moment(
             phase = Phase.REP,
             repNumber = repNumber,
-            repProgress = progress,
+            repProgress = progress.toFloat(),
             linearAccelerationMs2 = acceleration.toFloat(),
             velocityMs = velocity.toFloat(),
-            // Ramię obraca się w trakcie ruchu – prędkość kątowa proporcjonalna do prędkości liniowej.
-            rotationDps = (velocity * ROTATION_DPS_PER_MS).toFloat(),
+            // Kąt ∝ przemieszczenie, więc prędkość kątowa ∝ prędkość liniowa (spójnie z kątem).
+            rotationDps = (velocity * ROTATION_DEG_PER_M).toFloat(),
+            displacementM = displacement.toFloat(),
+            rotationDeg = (displacement * ROTATION_DEG_PER_M).toFloat(),
         )
     }
 
@@ -115,15 +137,23 @@ class SimulatedMotionGenerator(
         return profile.amplitudeMs2 * (1f + variation)
     }
 
+    /**
+     * Kąt wokół osi X między osią Z czujnika a pionem w chwili [moment], °:
+     * przechylenie spoczynkowe plus obrót wynikający z ruchu.
+     */
+    fun tiltDegreesAt(moment: Moment): Double = restTiltDegrees + moment.rotationDeg
+
     /** Surowa próbka IMU w chwili [timelineUs] osi czasu symulacji (µs). */
     fun sampleAt(timelineUs: Long): RawSample {
         val moment = momentAt(timelineUs)
-        // Ruch w osi pionowej świata = wzdłuż grawitacji, więc oba wektory się sumują.
-        val vertical = GRAVITY + moment.linearAccelerationMs2
+        // Siła właściwa w pionie świata: grawitacja (odczyt +1 g w spoczynku) plus przyspieszenie ruchu.
+        val specificForce = GRAVITY + moment.linearAccelerationMs2
+        // W osiach czujnika ten pionowy wektor jest obrócony o bieżący kąt wokół osi X.
+        val angle = tiltDegreesAt(moment) * PI / 180.0
         fun accelNoise(axis: Long) = profile.noiseMs2 * gaussian(mix(deviceSeed, timelineUs, axis))
         val ax = accelNoise(1)
-        val ay = vertical * gravityY + accelNoise(2)
-        val az = vertical * gravityZ + accelNoise(3)
+        val ay = specificForce * sin(angle).toFloat() + accelNoise(2)
+        val az = specificForce * cos(angle).toFloat() + accelNoise(3)
         fun gyroNoise(axis: Long) = GYRO_NOISE_DPS * gaussian(mix(deviceSeed, timelineUs, axis))
         return RawSample(
             accelX = (ax / GRAVITY * ACCEL_LSB_PER_G).toRaw(),
@@ -145,12 +175,17 @@ class SimulatedMotionGenerator(
     companion object {
         /** Przyspieszenie ziemskie (m/s²). */
         const val GRAVITY = 9.80665f
-        /** Skala akcelerometru przy zakresie ±8 g (LSB/g). */
-        const val ACCEL_LSB_PER_G = 4096f
-        /** Skala żyroskopu przy zakresie ±2000 °/s (LSB/(°/s)). */
-        const val GYRO_LSB_PER_DPS = 16.384f
+        /** Kod rejestru zakresu akcelerometru BMI270 dla ±4 g – tak ustawia firmware. */
+        const val ACCEL_RANGE_RAW = 1
+        /** Kod rejestru zakresu żyroskopu BMI270 dla ±1000 °/s – tak ustawia firmware. */
+        const val GYRO_RANGE_RAW = 1
+        /** Skala akcelerometru przy zakresie ±4 g (LSB/g). */
+        const val ACCEL_LSB_PER_G = 8192f
+        /** Skala żyroskopu przy zakresie ±1000 °/s (LSB/(°/s)). */
+        const val GYRO_LSB_PER_DPS = 32.768f
+        /** Obrót modułu wokół osi X na metr przemieszczenia w pionie (° / m). */
+        const val ROTATION_DEG_PER_M = 20.0
         private const val TILT_DEGREES = 12.0
-        private const val ROTATION_DPS_PER_MS = 60.0
         private const val GYRO_NOISE_DPS = 0.3f
         private const val SALT_AMPLITUDE = 0x41L
         private const val SALT_LOSS = 0x10_55L

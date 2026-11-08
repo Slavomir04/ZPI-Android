@@ -437,7 +437,7 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
             accountsSync -> supabase "Uwierzytelnia i wysyła zatwierdzone zmiany"
             accountsSync -> powersync "Odbiera repliki zmian"
             powersync -> supabase "Czyta zmiany udostępnione przez backend"
-            autoLayout lr
+            autoLayout lr 400 250
         }
         custom "R0_Mapa" {
             title "R0 · Mapa wymagań"
@@ -453,7 +453,7 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
             include rqNFReliability
             include rqNFMaint
             include rqNFSecurity
-            autoLayout lr
+            autoLayout lr 400 150
         }
         custom "R1_Moduly" {
             title "R1 · Wymagania F01-F04: moduły i BLE"
@@ -567,9 +567,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape Person
                 background #334155
                 color #FFFFFF
-                width 220
-                height 130
-                fontSize 26
+                width 400
+                height 300
+                fontSize 24
                 stroke #3C6476
                 strokeWidth 2
             }
@@ -577,9 +577,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #102A43
                 color #FFFFFF
-                width 280
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #3C6476
                 strokeWidth 2
             }
@@ -587,9 +587,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #17627D
                 color #FFFFFF
-                width 260
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #3C6476
                 strokeWidth 2
             }
@@ -597,9 +597,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #137E99
                 color #FFFFFF
-                width 250
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #3C6476
                 strokeWidth 2
             }
@@ -607,9 +607,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #617386
                 color #FFFFFF
-                width 250
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #3C6476
                 strokeWidth 2
             }
@@ -617,9 +617,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape Cylinder
                 background #335B74
                 color #FFFFFF
-                width 250
-                height 130
-                fontSize 26
+                width 450
+                height 340
+                fontSize 24
                 stroke #3C6476
                 strokeWidth 2
             }
@@ -627,9 +627,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #112B3C
                 color #FFFFFF
-                width 300
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #08AFCB
                 strokeWidth 2
             }
@@ -637,9 +637,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #077B95
                 color #FFFFFF
-                width 300
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #08AFCB
                 strokeWidth 2
             }
@@ -647,9 +647,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #55647A
                 color #FFFFFF
-                width 300
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #08AFCB
                 strokeWidth 2
             }
@@ -657,9 +657,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #116C83
                 color #FFFFFF
-                width 300
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #08AFCB
                 strokeWidth 2
             }
@@ -667,9 +667,9 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #526274
                 color #FFFFFF
-                width 300
-                height 130
-                fontSize 26
+                width 450
+                height 300
+                fontSize 24
                 stroke #08AFCB
                 strokeWidth 2
             }
@@ -677,8 +677,8 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #D5F8FC
                 color #102A43
-                width 310
-                height 170
+                width 450
+                height 220
                 fontSize 24
                 stroke #08AFCB
                 strokeWidth 2
@@ -689,8 +689,8 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
                 shape RoundedBox
                 background #E7EDF4
                 color #1F2937
-                width 310
-                height 170
+                width 450
+                height 220
                 fontSize 24
                 stroke #08AFCB
                 strokeWidth 2
@@ -700,6 +700,8 @@ workspace "GIMU — architektura i wymagania" "Model C4 i diagramy wymagań syst
             relationship "Relationship" {
                 color "#597184"
                 thickness 2
+                fontSize 22
+                width 260
             }
         }
     }

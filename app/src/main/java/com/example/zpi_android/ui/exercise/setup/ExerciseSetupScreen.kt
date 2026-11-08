@@ -62,7 +62,7 @@ private val SimulationAccent = Color(0xFFFBBF24)
 /** Kolor prawej strony – ten sam co na wykresach i słupkach „Lewe / Prawe” (lewe = cyjan). */
 private val RightSideColor = Color(0xFFA78BFA)
 
-/** Przygotowanie ćwiczenia z pomiarem symetrii: dwa moduły, montaż i wskazanie stron. */
+/** Przygotowanie ćwiczenia: z symetrią – dwa moduły, montaż i strony; bez symetrii – wybór modułu pomiarowego. */
 @Composable
 fun ExerciseSetupRoute(
     onBack: () -> Unit,
@@ -101,6 +101,7 @@ fun ExerciseSetupScreen(
                 SetupStep.NOT_FOUND -> AppPanel { EmptyState("Nie znaleziono szablonu", "Szablon mógł zostać usunięty.") }
                 SetupStep.NEEDS_DEVICES -> NeedsDevicesContent(state, onOpenDevices)
                 SetupStep.MOUNTING -> MountingContent(state, onAction)
+                SetupStep.CHOOSE_DEVICE -> ChooseDeviceContent(state, onAction)
             }
         }
     }
@@ -112,10 +113,14 @@ fun ExerciseSetupScreen(
 
 @Composable
 private fun NeedsDevicesContent(state: ExerciseSetupUiState, onOpenDevices: () -> Unit) {
-    ScreenHeader(state.templateName, "Ćwiczenie z pomiarem symetrii")
+    ScreenHeader(state.templateName, if (state.isSymmetry) "Ćwiczenie z pomiarem symetrii" else "Ćwiczenie z jednym modułem")
     AppPanel(borderColor = Red400.copy(alpha = 0.6f)) {
         Text(
-            "To ćwiczenie wymaga dwóch aktywnych urządzeń GIMU. Połącz drugie urządzenie, aby rozpocząć pomiar symetrii.",
+            if (state.isSymmetry) {
+                "To ćwiczenie wymaga dwóch aktywnych urządzeń GIMU. Połącz drugie urządzenie, aby rozpocząć pomiar symetrii."
+            } else {
+                "To ćwiczenie wymaga aktywnego urządzenia GIMU. Połącz moduł pomiarowy, aby rozpocząć."
+            },
             color = Slate200,
             fontSize = 15.sp,
             lineHeight = 21.sp,
@@ -277,6 +282,96 @@ private fun methodLabel(method: SideAssignment.Method): String = when (method) {
     SideAssignment.Method.DEVICE_BUTTON -> "Prawy moduł wskazany przyciskiem."
     SideAssignment.Method.SIMULATED_BUTTON -> "Prawy moduł wskazany symulowanym przyciskiem (tryb testowy)."
     SideAssignment.Method.MANUAL -> "Prawy moduł wskazany ręcznie."
+    SideAssignment.Method.SHAKE -> "Prawy moduł wskazany potrząśnięciem."
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bez symetrii: wybór modułu pomiarowego, gdy połączonych jest kilka
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+private fun ChooseDeviceContent(state: ExerciseSetupUiState, onAction: (ExerciseSetupAction) -> Unit) {
+    ScreenHeader("Wybierz moduł pomiarowy", state.templateName)
+
+    val selected = state.activeDevices.firstOrNull { it.isMeasuring }
+    AppPanel(borderColor = if (selected != null) Cyan400.copy(alpha = 0.6f) else Slate800, contentSpacing = 12.dp) {
+        if (selected == null) {
+            Text(
+                "Połączonych jest ${state.activeDevices.size} modułów, a to ćwiczenie mierzy jeden. " +
+                    "Wskaż moduł zamocowany na sztandze lub maszynie.",
+                color = Slate200,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+            Text(
+                if (state.hasRealDevice) "Dotknij karty modułu albo energicznie potrząśnij modułem, którego chcesz użyć."
+                else "Dotknij karty modułu.",
+                color = Slate400,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+            )
+        } else {
+            PanelTitle("Moduł pomiarowy: ${selected.name}", measuringMethodLabel(state.measuringMethod))
+        }
+
+        state.activeDevices.forEach { device -> MeasuringDeviceCard(device, state, onAction) }
+    }
+
+    Button(
+        onClick = { onAction(ExerciseSetupAction.Start) },
+        enabled = state.canStart,
+        modifier = Modifier.fillMaxWidth().height(56.dp),
+    ) {
+        Text(if (state.canStart) "Rozpocznij ćwiczenie" else "Wybierz moduł, aby rozpocząć", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+    }
+}
+
+@Composable
+private fun MeasuringDeviceCard(device: SetupDeviceUi, state: ExerciseSetupUiState, onAction: (ExerciseSetupAction) -> Unit) {
+    val borderColor = if (device.isMeasuring) Cyan400 else Slate800
+    Card(
+        onClick = { onAction(ExerciseSetupAction.SelectMeasuringDevice(device.id)) },
+        colors = CardDefaults.cardColors(containerColor = Slate950),
+        border = BorderStroke(if (device.isMeasuring) 2.dp else 1.dp, borderColor),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(device.name, color = Slate200, fontWeight = FontWeight.SemiBold)
+                        if (device.isSimulated) TestBadge()
+                    }
+                    Text(device.shortId, color = Slate500, fontSize = 11.sp)
+                }
+                if (device.isMeasuring) {
+                    Surface(color = Cyan400.copy(alpha = 0.15f), shape = RoundedCornerShape(8.dp)) {
+                        Text(
+                            "POMIAR",
+                            Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            color = Cyan400,
+                            fontWeight = FontWeight.Black,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+            }
+            if (state.canSimulateButton && device.isSimulated && !device.isMeasuring) {
+                OutlinedButton(
+                    onClick = { onAction(ExerciseSetupAction.SimulateButtonPress(device.id)) },
+                    border = BorderStroke(1.dp, SimulationAccent.copy(alpha = 0.6f)),
+                ) {
+                    Text("Symuluj przycisk", color = SimulationAccent, fontSize = 13.sp)
+                }
+            }
+        }
+    }
+}
+
+private fun measuringMethodLabel(method: MeasuringSelectionMethod?): String = when (method) {
+    MeasuringSelectionMethod.TAP, null -> "Wybrany ręcznie. Możesz wskazać inny."
+    MeasuringSelectionMethod.SHAKE -> "Wybrany potrząśnięciem. Możesz wskazać inny."
+    MeasuringSelectionMethod.SIMULATED_BUTTON -> "Wybrany symulowanym przyciskiem (tryb testowy)."
 }
 
 /** Treść instrukcji montażu modułów. */
@@ -286,6 +381,29 @@ private val MOUNTING_STEPS = listOf(
     "Zachowaj możliwie dużą odległość między urządzeniami, aby umożliwić dokładniejszy pomiar różnic ruchu.",
     "Stań w pozycji początkowej ćwiczenia i naciśnij przycisk funkcyjny na urządzeniu znajdującym się po Twojej prawej stronie.",
 )
+
+@Preview(showBackground = true, backgroundColor = 0xFF020617, heightDp = 900)
+@Composable
+private fun ChooseDevicePreview() {
+    ExerciseSetupScreen(
+        state = ExerciseSetupUiState(
+            step = SetupStep.CHOOSE_DEVICE,
+            templateName = "Martwy ciąg",
+            isSymmetry = false,
+            requiredDevices = 1,
+            activeDevices = listOf(
+                SetupDeviceUi("D4:8A:FC:12:3F:A1", "czujnik", "…3F:A1", isSimulated = false, supportsButton = false, isMeasuring = true),
+                SetupDeviceUi("SIM-01", "GIMU-SIM 01 (L)", "SIM-01", isSimulated = true, supportsButton = true),
+            ),
+            measuringDeviceId = "D4:8A:FC:12:3F:A1",
+            measuringMethod = MeasuringSelectionMethod.SHAKE,
+            canSimulateButton = true,
+        ),
+        onAction = {},
+        onBack = {},
+        onOpenDevices = {},
+    )
+}
 
 @Preview(showBackground = true, backgroundColor = 0xFF020617, heightDp = 1200)
 @Composable

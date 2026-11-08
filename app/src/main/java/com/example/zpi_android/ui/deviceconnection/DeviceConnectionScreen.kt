@@ -58,6 +58,7 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.zpi_android.BuildConfig
 import com.example.zpi_android.data.ble.BluetoothAvailability
 import com.example.zpi_android.data.ble.BluetoothPermissions
 import com.example.zpi_android.data.ble.CompositeSensorManager
@@ -143,6 +144,8 @@ fun DeviceConnectionRoute(
         onOpenAppSettings = openAppSettings,
         onEnableBluetooth = enableBluetooth,
         onBack = onBack,
+        // Narzędzia deweloperskie (nagrywanie surowych próbek) – tylko w buildzie z symulatorem.
+        devTools = { if (BuildConfig.ENABLE_SIMULATED_GIMU) RawRecordingRoute() },
     )
 }
 
@@ -172,6 +175,8 @@ fun DeviceConnectionScreen(
     onOpenAppSettings: () -> Unit,
     onEnableBluetooth: () -> Unit,
     onBack: (() -> Unit)? = null,
+    /** Dodatkowe panele deweloperskie na dole ekranu (np. nagrywanie surowych próbek). */
+    devTools: @Composable () -> Unit = {},
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val message = state.message
@@ -215,6 +220,8 @@ fun DeviceConnectionScreen(
             FoundDevicesPanel(state, onAction)
 
             state.simulation?.let { SimulationPanel(it, state, onAction) }
+
+            devTools()
         }
     }
 }
@@ -401,7 +408,16 @@ private const val LOSS_WARNING_PERCENT = 5
 @Composable
 private fun SimulationBadge() {
     Surface(color = SimulationAccent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
-        Text("SYMULACJA", Modifier.padding(horizontal = 6.dp, vertical = 2.dp), color = SimulationAccent, fontSize = 9.sp, fontWeight = FontWeight.Black)
+        // Jedna linia – przy długiej nazwie modułu odznaka nie może się łamać („SYMULAC / JA”).
+        Text(
+            "SYMULACJA",
+            Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+            color = SimulationAccent,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Black,
+            maxLines = 1,
+            softWrap = false,
+        )
     }
 }
 

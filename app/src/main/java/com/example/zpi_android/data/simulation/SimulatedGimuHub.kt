@@ -44,7 +44,9 @@ data class SimulatedDevice(
 /**
  * Symulowane moduły GIMU z interfejsem [IBleSensorManager] – zachowują się jak prawdziwe czujniki:
  * łączą się z opóźnieniem, po połączeniu same nadają próbki (jak firmware, bez komendy „start”),
- * honorują [setRefreshRate] i mogą niespodziewanie stracić połączenie ([simulateConnectionLoss]).
+ * honorują [setRefreshRate] i mogą niespodziewanie stracić połączenie ([simulateConnectionLoss]
+ * albo według planu z profilu – [SimulationProfile.connectionDrop]). Jak prawdziwy moduł, symulowany
+ * nie łączy się ponownie sam – wraca tylko, jeśli aplikacja wywoła [connect].
  *
  * Próbki trafiają do [imuDataFlow] w tym samym formacie co z BLE ([ImuData], surowe `Short`, zegar µs 32-bit),
  * więc dalej idą wspólną ścieżką: CompositeSensorManager → ModuleService → moduły → Live Preview.
@@ -71,6 +73,10 @@ class SimulatedGimuHub(
     private val states = LinkedHashMap<String, DeviceConnectionState>()
     private val jobs = HashMap<String, Job>()
     private val refreshRates = HashMap<String, Int>()
+    /** Do kiedy (zegar telefonu, µs) moduł jest „poza zasięgiem” – próby połączenia się nie udają. */
+    private val unreachableUntilUs = HashMap<String, Long>()
+    /** Numer serii symulacji, w której moduł ostatnio stracił połączenie wg [ConnectionDrop] (jedno zerwanie na serię). */
+    private val droppedInCycle = HashMap<String, Long>()
     private var timelineOriginUs: Long? = null
     private var nextNumber = 1
 
@@ -138,6 +144,8 @@ class SimulatedGimuHub(
             jobs.remove(deviceId)?.cancel()
             states.remove(deviceId)
             refreshRates.remove(deviceId)
+            unreachableUntilUs.remove(deviceId)
+            droppedInCycle.remove(deviceId)
             _devices.value = _devices.value.filterNot { it.id == deviceId }
             resetTimelineIfIdle()
             publish()
@@ -149,6 +157,8 @@ class SimulatedGimuHub(
         synchronized(lock) {
             _profile.value = profile
             timelineOriginUs = null
+            unreachableUntilUs.clear()
+            droppedInCycle.clear()
             val streaming = states.filterValues { it == DeviceConnectionState.DEVICE_STATE_CONNECTED }.keys
             streaming.forEach { id ->
                 jobs.remove(id)?.cancel()
@@ -164,15 +174,30 @@ class SimulatedGimuHub(
         }
     }
 
-    /** Zrywa połączenie tak, jakby moduł wyszedł z zasięgu (aplikacja o to nie prosiła). */
-    fun simulateConnectionLoss(deviceId: String) {
+    /**
+     * Zrywa połączenie tak, jakby moduł wyszedł z zasięgu (aplikacja o to nie prosiła).
+     *
+     * @param unreachableForMs przez ile ms po zerwaniu próby połączenia mają się nie udawać (0 = od razu osiągalny)
+     */
+    fun simulateConnectionLoss(deviceId: String, unreachableForMs: Long = 0) {
         synchronized(lock) {
-            if (states[deviceId] == DeviceConnectionState.DEVICE_STATE_DISCONNECTED) return
-            jobs.remove(deviceId)?.cancel()
-            states[deviceId] = DeviceConnectionState.DEVICE_STATE_DISCONNECTED
+            if (!dropConnectionLocked(deviceId, unreachableForMs)) return
             resetTimelineIfIdle()
             publish()
         }
+    }
+
+    /**
+     * Wspólna część zerwania: zatrzymuje nadawanie, ustawia stan i okres nieosiągalności.
+     * Nie resetuje osi czasu – ćwiczący dalej się rusza, a po ponownym połączeniu przebieg trwa dalej.
+     * @return `false`, gdy moduł był już rozłączony.
+     */
+    private fun dropConnectionLocked(deviceId: String, unreachableForMs: Long): Boolean {
+        if (states[deviceId] == null || states[deviceId] == DeviceConnectionState.DEVICE_STATE_DISCONNECTED) return false
+        jobs.remove(deviceId)?.cancel()
+        states[deviceId] = DeviceConnectionState.DEVICE_STATE_DISCONNECTED
+        if (unreachableForMs > 0) unreachableUntilUs[deviceId] = nowMicros() + unreachableForMs * 1_000 else unreachableUntilUs.remove(deviceId)
+        return true
     }
 
     /** Symulowane moduły są zawsze „w zasięgu” – lista nie zależy od skanowania. */
@@ -193,6 +218,14 @@ class SimulatedGimuHub(
                 delay(connectDelayMs)
                 synchronized(lock) {
                     if (states[deviceId] != DeviceConnectionState.DEVICE_STATE_CONNECTING) return@launch
+                    val unreachableUntil = unreachableUntilUs[deviceId]
+                    if (unreachableUntil != null && nowMicros() < unreachableUntil) {
+                        // Moduł „poza zasięgiem” – jak nieudane connectGatt: wracamy do rozłączonego.
+                        states[deviceId] = DeviceConnectionState.DEVICE_STATE_DISCONNECTED
+                        publish()
+                        return@launch
+                    }
+                    unreachableUntilUs.remove(deviceId)
                     states[deviceId] = DeviceConnectionState.DEVICE_STATE_CONNECTED
                     publish()
                 }
@@ -273,8 +306,33 @@ class SimulatedGimuHub(
                     ),
                 )
             }
+            if (shouldDropConnection(device, generator, elapsedUs)) return
             delay(TICK_MS)
         }
+    }
+
+    /**
+     * Sprawdza zaplanowane zerwanie z profilu ([SimulationProfile.connectionDrop]) i jeśli wypada teraz – zrywa.
+     * Jedno zerwanie na serię symulacji; oś czasu biegnie dalej, więc po ponownym połączeniu zerwanie
+     * nie powtórzy się w tej samej serii.
+     * @return `true`, gdy połączenie zostało zerwane (pętla nadawania ma się zakończyć).
+     */
+    private fun shouldDropConnection(device: SimulatedDevice, generator: SimulatedMotionGenerator, timelineUs: Long): Boolean {
+        val drop = generator.profile.connectionDrop ?: return false
+        if (drop.side != null && drop.side != device.side) return false
+        val moment = generator.momentAt(timelineUs)
+        if (moment.phase != SimulatedMotionGenerator.Phase.REP) return false
+        val repsPerSet = generator.profile.repsPerSet
+        val repInSet = (moment.repNumber - 1) % repsPerSet + 1
+        if (repInSet != drop.duringRep) return false
+        val cycle = ((moment.repNumber - 1) / repsPerSet).toLong()
+        synchronized(lock) {
+            if (droppedInCycle[device.id] == cycle) return false
+            droppedInCycle[device.id] = cycle
+            if (!dropConnectionLocked(device.id, drop.unreachableForMs)) return false
+            publish()
+        }
+        return true
     }
 
     private fun timelineOrigin(): Long = synchronized(lock) { timelineOriginUs ?: nowMicros().also { timelineOriginUs = it } }
@@ -297,10 +355,10 @@ class SimulatedGimuHub(
         const val MAX_SIMULATED_DEVICES = 4
         /** Częstotliwość nadawania nowo dodanego modułu (Hz). */
         const val DEFAULT_REFRESH_HZ = 100
-        /** Kod zakresu ±8 g, zgodny ze skalą używaną przez [SimulatedMotionGenerator]. */
-        private const val SIMULATED_ACCEL_RANGE_RAW = 2
-        /** Kod zakresu ±2000°/s, zgodny ze skalą używaną przez [SimulatedMotionGenerator]. */
-        private const val SIMULATED_GYRO_RANGE_RAW = 3
+        /** Kod zakresu akcelerometru (±4 g), zgodny ze skalą [SimulatedMotionGenerator] i z firmware. */
+        private const val SIMULATED_ACCEL_RANGE_RAW = SimulatedMotionGenerator.ACCEL_RANGE_RAW
+        /** Kod zakresu żyroskopu (±1000 °/s), zgodny ze skalą [SimulatedMotionGenerator] i z firmware. */
+        private const val SIMULATED_GYRO_RANGE_RAW = SimulatedMotionGenerator.GYRO_RANGE_RAW
         private const val TICK_MS = 10L
         private const val MAX_CATCH_UP_SAMPLES = 50L
         private const val CONTROLLER_CLOCK_RANGE = 1L shl 32

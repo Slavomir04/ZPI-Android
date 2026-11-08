@@ -10,6 +10,7 @@ import com.example.zpi_android.data.ble.RefreshRateController
 import com.example.zpi_android.data.simulation.SimulatedGimuHub
 import com.example.zpi_android.data.simulation.SimulatedMotionGenerator
 import com.example.zpi_android.data.simulation.SimulatedSide
+import com.example.zpi_android.data.simulation.ConnectionDrop
 import com.example.zpi_android.data.simulation.SimulationProfile
 import com.example.zpi_android.data.simulation.isSimulatedDeviceId
 import com.example.zpi_android.domain.module.IModule
@@ -19,6 +20,7 @@ import com.example.zpi_android.domain.module.timing.DeviceClockAligner
 import com.example.zpi_android.ui.deviceconnection.StreamMeter
 import java.util.Collections
 import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -47,7 +49,11 @@ class GimuSimulationTest {
                 null
             } else {
                 val r = generator.sampleAt(t)
-                ImuData("SIM-T", t, t, 100, 2, 3, r.accelX, r.accelY, r.accelZ, r.gyroX, r.gyroY, r.gyroZ)
+                ImuData(
+                    "SIM-T", t, t, 100,
+                    SimulatedMotionGenerator.ACCEL_RANGE_RAW, SimulatedMotionGenerator.GYRO_RANGE_RAW,
+                    r.accelX, r.accelY, r.accelZ, r.gyroX, r.gyroY, r.gyroZ,
+                )
             }
         }
     }
@@ -59,7 +65,7 @@ class GimuSimulationTest {
     }
 
     private fun linear(s: ImuData): Float {
-        val m = sqrt(s.accelX.toFloat() * s.accelX + s.accelY.toFloat() * s.accelY + s.accelZ.toFloat() * s.accelZ) / 4096f * 9.80665f
+        val m = sqrt(s.accelX.toFloat() * s.accelX + s.accelY.toFloat() * s.accelY + s.accelZ.toFloat() * s.accelZ) / SimulatedMotionGenerator.ACCEL_LSB_PER_G * 9.80665f
         return abs(m - 9.80665f)
     }
 
@@ -173,6 +179,107 @@ class GimuSimulationTest {
         assertTrue(received.isEmpty())
 
         job.cancel()
+        scope.cancel()
+    }
+
+    @Test
+    fun `zakresy symulatora zgadzaja sie z firmware`() {
+        val sample = offline(SimulationProfile.SYMMETRIC, SimulatedSide.LEFT, 1).first()
+        // Firmware ustawia ±4 g i ±1000 °/s, czyli kody rejestrów BMI270 równe 1 (bajt zakresów 0x11).
+        assertEquals(1, sample.accelRangeRaw)
+        assertEquals(1, sample.gyroRangeRaw)
+        // W bezruchu długość wektora przyspieszenia to 1 g w skali ±4 g (8192 LSB/g).
+        val magnitudeG = sqrt(sample.accelX.toFloat() * sample.accelX + sample.accelY.toFloat() * sample.accelY + sample.accelZ.toFloat() * sample.accelZ) / 8192f
+        assertEquals(1f, magnitudeG, 0.02f)
+    }
+
+    @Test
+    fun `zyroskop jest spojny z obrotem wektora grawitacji`() {
+        val profile = SimulationProfile.SYMMETRIC.copy(noiseMs2 = 0f, amplitudeVariationPercent = 0)
+        val generator = SimulatedMotionGenerator(profile, SimulatedSide.LEFT, 1)
+        val stepUs = 10_000L
+        val repStartUs = profile.leadInMs * 1_000L
+        val topUs = repStartUs + profile.repDurationMs * 1_000L / 2
+
+        // 1) Kąt odczytany z akcelerometru = kąt „prawdziwy” (przechylenie + obrót z ruchu) w każdej chwili.
+        var t = repStartUs
+        while (t <= repStartUs + profile.repDurationMs * 1_000L) {
+            val raw = generator.sampleAt(t)
+            val fromAccel = Math.toDegrees(atan2(raw.accelY.toDouble(), raw.accelZ.toDouble()))
+            assertEquals("t=$t", generator.tiltDegreesAt(generator.momentAt(t)), fromAccel, 0.2)
+            t += stepUs
+        }
+
+        // 2) Scałkowany żyroskop od dołu do góry = obrót z ruchu na górze (żyroskop to pochodna kąta).
+        var integratedDeg = 0.0
+        t = repStartUs
+        while (t < topUs) {
+            integratedDeg += generator.sampleAt(t).gyroX / SimulatedMotionGenerator.GYRO_LSB_PER_DPS * (stepUs / 1_000_000.0)
+            t += stepUs
+        }
+        val expectedDeg = generator.momentAt(topUs).rotationDeg.toDouble()
+        assertTrue("obrót na górze: $expectedDeg°", expectedDeg > 5.0)
+        assertEquals(expectedDeg, integratedDeg, 0.5)
+    }
+
+    @Test
+    fun `prawda symulacji jest spojna - przemieszczenie to calka predkosci`() {
+        val profile = SimulationProfile.SYMMETRIC.copy(amplitudeVariationPercent = 0)
+        val generator = SimulatedMotionGenerator(profile, SimulatedSide.RIGHT, 1)
+        val repStartUs = profile.leadInMs * 1_000L
+        val repEndUs = repStartUs + profile.repDurationMs * 1_000L
+        val stepUs = 1_000L
+        var displacement = 0.0
+        var maxDisplacement = 0.0
+        var t = repStartUs
+        while (t < repEndUs) {
+            displacement += generator.momentAt(t).velocityMs * (stepUs / 1_000_000.0)
+            maxDisplacement = maxOf(maxDisplacement, displacement)
+            t += stepUs
+        }
+        val topTruth = generator.momentAt(repStartUs + profile.repDurationMs * 1_000L / 2).displacementM.toDouble()
+        assertEquals(topTruth, maxDisplacement, 0.01)
+        assertEquals(0.0, displacement, 0.01) // powtórzenie kończy się tam, gdzie się zaczęło
+    }
+
+    @Test
+    fun `zaplanowane zerwanie polaczenia - modul nieosiagalny, potem znow mozna sie polaczyc`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val hub = SimulatedGimuHub(
+            scope,
+            isEnabled = true,
+            nowMicros = { System.nanoTime() / 1_000 },
+            connectDelayMs = 50,
+            serviceDiscoveryDelayMs = 10,
+        )
+        // Szybki przebieg: 2. powtórzenie zaczyna się ok. 350 ms po starcie nadawania, następna seria dopiero po ~4 s.
+        hub.setProfile(
+            SimulationProfile(
+                name = "test zerwania",
+                leadInMs = 100,
+                repDurationMs = 200,
+                restBetweenRepsMs = 50,
+                repsPerSet = 4,
+                pauseBetweenSetsMs = 3_000,
+                connectionDrop = ConnectionDrop(duringRep = 2, unreachableForMs = 1_000),
+            ),
+        )
+        val id = hub.addDevice()!!
+        fun state() = hub.connectionStatesFlow.replayCache.last()[id]
+
+        hub.connect(id)
+        delay(800)
+        assertEquals("zerwanie w 2. powtórzeniu", DeviceConnectionState.DEVICE_STATE_DISCONNECTED, state())
+
+        hub.connect(id) // moduł jeszcze „poza zasięgiem” – próba się nie uda
+        delay(200)
+        assertEquals("nieosiągalny", DeviceConnectionState.DEVICE_STATE_DISCONNECTED, state())
+
+        delay(600) // okres nieosiągalności minął
+        hub.connect(id)
+        delay(400)
+        assertEquals("po okresie nieosiągalności łączy się ponownie", DeviceConnectionState.DEVICE_STATE_CONNECTED, state())
+
         scope.cancel()
     }
 

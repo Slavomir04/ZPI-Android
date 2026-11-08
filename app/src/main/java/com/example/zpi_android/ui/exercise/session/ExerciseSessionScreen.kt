@@ -181,7 +181,11 @@ fun ExerciseSessionScreen(
 
                 when (state.phase) {
                     SessionPhase.READY -> ReadyContent(state, onStartSet = { onAction(ExerciseSessionAction.StartSet) })
-                    SessionPhase.IN_SET -> LiveContent(state, onEndSet = { onAction(ExerciseSessionAction.EndSet) })
+                    SessionPhase.IN_SET -> LiveContent(
+                        state,
+                        onEndSet = { onAction(ExerciseSessionAction.EndSet) },
+                        onKeepWaiting = { onAction(ExerciseSessionAction.KeepWaitingForSensor) },
+                    )
                     SessionPhase.SET_SUMMARY -> SetSummaryPhaseContent(state, onAction)
                     else -> Unit
                 }
@@ -304,17 +308,21 @@ private fun shortDeviceId(id: String): String =
 
 /** Ten sam akcent co na ekranie urządzeń – symulacja ma się wyraźnie odróżniać od pomiaru. */
 private val SimulationAccent = Color(0xFFFBBF24)
+/** Przerwa w połączeniu, gdy pomiar trwa z pozostałego modułu. */
+private val ConnectionWarning = Color(0xFFFBBF24)
+/** Połączenie przywrócone (ta sama zieleń co „połączony” na ekranie urządzeń). */
+private val ConnectionRestored = Color(0xFF34D399)
 
 // ---------------------------------------------------------------------------------------------
 // Etap IN_SET – podgląd na żywo; widoczne kafelki zależą od ustawień szablonu
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-private fun LiveContent(state: ExerciseSessionUiState, onEndSet: () -> Unit) {
+private fun LiveContent(state: ExerciseSessionUiState, onEndSet: () -> Unit, onKeepWaiting: () -> Unit) {
     val live = state.live
     val settings = state.settings
 
-    if (!live.sensorsConnected) ConnectionLostBanner()
+    ConnectionBanner(live.connection, onKeepWaiting = onKeepWaiting, onEndSet = onEndSet)
     if (state.usesSimulatedDevices) {
         Text("TRYB TESTOWY · dane symulowane", color = SimulationAccent, fontSize = 11.sp, fontWeight = FontWeight.Black)
     }
@@ -438,17 +446,71 @@ private fun BlinkingText(text: String, color: Color, fontSize: TextUnit) {
     )
 }
 
+/**
+ * Stan połączenia w trakcie serii (patrz ConnectionWatchdog):
+ * - ponowne łączenie z odliczaniem (zegar serii biegnie dalej),
+ * - pomiar trwa z pozostałych modułów (np. symetria z jednym modułem),
+ * - po upływie okna, gdy nic nie mierzy – wybór: czekać dalej / zakończyć serię,
+ * - krótkie potwierdzenie powrotu połączenia.
+ */
 @Composable
-private fun ConnectionLostBanner() {
-    AppPanel(borderColor = Red400, contentSpacing = 4.dp) {
-        Text("Utracono połączenie z czujnikiem", color = Red400, fontWeight = FontWeight.Bold)
-        Text(
-            "Pomiary z tego fragmentu serii mogą być niepełne. Sprawdź moduł i jego zasięg.",
-            color = Slate400,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-        )
+private fun ConnectionBanner(connection: LiveConnectionUi, onKeepWaiting: () -> Unit, onEndSet: () -> Unit) {
+    if (connection.lostDevices.isEmpty()) {
+        if (connection.justRestored) {
+            AppPanel(borderColor = ConnectionRestored.copy(alpha = 0.7f), contentSpacing = 4.dp) {
+                Text("Połączenie przywrócone", color = ConnectionRestored, fontWeight = FontWeight.Bold)
+                Text("Pomiar trwa dalej.", color = Slate400, fontSize = 12.sp)
+            }
+        }
+        return
     }
+    val names = connection.lostDevices.joinToString { it.label }
+    AppPanel(borderColor = if (connection.measuringContinues) ConnectionWarning else Red400, contentSpacing = 6.dp) {
+        when {
+            connection.awaitingDecision -> {
+                Text("Moduł nie wrócił", color = Red400, fontWeight = FontWeight.Bold)
+                Text(
+                    "Brak połączenia: $names. Seria nie jest mierzona. Możesz poczekać dłużej albo zakończyć serię – " +
+                        "zapisze się to, co zmierzono do tej pory.",
+                    color = Slate400,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onKeepWaiting, modifier = Modifier.weight(1f)) { Text("Czekaj dalej", color = Slate200) }
+                    Button(onClick = onEndSet, modifier = Modifier.weight(1f)) { Text("Zakończ serię", fontWeight = FontWeight.Bold) }
+                }
+            }
+            connection.measuringContinues -> {
+                Text("Utracono połączenie: $names", color = ConnectionWarning, fontWeight = FontWeight.Bold)
+                Text(
+                    buildString {
+                        append("Pomiar trwa z pozostałego modułu")
+                        if (connection.symmetryPaused) append(", symetria wstrzymana do powrotu obu stron")
+                        append(". ")
+                        append(reconnectText(connection.lostDevices))
+                    },
+                    color = Slate400,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+            else -> {
+                Text("Utracono połączenie: $names", color = Red400, fontWeight = FontWeight.Bold)
+                Text(
+                    "Seria trwa, ale bez pomiaru. ${reconnectText(connection.lostDevices)}",
+                    color = Slate400,
+                    fontSize = 12.sp,
+                    lineHeight = 16.sp,
+                )
+            }
+        }
+    }
+}
+
+private fun reconnectText(lost: List<LostDeviceUi>): String {
+    val waiting = lost.filterNot { it.gaveUp }
+    return if (waiting.isEmpty()) "Próbuję połączyć ponownie w tle." else "Łączę ponownie… ${waiting.maxOf { it.remainingSeconds }} s"
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -586,7 +648,11 @@ private fun SymmetryLevel(live: LiveSetUiState) {
             )
         }
         Text(
-            last?.let { repSymmetryText(it.symmetryPercent, it.dominantSide) + " · powt. ${it.repNumber}" } ?: "Czekam na pierwsze zakończone powtórzenie…",
+            when {
+                live.connection.symmetryPaused -> "Symetria wstrzymana – brak danych z jednej strony"
+                last != null -> repSymmetryText(last.symmetryPercent, last.dominantSide) + " · powt. ${last.repNumber}"
+                else -> "Czekam na pierwsze zakończone powtórzenie…"
+            },
             color = if (last == null) Slate500 else Slate200,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,

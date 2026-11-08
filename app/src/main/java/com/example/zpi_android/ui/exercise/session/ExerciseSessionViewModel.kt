@@ -11,6 +11,7 @@ import com.example.zpi_android.data.exercise.RecentExerciseResults
 import com.example.zpi_android.data.simulation.isSimulatedDeviceId
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ConnectionGapRecord
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
@@ -23,6 +24,7 @@ import com.example.zpi_android.domain.exercise.SampleRange
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.SideAssignment
+import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.SymmetryRecord
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TraceRecord
@@ -95,8 +97,8 @@ data class LiveSetUiState(
     val isPauseOverThreshold: Boolean = false,
     /** Najdłuższa pauza w serii (ms). */
     val longestPauseMs: Long = 0,
-    /** `false`, gdy któryś z używanych w serii modułów utracił połączenie. */
-    val sensorsConnected: Boolean = true,
+    /** Stan połączenia z modułami serii: przerwy, odliczanie, czy pomiar trwa z pozostałych modułów. */
+    val connection: LiveConnectionUi = LiveConnectionUi(),
     // --- tryb symetrii ---
     /** Przyspieszenie lewego / prawego modułu (m/s², bez grawitacji) – słupki. */
     val leftAcceleration: Float = 0f,
@@ -110,7 +112,35 @@ data class LiveSetUiState(
     val lastRepSymmetry: RepSymmetry? = null,
     /** Czy wynik symetrii pochodzi z modułu testowego. */
     val symmetryIsTest: Boolean = false,
-)
+) {
+    /** `false`, gdy któryś z używanych w serii modułów nie jest teraz połączony. */
+    val sensorsConnected: Boolean get() = connection.lostDevices.isEmpty()
+}
+
+/**
+ * Moduł, z którym seria straciła połączenie.
+ *
+ * @property deviceId identyfikator modułu
+ * @property label opis dla użytkownika („lewy moduł”, „moduł pomiarowy”…)
+ * @property remainingSeconds ile sekund zostało z okna oczekiwania (0 po jego upływie)
+ * @property gaveUp czy okno oczekiwania minęło
+ */
+data class LostDeviceUi(val deviceId: String, val label: String, val remainingSeconds: Int, val gaveUp: Boolean)
+
+/** Połączenie z modułami w trwającej serii – patrz [ConnectionWatchdog]. */
+data class LiveConnectionUi(
+    /** Moduły bez połączenia (w trakcie ponownego łączenia albo po upływie okna). */
+    val lostDevices: List<LostDeviceUi> = emptyList(),
+    /** Czy pomiar trwa – przynajmniej jeden moduł serii jest połączony. */
+    val measuringContinues: Boolean = true,
+    /** Tryb symetrii: wynik symetrii wstrzymany, bo brakuje jednej strony. */
+    val symmetryPaused: Boolean = false,
+    /** Połączenie właśnie wróciło – krótki komunikat potwierdzenia. */
+    val justRestored: Boolean = false,
+) {
+    /** Żaden moduł nie mierzy i okno oczekiwania minęło – użytkownik decyduje: czekać dalej czy zakończyć serię. */
+    val awaitingDecision: Boolean get() = !measuringContinues && lostDevices.isNotEmpty() && lostDevices.all { it.gaveUp }
+}
 
 /** Stan ekranu treningu. */
 data class ExerciseSessionUiState(
@@ -132,6 +162,8 @@ data class ExerciseSessionUiState(
     val missingDeviceNames: List<String> = emptyList(),
     /** Przypisanie modułów do stron (ćwiczenie z symetrią, ustalone na ekranie przygotowania). */
     val sideAssignment: SideAssignment? = null,
+    /** Moduł pomiarowy w ćwiczeniu bez symetrii (wybrany na ekranie przygotowania); `null` = dowolny połączony. */
+    val measuringDeviceId: String? = null,
     /** Komunikat dla użytkownika (np. błąd zapisu) – zamykany przyciskiem. */
     val message: String? = null,
     /** Czy trwa zapis ćwiczenia. */
@@ -151,9 +183,10 @@ data class ExerciseSessionUiState(
     val currentPlan: SetStep? get() = plan?.sets?.getOrNull(currentSetIndex)
     /** Mierzone parametry z szablonu. */
     val settings: TrackingSettingsStep get() = plan?.settings ?: TrackingSettingsStep()
-    /** Z symetrią potrzebne są oba przypisane moduły, bez niej – dowolny połączony. */
+    /** Z symetrią potrzebne są oba przypisane moduły, bez niej – wybrany moduł pomiarowy (albo dowolny połączony). */
     val canStartSet: Boolean
         get() = sideAssignment?.let { it.leftDeviceId in connectedDeviceIds && it.rightDeviceId in connectedDeviceIds }
+            ?: measuringDeviceId?.let { it in connectedDeviceIds }
             ?: connectedDeviceIds.isNotEmpty()
     /** Czy którykolwiek połączony moduł jest symulowany – ekran pokazuje wtedy oznaczenie trybu testowego. */
     val usesSimulatedDevices: Boolean get() = connectedDeviceIds.any(::isSimulatedDeviceId)
@@ -187,6 +220,8 @@ sealed interface ExerciseSessionAction {
     data class CorrectSet(val setNumber: Int, val reps: Int?, val weightKg: Double?) : ExerciseSessionAction
     /** Potwierdzenie, że ekran przeszedł do podsumowania. */
     data object FinishedHandled : ExerciseSessionAction
+    /** „Czekaj dalej” po upływie okna oczekiwania na moduł – nowe okno [ConnectionWatchdog.DEFAULT_GRACE_MS]. */
+    data object KeepWaitingForSensor : ExerciseSessionAction
 }
 
 /**
@@ -227,7 +262,10 @@ class ExerciseSessionViewModel @Inject constructor(
         SideAssignment(leftDeviceId = left, rightDeviceId = right, method = parsedMethod)
     }
 
-    private val _uiState = MutableStateFlow(ExerciseSessionUiState(sideAssignment = sideAssignment))
+    /** Moduł pomiarowy z argumentów trasy (ćwiczenie bez symetrii, gdy połączonych było kilka). */
+    private val measuringDeviceId: String? = savedStateHandle.get<String>(NavArgs.MEASURING_DEVICE)?.takeIf { sideAssignment == null }
+
+    private val _uiState = MutableStateFlow(ExerciseSessionUiState(sideAssignment = sideAssignment, measuringDeviceId = measuringDeviceId))
     /** Stan ekranu treningu. */
     val uiState: StateFlow<ExerciseSessionUiState> = _uiState.asStateFlow()
 
@@ -271,6 +309,21 @@ class ExerciseSessionViewModel @Inject constructor(
     /** Ostatni znany stan połączeń (pusty, dopóki BLE niczego nie zgłosi). */
     private var lastConnectionStates: Map<String, DeviceConnectionState> = emptyMap()
 
+    /** Ponowne łączenie z modułami serii (okno 10 s, zegar serii biegnie dalej). */
+    private val watchdog = ConnectionWatchdog(
+        nowMs = SystemClock::elapsedRealtime,
+        connect = { deviceId -> bleSensorManager.connect(deviceId) },
+    )
+    /** Do kiedy (elapsedRealtime) pokazywać „Połączenie przywrócone”. */
+    private var restoredUntilMs = 0L
+
+    // Symetria przy przerwie w połączeniu: wyniki sprzed przerwy zostają, moduł startuje od nowa po powrocie
+    // (inaczej parowałby n-te powtórzenie lewej strony z n-tym prawej mimo powtórzeń „zgubionych” w przerwie).
+    private var symmetryJob: Job? = null
+    private var symmetryPaused = false
+    private var symmetryRepsBeforeRestart: List<RepSymmetry> = emptyList()
+    private var symmetryRepOffset = 0
+
     init {
         viewModelScope.launch {
             val template = templateId?.let { id ->
@@ -296,7 +349,9 @@ class ExerciseSessionViewModel @Inject constructor(
             bleSensorManager.connectionStatesFlow.collect { states ->
                 val snapshot = states.toMap()
                 lastConnectionStates = snapshot
+                val outagesChanged = watchdog.onStates(snapshot)
                 _uiState.update { it.withDevices(snapshot) }
+                if (_uiState.value.phase == SessionPhase.IN_SET) refreshConnection(restored = outagesChanged && watchdog.activeOutages.size < lostCount())
             }
         }
     }
@@ -311,25 +366,120 @@ class ExerciseSessionViewModel @Inject constructor(
             ExerciseSessionAction.DismissMessage -> _uiState.update { it.copy(message = null) }
             is ExerciseSessionAction.CorrectSet -> correctSet(action)
             ExerciseSessionAction.FinishedHandled -> _uiState.update { it.copy(finishedExerciseId = null) }
+            ExerciseSessionAction.KeepWaitingForSensor -> {
+                watchdog.extendGrace()
+                refreshConnection()
+            }
         }
     }
 
-    /** Uzupełnia stan o informacje z IBleSensorManager: kto jest połączony, czego brakuje, czy seria nie straciła czujnika. */
+    /** Uzupełnia stan o informacje z IBleSensorManager: kto jest połączony i czego brakuje. */
     private fun ExerciseSessionUiState.withDevices(states: Map<String, DeviceConnectionState>): ExerciseSessionUiState {
         val connected = states.filterValues { it == DeviceConnectionState.DEVICE_STATE_CONNECTED }.keys
         val missing = template?.requiredDevices.orEmpty().filter { it.id !in connected }.map { it.name }
-        val liveConnected = if (phase == SessionPhase.IN_SET) activeRoutes.all { it in connected } else true
-        return copy(connectedDeviceIds = connected, missingDeviceNames = missing, live = live.copy(sensorsConnected = liveConnected))
+        return copy(connectedDeviceIds = connected, missingDeviceNames = missing)
+    }
+
+    /** Liczba modułów bez połączenia pokazywana teraz w UI (do wykrycia, że któryś wrócił). */
+    private fun lostCount(): Int = _uiState.value.live.connection.lostDevices.size
+
+    /**
+     * Przekłada stan [watchdog] na UI i – w trybie symetrii – wstrzymuje / wznawia wynik symetrii.
+     *
+     * @param restored czy właśnie wrócił któryś moduł (krótki komunikat „Połączenie przywrócone”)
+     */
+    private fun refreshConnection(restored: Boolean = false) {
+        val state = _uiState.value
+        if (state.phase != SessionPhase.IN_SET) return
+        val now = SystemClock.elapsedRealtime()
+        if (restored) restoredUntilMs = now + RESTORED_MESSAGE_MS
+        val sides = state.sideAssignment?.takeIf { state.settings.symmetryTracking }
+        val lost = watchdog.activeOutages.map { outage ->
+            LostDeviceUi(
+                deviceId = outage.deviceId,
+                label = deviceLabel(outage.deviceId, sides),
+                remainingSeconds = ((outage.remainingMs(now) + 999) / 1_000).toInt(),
+                gaveUp = outage.gaveUp(now),
+            )
+        }
+
+        if (sides != null) {
+            val sideMissing = lost.any { it.deviceId == sides.leftDeviceId || it.deviceId == sides.rightDeviceId }
+            if (sideMissing && !symmetryPaused) pauseSymmetry()
+            if (!sideMissing && symmetryPaused) resumeSymmetry(sides)
+        }
+
+        _uiState.update {
+            it.copy(
+                live = it.live.copy(
+                    connection = LiveConnectionUi(
+                        lostDevices = lost,
+                        measuringContinues = watchdog.anyWatchedConnected,
+                        symmetryPaused = symmetryPaused,
+                        justRestored = lost.isEmpty() && now < restoredUntilMs,
+                    ),
+                    lastRepSymmetry = if (symmetryPaused) null else it.live.lastRepSymmetry,
+                    // Bez żadnego modułu nie ma bieżącej wartości – nie trzymamy na wskaźniku ostatniego odczytu.
+                    dynamics = if (watchdog.anyWatchedConnected) it.live.dynamics else 0f,
+                    isMoving = if (watchdog.anyWatchedConnected) it.live.isMoving else false,
+                ),
+            )
+        }
+    }
+
+    private fun deviceLabel(deviceId: String, sides: SideAssignment?): String = when (sides?.sideOf(deviceId)) {
+        BodySide.LEFT -> "lewy moduł"
+        BodySide.RIGHT -> "prawy moduł"
+        null -> if (activeRoutes.size <= 1) "moduł pomiarowy" else "moduł ${shortId(deviceId)}"
+    }
+
+    private fun shortId(id: String): String = if (isSimulatedDeviceId(id)) id else id.split(':').takeLast(2).joinToString(":", prefix = "…")
+
+    /** Brakuje jednej strony: zachowujemy dotychczasowe wyniki symetrii i przestajemy zbierać nowe. */
+    private fun pauseSymmetry() {
+        symmetryPaused = true
+        symmetryJob?.cancel()
+        symmetryJob = null
+        symmetryRepsBeforeRestart = symmetryState?.reps.orEmpty()
+    }
+
+    /**
+     * Obie strony znów połączone: moduł symetrii startuje od zera (świeże parowanie stron),
+     * a jego powtórzenia numerujemy dalej – od liczby powtórzeń wykrytych do tej chwili.
+     */
+    private fun resumeSymmetry(sides: SideAssignment) {
+        symmetryPaused = false
+        val lastNumber = symmetryRepsBeforeRestart.maxOfOrNull { it.repNumber } ?: 0
+        symmetryRepOffset = maxOf(repsState?.count ?: 0, lastNumber)
+        startSymmetryModule(sides, activeRoutes)
+    }
+
+    /** Rejestruje (albo podmienia) moduł symetrii i zbiera jego wyniki, doklejając je do wyników sprzed przerwy. */
+    private fun startSymmetryModule(sides: SideAssignment, routes: Set<String>) {
+        symmetryJob?.cancel()
+        symmetryJob = viewModelScope.launch {
+            val flow = moduleService.registerModule({ symmetryModules.create(sides) }, routes, moduleSymmetry, SymmetryState::class)
+            flow.filterNotNull().collect { symmetry ->
+                val renumbered = symmetry.reps.map { it.copy(repNumber = it.repNumber + symmetryRepOffset) }
+                val combined = symmetry.copy(reps = symmetryRepsBeforeRestart + renumbered)
+                symmetryState = combined
+                _uiState.update { it.copy(live = it.live.copy(lastRepSymmetry = combined.lastRep, symmetryIsTest = combined.isTestResult)) }
+            }
+        }
     }
 
     /**
      * Moduły, z których liczymy serię:
      * - z symetrią: dokładnie lewy i prawy z przypisania,
-     * - bez: wymagane przez szablon (jeśli są połączone), w przeciwnym razie wszystkie połączone.
+     * - bez, z wybranym modułem pomiarowym: tylko on,
+     * - bez wyboru: wymagane przez szablon (jeśli są połączone), w przeciwnym razie wszystkie połączone.
      */
     private fun resolveRoutes(state: ExerciseSessionUiState): Set<String> {
         state.sideAssignment?.takeIf { state.settings.symmetryTracking }?.let { sides ->
             return setOf(sides.leftDeviceId, sides.rightDeviceId) intersect state.connectedDeviceIds
+        }
+        state.measuringDeviceId?.let { measuring ->
+            return setOf(measuring) intersect state.connectedDeviceIds
         }
         val required = state.template?.requiredDevices.orEmpty().map { it.id }.toSet()
         val requiredConnected = state.connectedDeviceIds intersect required
@@ -347,6 +497,8 @@ class ExerciseSessionViewModel @Inject constructor(
                 it.copy(
                     message = if (state.isSymmetryMode) {
                         "Połącz oba przypisane moduły (lewy i prawy), aby rozpocząć serię."
+                    } else if (state.measuringDeviceId != null) {
+                        "Wybrany moduł pomiarowy nie jest połączony. Połącz go ponownie, aby rozpocząć serię."
                     } else {
                         "Brak połączonych modułów pomiarowych. Połącz czujnik w zakładce „Czujniki”."
                     },
@@ -368,6 +520,11 @@ class ExerciseSessionViewModel @Inject constructor(
         pauseState = null
         sideState = null
         symmetryState = null
+        symmetryPaused = false
+        symmetryRepsBeforeRestart = emptyList()
+        symmetryRepOffset = 0
+        restoredUntilMs = 0L
+        watchdog.watch(routes, lastConnectionStates)
         setSamplesFrom = recordedSamples.size
         _uiState.update { it.copy(phase = SessionPhase.IN_SET, live = LiveSetUiState(), message = null) }
 
@@ -389,7 +546,8 @@ class ExerciseSessionViewModel @Inject constructor(
                 moduleService.registerModule({ PauseModule() }, routes, modulePause, PauseState::class)
             } else null
             val sidesFlow = sides?.let { moduleService.registerModule({ SideDynamicsModule(it) }, routes, moduleSides, SideDynamicsState::class) }
-            val symmetryFlow = sides?.let { moduleService.registerModule({ symmetryModules.create(it) }, routes, moduleSymmetry, SymmetryState::class) }
+            // Moduł symetrii żyje we własnym zadaniu – przy przerwie w połączeniu jest zatrzymywany i uruchamiany od nowa.
+            sides?.let { startSymmetryModule(it, routes) }
 
             // 2. Zbieranie stanów modułów → UiState (i zapamiętanie do wyniku serii).
             repsFlow?.let { flow ->
@@ -428,22 +586,22 @@ class ExerciseSessionViewModel @Inject constructor(
                     }
                 }
             }
-            symmetryFlow?.let { flow ->
-                launch {
-                    flow.filterNotNull().collect { symmetry ->
-                        symmetryState = symmetry
-                        _uiState.update { it.copy(live = it.live.copy(lastRepSymmetry = symmetry.lastRep, symmetryIsTest = symmetry.isTestResult)) }
-                    }
-                }
-            }
 
             // 3. Nagrywanie surowych próbek serii do zapisu w ExerciseData.
             launch { bleSensorManager.imuDataFlow.filter { it.deviceId in routes }.collect { recordedSamples += it } }
 
-            // 4. Zegar serii.
+            // 4. Zegar serii (biegnie także w czasie przerwy w połączeniu) i ponawianie połączeń.
             launch {
+                var lastConnectionRefreshMs = 0L
                 while (isActive) {
-                    _uiState.update { it.copy(live = it.live.copy(setElapsedMs = SystemClock.elapsedRealtime() - setStartedAtMs)) }
+                    val now = SystemClock.elapsedRealtime()
+                    _uiState.update { it.copy(live = it.live.copy(setElapsedMs = now - setStartedAtMs)) }
+                    val restoredMessageExpired = restoredUntilMs != 0L && now >= restoredUntilMs
+                    if (now - lastConnectionRefreshMs >= CONNECTION_TICK_MS || restoredMessageExpired) {
+                        lastConnectionRefreshMs = now
+                        if (restoredMessageExpired) restoredUntilMs = 0L
+                        if (watchdog.tick() || restoredMessageExpired) refreshConnection()
+                    }
                     delay(CLOCK_TICK_MS)
                 }
             }
@@ -480,9 +638,11 @@ class ExerciseSessionViewModel @Inject constructor(
 
         setJob?.cancel()
         setJob = null
+        symmetryJob?.cancel()
+        symmetryJob = null
         cleanupJob = viewModelScope.launch { deregisterModules() }
 
-        val record = buildSetRecord(state)
+        val record = buildSetRecord(state, watchdog.finish())
         result = result?.copy(sets = result?.sets.orEmpty() + record)
         val nextIndex = state.currentSetIndex + 1
         _uiState.update {
@@ -490,14 +650,14 @@ class ExerciseSessionViewModel @Inject constructor(
                 results = it.results + record,
                 currentSetIndex = nextIndex,
                 phase = SessionPhase.SET_SUMMARY,
-                live = it.live.copy(sensorsConnected = true),
+                live = it.live.copy(connection = LiveConnectionUi()),
             )
         }
         persistProgress()
     }
 
-    /** Składa wynik serii z ostatnich stanów modułów i nagranych próbek tej serii. */
-    private fun buildSetRecord(state: ExerciseSessionUiState): SetRecord {
+    /** Składa wynik serii z ostatnich stanów modułów, nagranych próbek tej serii i przerw w połączeniu [gaps]. */
+    private fun buildSetRecord(state: ExerciseSessionUiState, gaps: List<ConnectionGapRecord>): SetRecord {
         val settings = state.settings
         val analyses = settings.requiredAnalyses
         val plan = state.currentPlan ?: SetStep()
@@ -535,6 +695,7 @@ class ExerciseSessionViewModel @Inject constructor(
             } ?: if (sides != null) SymmetryRecord(algorithmVersion = "brak", isTestResult = true, reps = emptyList()) else null,
             trace = trace,
             sampleRange = setSamples.takeIf { it.isNotEmpty() }?.let { SampleRange(it.first().receptionTimestampUs, it.last().receptionTimestampUs) },
+            connectionGaps = gaps,
         )
     }
 
@@ -561,6 +722,7 @@ class ExerciseSessionViewModel @Inject constructor(
         val initial = ExerciseResult(
             template = TemplateSnapshot(templateId = template.id, name = template.name, settings = plan.settings, plannedSets = plan.sets),
             sideAssignment = state.sideAssignment?.takeIf { plan.settings.symmetryTracking },
+            measuringDeviceId = state.measuringDeviceId,
             simulated = state.connectedDeviceIds.any(::isSimulatedDeviceId),
             startedAtEpochMs = createdAt.toEpochMilliseconds(),
         )
@@ -685,6 +847,10 @@ class ExerciseSessionViewModel @Inject constructor(
 
     private companion object {
         const val CLOCK_TICK_MS = 200L
+        /** Co ile odświeżać odliczanie i ponawiać próby połączenia. */
+        const val CONNECTION_TICK_MS = 1_000L
+        /** Jak długo pokazywać „Połączenie przywrócone”. */
+        const val RESTORED_MESSAGE_MS = 3_000L
         const val MAX_REPS = 999
         const val MAX_WEIGHT_KG = 999.0
     }

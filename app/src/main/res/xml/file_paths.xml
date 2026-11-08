@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Katalogi udostępniane przez FileProvider. "recordings" = RawSampleRecorder.RECORDINGS_DIRECTORY. -->
+<paths>
+    <cache-path
+        name="recordings"
+        path="recordings/" />
+</paths>

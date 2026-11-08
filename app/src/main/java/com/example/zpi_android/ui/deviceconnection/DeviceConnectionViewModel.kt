@@ -3,6 +3,7 @@ package com.example.zpi_android.ui.deviceconnection
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.zpi_android.data.ble.BleScanState
 import com.example.zpi_android.data.ble.BluetoothAvailability
 import com.example.zpi_android.data.ble.CompositeSensorManager
 import com.example.zpi_android.data.ble.DeviceConnectionState
@@ -23,6 +24,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -225,6 +227,8 @@ class DeviceConnectionViewModel @Inject constructor(
         viewModelScope.launch { sensors.availableDevicesFlow.collect { onAvailable(it) } }
         viewModelScope.launch { sensors.connectionStatesFlow.collect { onStates(it) } }
         viewModelScope.launch { bluetooth.availability.collect { onBluetooth(it) } }
+        // Pomijamy stan zastany (np. błąd z poprzedniego wejścia na ekran) – reagujemy tylko na nowe zdarzenia.
+        viewModelScope.launch { sensors.scanStateFlow.drop(1).collect { onScanState(it) } }
         viewModelScope.launch { combine(simulator.devices, simulator.profile) { _, _ -> }.collect { publish() } }
         // ~200 próbek/s – liczymy poza wątkiem głównym; wynik odbieramy raz na sekundę.
         viewModelScope.launch(Dispatchers.Default) { sensors.imuDataFlow.collect { meter.record(it, now()) } }
@@ -309,6 +313,19 @@ class DeviceConnectionViewModel @Inject constructor(
             delay(SCAN_DURATION_MS)
             stopScan()
         }
+    }
+
+    /**
+     * Skaner BLE zgłosił błąd (`ScanCallback.onScanFailed`): zatrzymujemy „skanowanie” w UI i mówimy dlaczego.
+     * Bez tego ekran pokazywałby skanowanie przez [SCAN_DURATION_MS], choć system niczego nie szuka.
+     */
+    private fun onScanState(scan: BleScanState) {
+        val code = scan.errorCode ?: return
+        if (code == SCAN_FAILED_ALREADY_STARTED) return // skan i tak trwa – nic do zgłoszenia
+        scanJob?.cancel()
+        scanJob = null
+        _uiState.update { it.copy(isScanning = false) }
+        showMessage(scanErrorMessage(code), isError = true)
     }
 
     private fun stopScan() {
@@ -499,5 +516,20 @@ class DeviceConnectionViewModel @Inject constructor(
         const val CONNECT_TIMEOUT_MS = 20_000L
         private const val TICK_MS = 1_000L
         private const val DEFAULT_DEVICE_NAME = "Moduł GIMU"
+        /** `ScanCallback.SCAN_FAILED_ALREADY_STARTED`. */
+        private const val SCAN_FAILED_ALREADY_STARTED = 1
     }
+}
+
+/**
+ * Komunikat dla użytkownika dla kodu błędu skanowania BLE (`ScanCallback.SCAN_FAILED_*`).
+ * Najczęstszy w praktyce jest kod 6: Android pozwala na ok. 5 startów skanowania w 30 s.
+ */
+internal fun scanErrorMessage(errorCode: Int): String = when (errorCode) {
+    2 -> "Nie udało się uruchomić wyszukiwania (błąd rejestracji w systemie). Wyłącz i włącz Bluetooth, potem spróbuj ponownie."
+    3 -> "Wewnętrzny błąd Bluetooth podczas wyszukiwania. Spróbuj ponownie za chwilę."
+    4 -> "Ten telefon nie obsługuje wyszukiwania modułów BLE w tym trybie."
+    5 -> "Bluetooth jest zajęty przez inne aplikacje. Zamknij je albo spróbuj ponownie za chwilę."
+    6 -> "Zbyt częste wyszukiwanie – Android chwilowo je zablokował. Poczekaj ok. 30 s i spróbuj ponownie."
+    else -> "Nie udało się wyszukać modułów (kod błędu $errorCode)."
 }

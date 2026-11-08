@@ -11,6 +11,28 @@ enum class SimulatedSide(val shortLabel: String) {
 }
 
 /**
+ * Zaplanowana utrata połączenia – do testowania zachowania aplikacji, gdy moduł zniknie w trakcie serii.
+ *
+ * Moduł traci połączenie w trakcie powtórzenia nr [duringRep] (liczonego w obrębie serii symulacji, od 1),
+ * raz na każdą serię symulacji. Przez [unreachableForMs] jest „poza zasięgiem”: próby połączenia się nie udają.
+ * Potem znów da się z nim połączyć – ale tylko jeśli aplikacja sama spróbuje (jak w prawdziwym BLE).
+ *
+ * @property duringRep w trakcie którego powtórzenia serii zerwać połączenie (1..repsPerSet)
+ * @property unreachableForMs jak długo moduł jest nieosiągalny po zerwaniu
+ * @property side który moduł traci połączenie; `null` = wszystkie symulowane moduły
+ */
+data class ConnectionDrop(
+    val duringRep: Int = 3,
+    val unreachableForMs: Long = 4_000,
+    val side: SimulatedSide? = null,
+) {
+    init {
+        require(duringRep >= 1) { "duringRep liczymy od 1" }
+        require(unreachableForMs >= 0)
+    }
+}
+
+/**
  * Parametry powtarzalnego przebiegu ruchu symulowanych modułów GIMU.
  *
  * Wszystkie symulowane urządzenia korzystają z jednego profilu i jednej osi czasu, więc ich powtórzenia
@@ -48,10 +70,13 @@ data class SimulationProfile(
     val packetLossPercent: Int = 0,
     /** Ziarno losowości – ten sam profil i to samo ziarno dają identyczne próbki. */
     val seed: Long = 20_260_101L,
+    /** Zaplanowana utrata połączenia w trakcie serii; `null` = połączenie stabilne. */
+    val connectionDrop: ConnectionDrop? = null,
 ) {
     init {
         require(repDurationMs > 0 && restBetweenRepsMs >= 0 && repsPerSet > 0 && pauseBetweenSetsMs >= 0 && leadInMs >= 0)
         require(symmetryPercent in 0..100 && packetLossPercent in 0..100 && amplitudeVariationPercent in 0..100)
+        require(connectionDrop == null || connectionDrop.duringRep <= repsPerSet) { "Zerwanie musi wypaść w trakcie serii" }
     }
 
     /** Wartość symetrii, którą powinien wyliczyć moduł analizy (do testów). */
@@ -85,8 +110,19 @@ data class SimulationProfile(
         )
         /** Symetryczny ruch z utratą 10 % pakietów BLE. */
         val WEAK_SIGNAL = SimulationProfile(name = "Słaby zasięg (10 % utraconych pakietów)", packetLossPercent = 10)
+        /** Wszystkie moduły tracą połączenie w 3. powtórzeniu i są osiągalne znów po 4 s (mieści się w oknie na ponowne połączenie). */
+        val DROP_SHORT = SimulationProfile(
+            name = "Zerwanie połączenia na 4 s (3. powtórzenie)",
+            connectionDrop = ConnectionDrop(duringRep = 3, unreachableForMs = 4_000),
+        )
+        /** Prawy moduł traci połączenie w 3. powtórzeniu na 30 s – test symetrii z jednym modułem i przekroczenia czasu. */
+        val DROP_LONG_RIGHT = SimulationProfile(
+            name = "Prawy moduł znika na 30 s (3. powtórzenie)",
+            connectionDrop = ConnectionDrop(duringRep = 3, unreachableForMs = 30_000, side = SimulatedSide.RIGHT),
+        )
 
         /** Wszystkie gotowe profile w kolejności wyświetlania. */
-        val PRESETS: List<SimulationProfile> = listOf(SYMMETRIC, ASYMMETRIC_RIGHT, ASYMMETRIC_LEFT, SLOW_WITH_PAUSES, WEAK_SIGNAL)
+        val PRESETS: List<SimulationProfile> =
+            listOf(SYMMETRIC, ASYMMETRIC_RIGHT, ASYMMETRIC_LEFT, SLOW_WITH_PAUSES, WEAK_SIGNAL, DROP_SHORT, DROP_LONG_RIGHT)
     }
 }

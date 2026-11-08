@@ -28,6 +28,11 @@ data class ExerciseResult(
     val template: TemplateSnapshot,
     /** Przypisanie modułów do stron; `null` w ćwiczeniu bez symetrii. */
     val sideAssignment: SideAssignment? = null,
+    /**
+     * Moduł wybrany do pomiaru w ćwiczeniu bez symetrii (gdy połączonych było kilka);
+     * `null` w ćwiczeniu z symetrią i w wynikach zapisanych przed wprowadzeniem wyboru.
+     */
+    val measuringDeviceId: String? = null,
     /** Czy w ćwiczeniu użyto symulowanych modułów (dane testowe, nie pomiar). */
     val simulated: Boolean = false,
     /** Początek ćwiczenia (ms od epoki Unix). */
@@ -88,6 +93,8 @@ data class SetRecord(
     val trace: TraceRecord? = null,
     /** Zakres znaczników odbioru (µs) próbek tej serii w DATA.imu_samples – do późniejszej ponownej analizy. */
     val sampleRange: SampleRange? = null,
+    /** Przerwy w połączeniu z modułami w trakcie serii; pusta = połączenie bez przerw (także w starszych wynikach). */
+    val connectionGaps: List<ConnectionGapRecord> = emptyList(),
 ) {
     /** Powtórzenia do agregacji: korekta ma pierwszeństwo przed wykrytymi. */
     val effectiveReps: Int? get() = correctedReps ?: detectedReps
@@ -123,6 +130,22 @@ data class RepRecord(
     val endOffsetMs: Long,
     /** Szczytowe przyspieszenie liniowe w powtórzeniu (m/s²). */
     val peakAccelerationMs2: Float,
+)
+
+/**
+ * Przerwa w połączeniu z modułem w trakcie serii – pomiary z tego fragmentu są niepełne
+ * (bez jednego modułu albo – gdy był jedyny – bez danych).
+ */
+@Serializable
+data class ConnectionGapRecord(
+    /** Moduł, z którym utracono połączenie. */
+    val deviceId: String,
+    /** Początek przerwy (ms od początku serii). */
+    val startOffsetMs: Long,
+    /** Czas trwania przerwy (ms). */
+    val durationMs: Long,
+    /** `true` – moduł wrócił w trakcie serii; `false` – seria skończyła się bez niego. */
+    val restored: Boolean,
 )
 
 /** Wykryta pauza: początek liczony od początku serii i czas trwania (ms). */

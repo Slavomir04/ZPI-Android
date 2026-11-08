@@ -30,6 +30,8 @@ data class SideAssignment(
         SIMULATED_BUTTON,
         /** Użytkownik wskazał prawy moduł ręcznie w aplikacji. */
         MANUAL,
+        /** Użytkownik potrząsnął prawym modułem (rozpoznane z danych IMU – działa bez przycisku w firmware). */
+        SHAKE,
     }
 
     /** Strona ciała modułu; `null`, gdy moduł nie należy do przypisania. */
