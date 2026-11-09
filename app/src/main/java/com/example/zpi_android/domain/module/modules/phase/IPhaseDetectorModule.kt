@@ -4,8 +4,11 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.IModule
 import kotlin.time.Clock
 
-interface PhaseDetectorModule : IModule<ImuData, PhaseDetectorState> {
-    val thresholds: PhaseDetectorThresholds
+interface IPhaseDetectorModule : IModule<ImuData, PhaseDetectorState>{
+    /**
+     * Set reference point
+     */
+    fun calibrate()
 }
 
 enum class MovementPhase { OUTBOUND, RETURN, REST, UNKNOWN }

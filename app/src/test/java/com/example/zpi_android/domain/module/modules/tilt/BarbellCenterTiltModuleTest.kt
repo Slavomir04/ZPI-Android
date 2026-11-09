@@ -12,7 +12,7 @@ import org.junit.Test
 class BarbellCenterTiltModuleTest {
     @Test
     fun unassignedModuleHasNoReadingsAndCannotCalibrate() {
-        val module: IBarbelLCenter = BarbellCenterTiltModule()
+        val module: IBarbelLCenter = BarbellCenterTiltModule.create()
 
         assertEquals(BarbellCenterTiltState(), module.getState())
         assertEquals(BarbellCenterTiltState(), module.update(listOf(imuSample())))
@@ -92,7 +92,7 @@ class BarbellCenterTiltModuleTest {
 
     @Test
     fun calibrationUsesCurrentTiltAsZeroAndCanBeCleared() {
-        val module: IBarbelLCenter = BarbellCenterTiltModule(TiltSensorConfiguration("sensor"))
+        val module = BarbellCenterTiltModule(TiltSensorConfiguration("sensor"))
         module.update(listOf(imuSample(accelX = 1_000, accelZ = 1_000)))
 
         assertTrue(module.calibrate())

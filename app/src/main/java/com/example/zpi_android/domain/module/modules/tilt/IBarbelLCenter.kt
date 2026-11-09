@@ -7,9 +7,11 @@ interface IBarbelLCenter : IModule<ImuData, BarbellCenterTiltState> {
     /** ModuleService routes must include the assigned device. Null removes the assignment. */
     fun assignDevice(configuration: TiltSensorConfiguration?): BarbellCenterTiltState
 
+    /**
+     * Set reference point
+     */
     fun calibrate(): Boolean
 
-    fun clearCalibration(): BarbellCenterTiltState
 }
 
 data class BarbellCenterTiltState(

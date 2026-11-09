@@ -15,7 +15,7 @@ class BarbellEndsTiltModuleTest {
 
     @Test
     fun measuresEndsIndependentlyAndComputesRightMinusLeft() {
-        val module: IBarbelEndsTilt = BarbellEndsTiltModule(left, right)
+        val module: IBarbelEndsTilt = BarbellEndsTiltModule.create(left.deviceId, right.deviceId)
         assertEquals(BarbellEndsTiltState(
             left = TiltSensorState(configuration = left),
             right = TiltSensorState(configuration = right),
@@ -81,7 +81,7 @@ class BarbellEndsTiltModuleTest {
 
     @Test
     fun calibratesAndClearsCalibrationForSelectedSideOnly() {
-        val module: IBarbelEndsTilt = BarbellEndsTiltModule(left, right)
+        val module = BarbellEndsTiltModule(left, right)
         module.update(listOf(
             imuSample("left", accelX = -1_000, accelZ = 1_000),
             imuSample("right", accelX = 1_000, accelZ = 1_000),
@@ -145,7 +145,7 @@ class BarbellEndsTiltModuleTest {
     @Test
     fun swappingKeepsCalibrationMountingConfigurationAndReadingsWithDevice() {
         val invertedRight = right.copy(longitudinalAxis = ImuAxis.Y, invertDirection = true)
-        val module: IBarbelEndsTilt = BarbellEndsTiltModule(left, invertedRight)
+        val module = BarbellEndsTiltModule(left, invertedRight)
         module.update(listOf(
             imuSample("left", accelX = -1_000, accelZ = 1_000),
             imuSample("right", accelY = 1_000, accelZ = 1_000),
