@@ -82,12 +82,14 @@ import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.exercise.describe
 import com.example.zpi_android.ui.exercise.formatAcceleration
+import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatSeconds
 import com.example.zpi_android.ui.exercise.labels
 import com.example.zpi_android.ui.exercise.setsCountLabel
 import com.example.zpi_android.ui.theme.*
+import kotlin.math.abs
 import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 
@@ -336,27 +338,11 @@ private fun LiveContent(state: ExerciseSessionUiState, onEndSet: () -> Unit, onK
         Text("Brak przypisania stron – pomiar symetrii w tej serii jest wyłączony.", color = Red400, fontSize = 12.sp)
     }
 
+    // Prędkość pionowa sztangi – główny wskaźnik (także w trybie symetrii, nad panelem stron).
+    if (settings.movementDynamics) VelocityPanel(live)
     if (state.isSymmetryMode) {
-        // Tryb symetrii: słupki „Lewe / Prawe” zastępują speedometer (pokazują tę samą wielkość – dynamikę – osobno dla stron).
+        // Tryb symetrii: słupki „Lewe / Prawe” (przyspieszenie osobno dla stron) i poziomica.
         SymmetryLivePanel(live)
-    } else if (settings.movementDynamics) {
-        AppPanel {
-            PanelTitle("Dynamika ruchu", "Bieżące przyspieszenie ruchu")
-            SpeedGauge(
-                value = live.dynamics,
-                maxValue = DYNAMICS_SCALE_MAX,
-                unit = "m/s²",
-                peakValue = live.peakDynamics,
-                valueFormatter = ::formatAcceleration,
-                modifier = Modifier.fillMaxWidth(0.9f).align(Alignment.CenterHorizontally),
-            )
-            Text(
-                "Maks. w serii: ${formatAcceleration(live.peakDynamics)} m/s²",
-                color = Slate400,
-                fontSize = 12.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
-        }
     }
 
     if (settings.repCounting || settings.pauseTracking) {
@@ -445,6 +431,56 @@ private fun BlinkingText(text: String, color: Color, fontSize: TextUnit) {
         maxLines = 1,
     )
 }
+
+/**
+ * Prędkość pionowa na żywo: wskaźnik pokazuje wartość bezwzględną, a strzałka kierunek.
+ * Na starcie serii (i po przerwie) moduł kalibruje się w bezruchu – wtedy prosimy o nieruchome trzymanie.
+ */
+@Composable
+private fun VelocityPanel(live: LiveSetUiState) {
+    AppPanel {
+        PanelTitle("Prędkość", "Prędkość pionowa sztangi")
+        when (live.velocityStatus) {
+            VelocityStatusUi.CALIBRATING -> Text(
+                "Trzymaj sztangę nieruchomo – kalibracja czujnika…",
+                color = ConnectionWarning,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            VelocityStatusUi.UNRELIABLE -> Text(
+                "Pomiar prędkości niepewny – zatrzymaj sztangę na chwilę, aby go wznowić.",
+                color = Red400,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            VelocityStatusUi.MEASURING -> Unit
+        }
+        SpeedGauge(
+            value = abs(live.velocity),
+            maxValue = VELOCITY_SCALE_MAX,
+            unit = "m/s",
+            peakValue = live.peakVelocity,
+            valueFormatter = ::formatVelocity,
+            modifier = Modifier.fillMaxWidth(0.9f).align(Alignment.CenterHorizontally),
+        )
+        val direction = when {
+            live.velocityStatus != VelocityStatusUi.MEASURING || abs(live.velocity) < DIRECTION_MIN_VELOCITY -> "—"
+            live.velocity > 0f -> "↑ w górę"
+            else -> "↓ w dół"
+        }
+        Text(
+            "$direction · maks. w serii: ${formatVelocity(live.peakVelocity)} m/s",
+            color = Slate400,
+            fontSize = 12.sp,
+            modifier = Modifier.align(Alignment.CenterHorizontally),
+        )
+    }
+}
+
+/** Skala wskaźnika prędkości – martwy ciąg i przysiad rzadko przekraczają 1,5 m/s. */
+private const val VELOCITY_SCALE_MAX = 2f
+/** Poniżej tej prędkości nie pokazujemy kierunku (szum, bezruch). */
+private const val DIRECTION_MIN_VELOCITY = 0.05f
 
 /**
  * Stan połączenia w trakcie serii (patrz ConnectionWatchdog):

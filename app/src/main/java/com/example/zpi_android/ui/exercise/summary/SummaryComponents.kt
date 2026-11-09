@@ -54,6 +54,7 @@ import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.exercise.dominantSideLabel
 import com.example.zpi_android.ui.exercise.formatAcceleration
+import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatPercent
@@ -174,6 +175,10 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
                 )
             }
         }
+        record.meanConcentricVelocityMs?.let { mean ->
+            add { m -> StatTile("Śr. prędkość w górę", "${formatVelocity(mean)} m/s", m, note = "średnia z powtórzeń", highlight = true) }
+        }
+        record.peakVelocityMs?.let { peak -> add { m -> StatTile("Maks. prędkość", "${formatVelocity(peak)} m/s", m) } }
         if (settings.movementDynamics || settings.symmetryTracking) {
             record.peakAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
         }
@@ -195,6 +200,39 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
     StatGrid(tiles)
 }
 
+/**
+ * Prędkość serii: przebieg prędkości pionowej (ze znakiem: w górę / w dół) i średnia prędkość w górę
+ * kolejnych powtórzeń – jej spadek w serii to klasyczna miara zmęczenia w treningu opartym na prędkości.
+ */
+@Composable
+private fun VelocityCharts(record: SetRecord) {
+    record.velocityTrace?.takeIf { it.values.size >= MIN_TRACE_POINTS }?.let { trace ->
+        AppPanel {
+            val durationSeconds = trace.values.size * trace.intervalMs / 1000.0
+            val zoomHint = if (durationSeconds > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
+            PanelTitle("Przebieg prędkości", "Prędkość pionowa: powyżej zera w górę, poniżej w dół$zoomHint")
+            GimuLineChart(
+                x = List(trace.values.size) { it * trace.intervalMs / 1000.0 },
+                series = listOf(ChartSeries("Prędkość", trace.values.map(Float::toDouble), ChartColors.Primary)),
+                yUnit = "m/s",
+                xUnit = "s",
+                minY = null,
+                minVisibleX = TRACE_MIN_VISIBLE_SECONDS,
+            )
+        }
+    }
+    val repMeans = record.reps.map { it.meanConcentricVelocityMs }
+    if (record.reps.size >= 2 && repMeans.any { it != null }) {
+        AppPanel {
+            PanelTitle("Średnia prędkość w górę powtórzeń", "Spadek pod koniec serii pokazuje zmęczenie")
+            GimuBarChart(
+                series = listOf(ChartSeries("Prędkość", repMeans.map { it?.toDouble() ?: 0.0 }, ChartColors.Primary)),
+                yUnit = "m/s",
+            )
+        }
+    }
+}
+
 /** „łącznie 6 s · moduł nie wrócił” – pomiary z tych fragmentów serii są niepełne. */
 private fun connectionGapsNote(record: SetRecord): String {
     val totalMs = record.connectionGaps.sumOf { it.durationMs }
@@ -204,6 +242,7 @@ private fun connectionGapsNote(record: SetRecord): String {
 
 @Composable
 private fun SetCharts(record: SetRecord, settings: TrackingSettingsStep) {
+    VelocityCharts(record)
     // Przebieg przyspieszenia – gdy mierzona była dynamika (także w trybie symetrii: Lewe/Prawe).
     record.trace?.let { trace ->
         val series = buildList {
@@ -414,6 +453,10 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
         if (settings.pauseTracking) {
             add { m -> StatTile("Pauzy", totals.totalPauseMs?.let(::formatPause) ?: "—", m, note = "łączny czas") }
         }
+        totals.meanConcentricVelocityMs?.let { mean ->
+            add { m -> StatTile("Śr. prędkość w górę", "${formatVelocity(mean.toFloat())} m/s", m, note = "wszystkie powtórzenia") }
+        }
+        totals.maxVelocityMs?.let { peak -> add { m -> StatTile("Maks. prędkość", "${formatVelocity(peak)} m/s", m) } }
         totals.maxAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
         if (settings.symmetryTracking) {
             add { m ->
@@ -440,6 +483,15 @@ private fun ExerciseCharts(result: ExerciseResult) {
         AppPanel {
             PanelTitle("Powtórzenia w seriach", "Z uwzględnieniem korekt")
             GimuBarChart(series = listOf(ChartSeries("Powtórzenia", reps, ChartColors.Primary)), yUnit = "")
+        }
+    }
+    if (sets.any { it.meanConcentricVelocityMs != null }) {
+        AppPanel {
+            PanelTitle("Średnia prędkość w górę w seriach", "Średnia z powtórzeń każdej serii")
+            GimuBarChart(
+                series = listOf(ChartSeries("Prędkość", sets.map { it.meanConcentricVelocityMs?.toDouble() ?: 0.0 }, ChartColors.Primary)),
+                yUnit = "m/s",
+            )
         }
     }
     if (sets.any { it.volumeKg != null }) {
@@ -479,6 +531,7 @@ fun SetListRow(record: SetRecord, settings: TrackingSettingsStep, onClick: () ->
                 record.effectiveReps?.let { Text("$it powt.${if (record.isRepsCorrected) " (popr.)" else ""}", color = Cyan400, fontSize = 13.sp) }
                 record.effectiveWeightKg?.let { Text("${formatWeight(it)} kg${if (record.isWeightCorrected) " (popr.)" else ""}", color = Slate200, fontSize = 13.sp) }
                 record.volumeKg?.let { Text("= ${formatVolume(it)}", color = Slate400, fontSize = 13.sp) }
+                record.meanConcentricVelocityMs?.let { Text("śr. ${formatVelocity(it)} m/s", color = Slate400, fontSize = 13.sp) }
                 if (settings.symmetryTracking) {
                     record.symmetry?.meanPercent?.let { Text("symetria ${formatPercent(it)}", color = Slate400, fontSize = 13.sp) }
                 }

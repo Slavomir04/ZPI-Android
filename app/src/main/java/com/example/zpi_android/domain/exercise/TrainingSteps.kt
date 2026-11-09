@@ -29,7 +29,7 @@ data class SetStep(
 @Serializable
 @SerialName("TrackingSettings")
 data class TrackingSettingsStep(
-    /** Czy mierzyć dynamikę ruchu (przyspieszenie, m/s²). */
+    /** Czy mierzyć dynamikę ruchu: prędkość pionową (m/s) i przyspieszenie (m/s²). */
     val movementDynamics: Boolean = true,
     /** Czy liczyć powtórzenia. */
     val repCounting: Boolean = true,

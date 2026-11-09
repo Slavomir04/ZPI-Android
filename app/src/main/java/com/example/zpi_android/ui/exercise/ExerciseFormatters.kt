@@ -65,6 +65,9 @@ fun formatPause(millis: Long): String =
 /** Przyspieszenie z jednym miejscem po przecinku („4,7”). */
 fun formatAcceleration(metersPerSecondSquared: Float): String = "%.1f".format(metersPerSecondSquared)
 
+/** Prędkość w m/s z dwoma miejscami po przecinku, np. „0.84” (bez jednostki). */
+fun formatVelocity(metersPerSecond: Float): String = "%.2f".format(metersPerSecond)
+
 /**
  * Kiedy ostatnio uruchomiono szablon: „dziś”, „wczoraj”, „3 dni temu”, a starsze jako data („12.10.2026”).
  * Liczone w dniach kalendarzowych strefy telefonu, nie w pełnych dobach.

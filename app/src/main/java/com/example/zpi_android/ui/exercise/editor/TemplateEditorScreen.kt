@@ -169,8 +169,8 @@ private fun EditorForm(
         AppPanel(contentSpacing = 8.dp) {
             PanelTitle("Mierzone parametry", "Od wyboru zależy wygląd podglądu na żywo w trakcie serii")
             SwitchRow(
-                title = "Dynamika ruchu",
-                subtitle = "Przyspieszenie ruchu na wskaźniku w trakcie serii",
+                title = "Prędkość i dynamika ruchu",
+                subtitle = "Prędkość sztangi na wskaźniku w trakcie serii, prędkość powtórzeń w podsumowaniu",
                 checked = state.movementDynamics,
                 onCheckedChange = { onAction(TemplateEditorAction.MovementDynamicsToggled(it)) },
             )

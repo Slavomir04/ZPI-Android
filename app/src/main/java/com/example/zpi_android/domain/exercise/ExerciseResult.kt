@@ -95,6 +95,12 @@ data class SetRecord(
     val sampleRange: SampleRange? = null,
     /** Przerwy w połączeniu z modułami w trakcie serii; pusta = połączenie bez przerw (także w starszych wynikach). */
     val connectionGaps: List<ConnectionGapRecord> = emptyList(),
+    /** Szczytowa prędkość pionowa (w górę) w serii, m/s; `null` = nie mierzono (także starsze wyniki). */
+    val peakVelocityMs: Float? = null,
+    /** Średnia z prędkości koncentrycznych powtórzeń, m/s; `null` = nie mierzono / brak powtórzeń z prędkością. */
+    val meanConcentricVelocityMs: Float? = null,
+    /** Przebieg prędkości pionowej do wykresu; `null` = nie mierzono. */
+    val velocityTrace: VelocityTraceRecord? = null,
 ) {
     /** Powtórzenia do agregacji: korekta ma pierwszeństwo przed wykrytymi. */
     val effectiveReps: Int? get() = correctedReps ?: detectedReps
@@ -130,7 +136,20 @@ data class RepRecord(
     val endOffsetMs: Long,
     /** Szczytowe przyspieszenie liniowe w powtórzeniu (m/s²). */
     val peakAccelerationMs2: Float,
+    /** Szczytowa prędkość w górę w powtórzeniu (m/s); `null` = nie mierzono albo brak wiarygodnych danych. */
+    val peakVelocityMs: Float? = null,
+    /** Średnia prędkość fazy w górę (koncentrycznej) (m/s); `null` = nie mierzono / brak ruchu w górę. */
+    val meanConcentricVelocityMs: Float? = null,
 )
+
+/**
+ * Przebieg prędkości pionowej serii: średnia w kolejnych przedziałach [intervalMs] (m/s, w górę dodatnia).
+ *
+ * @property intervalMs długość przedziału (ms)
+ * @property values kolejne wartości (m/s); przedział bez wiarygodnych danych = 0
+ */
+@Serializable
+data class VelocityTraceRecord(val intervalMs: Int, val values: List<Float>)
 
 /**
  * Przerwa w połączeniu z modułem w trakcie serii – pomiary z tego fragmentu są niepełne
@@ -223,6 +242,10 @@ data class ExerciseTotals(
     val totalPauseMs: Long?,
     /** Największe przyspieszenie w ćwiczeniu (m/s²); `null` = nie mierzono. */
     val maxAccelerationMs2: Float?,
+    /** Największa prędkość pionowa w ćwiczeniu (m/s); `null` = nie mierzono. */
+    val maxVelocityMs: Float? = null,
+    /** Średnia prędkość koncentryczna wszystkich powtórzeń z prędkością (m/s); `null` = brak. */
+    val meanConcentricVelocityMs: Double? = null,
     /** Średnia symetria wszystkich powtórzeń z symetrią (nie średnia średnich serii). */
     val meanSymmetryPercent: Double?,
     /** Czy średnia symetria pochodzi z modułu testowego. */
@@ -243,6 +266,9 @@ fun ExerciseResult.totals(): ExerciseTotals {
         exerciseDurationMs = finishedAtEpochMs?.let { it - startedAtEpochMs },
         totalPauseMs = pauses.takeIf { it.isNotEmpty() }?.sum(),
         maxAccelerationMs2 = sets.mapNotNull { it.peakAccelerationMs2 }.maxOrNull(),
+        maxVelocityMs = sets.mapNotNull { it.peakVelocityMs }.maxOrNull(),
+        meanConcentricVelocityMs = sets.flatMap { set -> set.reps.mapNotNull { it.meanConcentricVelocityMs } }
+            .takeIf { it.isNotEmpty() }?.map(Float::toDouble)?.average(),
         meanSymmetryPercent = symmetryReps.takeIf { it.isNotEmpty() }?.map { it.symmetryPercent }?.average(),
         symmetryIsTest = sets.any { it.symmetry?.isTestResult == true },
     )

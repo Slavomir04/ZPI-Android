@@ -30,6 +30,7 @@ import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TraceRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
+import com.example.zpi_android.domain.exercise.VelocityTraceRecord
 import com.example.zpi_android.domain.exercise.trainingPlan
 import com.example.zpi_android.domain.exercise.withSet
 import com.example.zpi_android.domain.module.IModuleService
@@ -42,6 +43,10 @@ import com.example.zpi_android.domain.module.movement.RepCountState
 import com.example.zpi_android.domain.module.movement.RepCounterModule
 import com.example.zpi_android.domain.module.movement.SideDynamicsModule
 import com.example.zpi_android.domain.module.movement.SideDynamicsState
+import com.example.zpi_android.domain.module.modules.motion.MotionState
+import com.example.zpi_android.domain.module.modules.motion.MotionStatus
+import com.example.zpi_android.domain.module.modules.motion.velocity.VelocityAnalysis
+import com.example.zpi_android.domain.module.modules.motion.velocity.VelocityMotionModule
 import com.example.zpi_android.domain.module.symmetry.ISymmetryModuleFactory
 import com.example.zpi_android.domain.module.symmetry.RepSymmetry
 import com.example.zpi_android.domain.module.symmetry.SymmetryState
@@ -89,6 +94,12 @@ data class LiveSetUiState(
     val dynamics: Float = 0f,
     /** Najwyższe przyspieszenie w serii (m/s²). */
     val peakDynamics: Float = 0f,
+    /** Bieżąca prędkość pionowa sztangi (m/s, w górę dodatnia) – średnia modułów z wiarygodną estymatą. */
+    val velocity: Float = 0f,
+    /** Najwyższa prędkość w górę w serii (m/s). */
+    val peakVelocity: Float = 0f,
+    /** Stan pomiaru prędkości: kalibracja na starcie / pomiar / chwilowo niewiarygodny. */
+    val velocityStatus: VelocityStatusUi = VelocityStatusUi.CALIBRATING,
     /** Czy trwa pauza. */
     val isPauseActive: Boolean = false,
     /** Czas trwającej pauzy albo – gdy pauza się skończyła – czas ostatniej pauzy. */
@@ -115,6 +126,16 @@ data class LiveSetUiState(
 ) {
     /** `false`, gdy któryś z używanych w serii modułów nie jest teraz połączony. */
     val sensorsConnected: Boolean get() = connection.lostDevices.isEmpty()
+}
+
+/** Stan pomiaru prędkości na żywo. */
+enum class VelocityStatusUi {
+    /** Moduł kalibruje się – sztanga musi chwilę stać nieruchomo (start serii, powrót po przerwie). */
+    CALIBRATING,
+    /** Prędkość mierzona. */
+    MEASURING,
+    /** Estymata niewiarygodna (długi ruch bez zatrzymania, przerwa w danych) – wraca w najbliższym bezruchu. */
+    UNRELIABLE,
 }
 
 /**
@@ -276,7 +297,8 @@ class ExerciseSessionViewModel @Inject constructor(
     private val modulePause = "session-$sessionKey-pause"
     private val moduleSides = "session-$sessionKey-sides"
     private val moduleSymmetry = "session-$sessionKey-symmetry"
-    private val allModules = listOf(moduleReps, moduleDynamics, modulePause, moduleSides, moduleSymmetry)
+    private val moduleVelocity = "session-$sessionKey-velocity"
+    private val allModules = listOf(moduleReps, moduleDynamics, modulePause, moduleSides, moduleSymmetry, moduleVelocity)
 
     private var setJob: Job? = null
     /** Wyrejestrowanie modułów po serii – następna seria czeka na jego zakończenie. */
@@ -422,6 +444,7 @@ class ExerciseSessionViewModel @Inject constructor(
                     // Bez żadnego modułu nie ma bieżącej wartości – nie trzymamy na wskaźniku ostatniego odczytu.
                     dynamics = if (watchdog.anyWatchedConnected) it.live.dynamics else 0f,
                     isMoving = if (watchdog.anyWatchedConnected) it.live.isMoving else false,
+                    velocity = if (watchdog.anyWatchedConnected) it.live.velocity else 0f,
                 ),
             )
         }
@@ -434,6 +457,30 @@ class ExerciseSessionViewModel @Inject constructor(
     }
 
     private fun shortId(id: String): String = if (isSimulatedDeviceId(id)) id else id.split(':').takeLast(2).joinToString(":", prefix = "…")
+
+    /**
+     * Prędkość na żywo: średnia prędkości pionowej modułów serii z wiarygodną estymatą.
+     * Gdy żadnej nie ma – kalibracja (moduł jeszcze nie skalibrowany) albo „niewiarygodne”.
+     */
+    private fun onMotionState(motion: MotionState) {
+        val devices = activeRoutes.mapNotNull { motion.devices[it] }
+        val valid = devices.filter { it.estimationStatus == MotionStatus.TRACKING || it.estimationStatus == MotionStatus.STATIONARY }
+        val status = when {
+            valid.isNotEmpty() -> VelocityStatusUi.MEASURING
+            devices.isEmpty() || devices.any { it.estimationStatus == MotionStatus.INITIALIZING } -> VelocityStatusUi.CALIBRATING
+            else -> VelocityStatusUi.UNRELIABLE
+        }
+        val velocity = if (valid.isEmpty()) 0f else valid.map { it.velZ }.average().toFloat()
+        _uiState.update {
+            it.copy(
+                live = it.live.copy(
+                    velocity = velocity,
+                    peakVelocity = maxOf(it.live.peakVelocity, velocity),
+                    velocityStatus = status,
+                ),
+            )
+        }
+    }
 
     /** Brakuje jednej strony: zachowujemy dotychczasowe wyniki symetrii i przestajemy zbierać nowe. */
     private fun pauseSymmetry() {
@@ -545,6 +592,10 @@ class ExerciseSessionViewModel @Inject constructor(
             val pauseFlow = if (MotionAnalysis.PAUSES in analyses) {
                 moduleService.registerModule({ PauseModule() }, routes, modulePause, PauseState::class)
             } else null
+            // Prędkość pionowa na żywo (wskaźnik). Wynik serii liczy się po jej końcu z surowych próbek – VelocityAnalysis.
+            val velocityFlow = if (MotionAnalysis.DYNAMICS in analyses) {
+                moduleService.registerModule({ VelocityMotionModule() }, routes, moduleVelocity, MotionState::class)
+            } else null
             val sidesFlow = sides?.let { moduleService.registerModule({ SideDynamicsModule(it) }, routes, moduleSides, SideDynamicsState::class) }
             // Moduł symetrii żyje we własnym zadaniu – przy przerwie w połączeniu jest zatrzymywany i uruchamiany od nowa.
             sides?.let { startSymmetryModule(it, routes) }
@@ -569,6 +620,7 @@ class ExerciseSessionViewModel @Inject constructor(
                 }
             }
             pauseFlow?.let { flow -> launch { flow.filterNotNull().collect { onPauseState(it, settings) } } }
+            velocityFlow?.let { flow -> launch { flow.filterNotNull().collect { onMotionState(it) } } }
             sidesFlow?.let { flow ->
                 launch {
                     flow.filterNotNull().collect { side ->
@@ -676,6 +728,20 @@ class ExerciseSessionViewModel @Inject constructor(
             null
         }
         val peak = listOfNotNull(dynamicsState?.peakAcceleration, sideState?.peakLeft, sideState?.peakRight).maxOrNull()
+        // Prędkość liczona z surowych próbek serii (bez filtra wygładzającego, z czasem modułu – zgodnym z czasami powtórzeń).
+        val velocitySeries = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) VelocityAnalysis.track(setSamples) else null
+        val repRecords = reps?.reps.orEmpty().map { rep ->
+            val repVelocity = velocitySeries?.let { VelocityAnalysis.repVelocity(it, rep.startOffsetMs, rep.endOffsetMs) }
+            RepRecord(
+                number = rep.number,
+                startOffsetMs = rep.startOffsetMs,
+                endOffsetMs = rep.endOffsetMs,
+                peakAccelerationMs2 = rep.peakAcceleration,
+                peakVelocityMs = repVelocity?.peakMs?.toFloat(),
+                meanConcentricVelocityMs = repVelocity?.meanConcentricMs?.toFloat(),
+            )
+        }
+        val repConcentric = repRecords.mapNotNull { it.meanConcentricVelocityMs }
         return SetRecord(
             setNumber = state.currentSetNumber,
             plannedReps = plan.reps,
@@ -685,7 +751,7 @@ class ExerciseSessionViewModel @Inject constructor(
             durationMs = SystemClock.elapsedRealtime() - setStartedAtMs,
             pauses = if (MotionAnalysis.PAUSES in analyses) pauseState?.pauses.orEmpty().map { PauseRecord(it.startOffsetMs, it.durationMs) } else null,
             peakAccelerationMs2 = if (MotionAnalysis.DYNAMICS in analyses) peak ?: 0f else null,
-            reps = reps?.reps.orEmpty().map { RepRecord(it.number, it.startOffsetMs, it.endOffsetMs, it.peakAcceleration) },
+            reps = repRecords,
             symmetry = symmetryState?.let { symmetry ->
                 SymmetryRecord(
                     algorithmVersion = symmetry.algorithmVersion,
@@ -696,6 +762,12 @@ class ExerciseSessionViewModel @Inject constructor(
             trace = trace,
             sampleRange = setSamples.takeIf { it.isNotEmpty() }?.let { SampleRange(it.first().receptionTimestampUs, it.last().receptionTimestampUs) },
             connectionGaps = gaps,
+            peakVelocityMs = velocitySeries?.let { VelocityAnalysis.peak(it)?.toFloat() },
+            meanConcentricVelocityMs = repConcentric.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
+            velocityTrace = velocitySeries
+                ?.let { VelocityAnalysis.trace(it) }
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { VelocityTraceRecord(VelocityAnalysis.DEFAULT_INTERVAL_MS, it) },
         )
     }
 
