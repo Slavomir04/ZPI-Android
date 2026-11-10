@@ -9,13 +9,20 @@ import java.io.IOException
 internal inline fun <T> withAuthErrors(block: () -> T): T = try {
     block()
 } catch (error: AuthRestException) {
+    val message = error.message.orEmpty().lowercase()
     throw when (error.errorCode) {
         AuthErrorCode.EmailAddressInvalid, AuthErrorCode.ValidationFailed ->
             AuthException.InvalidCredentials.InvalidEmail(error)
         AuthErrorCode.InvalidCredentials -> AuthException.InvalidCredentials.InvalidPassword(error)
         AuthErrorCode.EmailExists, AuthErrorCode.UserAlreadyExists -> AuthException.EmailAlreadyRegistered(error)
         AuthErrorCode.WeakPassword -> AuthException.WeakPassword(error)
-        else -> error
+        // Wersje Supabase różnią się nazwami kodów rate limit, dlatego rozpoznajemy stabilne fragmenty
+        // odpowiedzi serwera, ale do UI przekazujemy wyłącznie własną kategorię błędu.
+        else -> when {
+            "rate limit" in message || "too many requests" in message || "email send" in message ->
+                AuthException.RateLimitExceeded(error)
+            else -> AuthException.ServiceUnavailable(error)
+        }
     }
 } catch (error: IOException) {
     throw AuthException.NetworkUnavailable(error)

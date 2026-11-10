@@ -31,6 +31,16 @@ sealed class AuthException(
         cause: Throwable? = null
     ) : AuthException("Network unavailable", cause)
 
+    /** Serwer czasowo ograniczył liczbę prób, np. wysyłkę wiadomości potwierdzających. */
+    class RateLimitExceeded(
+        cause: Throwable? = null
+    ) : AuthException("Too many requests", cause)
+
+    /** Błąd usługi uwierzytelniania, którego szczegółów nie wolno przekazywać do UI. */
+    class ServiceUnavailable(
+        cause: Throwable? = null
+    ) : AuthException("Authentication service unavailable", cause)
+
     class NotAuthenticated : AuthException(
         "User is not authenticated"
     )

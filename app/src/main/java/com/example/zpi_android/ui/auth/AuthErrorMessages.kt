@@ -13,12 +13,15 @@ internal fun Throwable.toAuthMessage(): String = when (this) {
     is AuthException.EmailAlreadyRegistered -> "Konto z tym adresem e-mail już istnieje. Zaloguj się."
     is AuthException.WeakPassword -> "Hasło jest za słabe. Użyj dłuższego hasła z literami i cyframi."
     is AuthException.NetworkUnavailable -> "Brak połączenia z internetem. Spróbuj ponownie."
+    is AuthException.RateLimitExceeded -> "Zbyt wiele prób wysłania wiadomości. Spróbuj ponownie później."
+    is AuthException.ServiceUnavailable -> "Usługa logowania jest chwilowo niedostępna. Spróbuj ponownie później."
     is AuthException.NotAuthenticated -> "Nie jesteś zalogowany."
     is AuthException.PendingChanges ->
         "Część danych nie została jeszcze zsynchronizowana. Połącz się z internetem, poczekaj chwilę i spróbuj ponownie."
     // signIn/signUp rzucają IllegalStateException, gdy w aplikacji wciąż jest aktywna inna sesja.
     is IllegalStateException -> "Najpierw wyloguj się z obecnego konta."
-    else -> "Coś poszło nie tak (${message ?: javaClass.simpleName})."
+    // Nie ujawniamy tekstu nieznanego wyjątku: może zawierać szczegóły API lub konfiguracji serwera.
+    else -> "Nie udało się wykonać tej operacji. Spróbuj ponownie później."
 }
 
 /** Prosta walidacja po stronie aplikacji – dokładną robi Supabase. */
