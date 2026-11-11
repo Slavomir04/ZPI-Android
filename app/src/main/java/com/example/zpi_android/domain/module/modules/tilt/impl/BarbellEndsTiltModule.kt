@@ -4,6 +4,7 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.tilt.BarbellSide
 import com.example.zpi_android.domain.module.modules.tilt.IBarbelEndsTilt
 import com.example.zpi_android.domain.module.modules.tilt.BarbellEndsTiltState
+import com.example.zpi_android.domain.module.modules.tilt.ImuAxis
 import com.example.zpi_android.domain.module.modules.tilt.TiltSensorConfiguration
 
 class BarbellEndsTiltModule(
@@ -48,7 +49,7 @@ class BarbellEndsTiltModule(
         return getState()
     }
 
-    override fun swapDevices(): BarbellEndsTiltState {
+    fun swapDevices(): BarbellEndsTiltState {
         val previousLeft = leftSensor
         leftSensor = rightSensor
         rightSensor = previousLeft
@@ -64,12 +65,12 @@ class BarbellEndsTiltModule(
         return true
     }
 
-    override fun clearCalibration(side: BarbellSide): BarbellEndsTiltState {
+    fun clearCalibration(side: BarbellSide): BarbellEndsTiltState {
         sensor(side).clearCalibration()
         return getState()
     }
 
-    override fun clearCalibration(): BarbellEndsTiltState {
+    fun clearCalibration(): BarbellEndsTiltState {
         leftSensor.clearCalibration()
         rightSensor.clearCalibration()
         return getState()
@@ -78,6 +79,24 @@ class BarbellEndsTiltModule(
     private fun sensor(side: BarbellSide): TiltSensor = when (side) {
         BarbellSide.LEFT -> leftSensor
         BarbellSide.RIGHT -> rightSensor
+    }
+
+    companion object {
+        fun create(
+            leftDeviceId: String? = null,
+            rightDeviceId: String? = null,
+            leftLongitudinalAxis: ImuAxis = ImuAxis.X,
+            rightLongitudinalAxis: ImuAxis = ImuAxis.X,
+            invertLeftDirection: Boolean = false,
+            invertRightDirection: Boolean = false,
+        ): BarbellEndsTiltModule = BarbellEndsTiltModule(
+            left = leftDeviceId?.let {
+                TiltSensorConfiguration(it, leftLongitudinalAxis, invertLeftDirection)
+            },
+            right = rightDeviceId?.let {
+                TiltSensorConfiguration(it, rightLongitudinalAxis, invertRightDirection)
+            },
+        )
     }
 }
 

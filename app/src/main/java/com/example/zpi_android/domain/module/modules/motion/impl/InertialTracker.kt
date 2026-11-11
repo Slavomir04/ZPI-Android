@@ -154,6 +154,12 @@ internal class InertialTracker(private val configuration: InertialConfiguration)
         previousAcceleration = linear
     }
 
+    fun zeroVelocityUpdate() {
+        velocity = MotionVector3()
+        velocityUncertainty = 0.0
+        previousAcceleration = linearAcceleration
+    }
+
     private fun calibrate(acceleration: MotionVector3, angularVelocity: MotionVector3, elapsed: Double) {
         val nearGravity = abs(acceleration.magnitude - configuration.gravityMetersPerSecondSquared) <= accelerationTolerance
         val still = nearGravity && angularVelocity.magnitude <= angularVelocityTolerance

@@ -3,6 +3,7 @@ package com.example.zpi_android.domain.module.modules.tilt.impl
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.tilt.IBarbelLCenter
 import com.example.zpi_android.domain.module.modules.tilt.BarbellCenterTiltState
+import com.example.zpi_android.domain.module.modules.tilt.ImuAxis
 import com.example.zpi_android.domain.module.modules.tilt.TiltSensorConfiguration
 
 class BarbellCenterTiltModule(
@@ -30,8 +31,18 @@ class BarbellCenterTiltModule(
 
     override fun calibrate(): Boolean = sensor.calibrate()
 
-    override fun clearCalibration(): BarbellCenterTiltState {
+    fun clearCalibration(): BarbellCenterTiltState {
         sensor.clearCalibration()
         return getState()
+    }
+
+    companion object {
+        fun create(
+            deviceId: String? = null,
+            longitudinalAxis: ImuAxis = ImuAxis.X,
+            invertDirection: Boolean = false,
+        ): BarbellCenterTiltModule = BarbellCenterTiltModule(
+            deviceId?.let { TiltSensorConfiguration(it, longitudinalAxis, invertDirection) },
+        )
     }
 }

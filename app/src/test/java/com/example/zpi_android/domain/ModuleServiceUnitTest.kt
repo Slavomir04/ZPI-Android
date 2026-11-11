@@ -26,7 +26,8 @@ private fun TestScope.createService(
     source: MutableSharedFlow<ImuData>,
     updateFrequency: Int = 10,
     scope: CoroutineScope = backgroundScope,
-    bufferCapacity: Int = 64
+    bufferCapacity: Int = 64,
+    aggregatorFunction: (List<ImuData>) -> List<ImuData> = { it },
 ): IModuleService = ModuleService(
     source = source,
     scope = scope,
@@ -34,7 +35,8 @@ private fun TestScope.createService(
     updateFrequency = updateFrequency,
     dispatcher = StandardTestDispatcher(testScheduler),
     timeSource = testScheduler.timeSource,
-    bufferCapacity = bufferCapacity
+    bufferCapacity = bufferCapacity,
+    aggregatorFunction = aggregatorFunction,
 )
 
 private fun sample(deviceId: String, controllerTimestampUs: Long = 1): ImuData {
@@ -69,11 +71,26 @@ private suspend inline fun <reified Type : Exception> expectException(
     fail("Expected ${Type::class.simpleName}")
 }
 
-private class TestModule : IModule<ImuData, Int> {
+private class TestModule(
+    private val startState: Int = 0,
+) : IModule<ImuData, Int> {
     private var state = 0
     val receivedData = mutableListOf<ImuData>()
     var updateCount = 0
         private set
+    var startCount = 0
+        private set
+    var closeCount = 0
+        private set
+
+    override fun onStart() {
+        startCount++
+        state = startState
+    }
+
+    override fun onClose() {
+        closeCount++
+    }
 
     override fun update(data: List<ImuData>): Int {
         receivedData.addAll(data)
@@ -92,6 +109,164 @@ private class TestModule : IModule<ImuData, Int> {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ModuleServiceUnitTest {
+
+    @Test
+    fun shouldApplySharedFilteringToEveryModule() = runTest {
+        val source = MutableSharedFlow<ImuData>()
+        val service = createService(source, aggregatorFunction = { rows ->
+            rows.map { it.copy(accelX = 999) }
+        })
+        val raw = TestModule()
+        val filtered = TestModule()
+        service.registerModule({ raw }, setOf("1"), "raw", Int::class)
+        service.registerModule({ filtered }, setOf("1"), "filtered", Int::class)
+        runCurrent()
+        val input = sample("1").copy(accelX = 100)
+        source.emit(input)
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertEquals(listOf(input.copy(accelX = 999)), raw.receivedData)
+        assertEquals(listOf(input.copy(accelX = 999)), filtered.receivedData)
+    }
+
+    @Test
+    fun shouldStartModuleBeforePublishingItsInitialStateAndCloseOnDeregister() = runTest {
+        val service = createService(MutableSharedFlow())
+        val module = TestModule(startState = 7)
+
+        val state = service.registerModule({ module }, setOf("1"), "module", Int::class)
+
+        assertEquals(7, state.value)
+        assertEquals(1, module.startCount)
+        assertEquals(0, module.closeCount)
+
+        service.resetModule("module")
+        assertEquals(1, module.startCount)
+        assertEquals(0, module.closeCount)
+
+        service.deregisterModule("module")
+        assertEquals(1, module.closeCount)
+        assertTrue(!service.contains("module"))
+        expectException<IllegalArgumentException> { service.deregisterModule("module") }
+        assertEquals(1, module.closeCount)
+    }
+
+    @Test
+    fun shouldUpsertModuleAndRoutesWithoutAdditionalFlag() = runTest {
+        val source = MutableSharedFlow<ImuData>()
+        val service = createService(source)
+        val module = TestModule(startState = 7)
+        val state = service.registerModule({ module }, setOf("1"), "module", Int::class)
+        val replacement = TestModule(startState = 3)
+        val replacedState = service.registerModule({ replacement }, setOf("2"), "module", Int::class)
+
+        assertSame(state, replacedState)
+        assertSame(state, service.getModuleState("module", Int::class))
+        assertEquals(3, state.value)
+        assertEquals(1, module.startCount)
+        assertEquals(1, module.closeCount)
+        assertEquals(1, replacement.startCount)
+        runCurrent()
+        source.emit(sample("1"))
+        source.emit(sample("2"))
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertTrue(module.receivedData.isEmpty())
+        assertEquals(listOf("2"), replacement.receivedData.map { it.deviceId })
+        assertEquals(4, state.value)
+    }
+
+    @Test
+    fun shouldClosePreviousModuleAndStartItsReplacement() = runTest {
+        val service = createService(MutableSharedFlow())
+        val previous = TestModule(startState = 1)
+        val replacement = TestModule(startState = 2)
+        val state = service.registerModule({ previous }, setOf("1"), "module", Int::class)
+
+        val replacedState = service.registerModule({ replacement }, setOf("2"), "module", Int::class)
+
+        assertSame(state, replacedState)
+        assertEquals(2, state.value)
+        assertEquals(1, previous.startCount)
+        assertEquals(1, previous.closeCount)
+        assertEquals(1, replacement.startCount)
+        assertEquals(0, replacement.closeCount)
+
+        service.deregisterModule("module")
+        assertEquals(1, replacement.closeCount)
+    }
+
+    @Test
+    fun shouldKeepActiveModuleIfReplacementFailsToStart() = runTest {
+        val source = MutableSharedFlow<ImuData>()
+        val service = createService(source)
+        val previous = TestModule()
+        val state = service.registerModule({ previous }, setOf("1"), "module", Int::class)
+        var failedModuleCloseCount = 0
+        val replacement = object : IModule<ImuData, Int> {
+            override fun onStart() { error("Cannot start module") }
+            override fun onClose() { failedModuleCloseCount++ }
+            override fun update(data: List<ImuData>) = 0
+            override fun getState() = 0
+            override fun reset() = 0
+        }
+
+        expectException<IllegalStateException> {
+            service.registerModule({ replacement }, setOf("2"), "module", Int::class)
+        }
+
+        assertEquals(1, failedModuleCloseCount)
+        assertEquals(0, previous.closeCount)
+        runCurrent()
+        source.emit(sample("1"))
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertEquals(1, state.value)
+    }
+
+    @Test
+    fun shouldNotRestartTheSameInstanceWhenChangingRoutes() = runTest {
+        val source = MutableSharedFlow<ImuData>()
+        val service = createService(source)
+        val module = TestModule()
+        val state = service.registerModule({ module }, setOf("1"), "module", Int::class)
+        runCurrent()
+        source.emit(sample("1"))
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+
+        assertSame(state, service.registerModule({ module }, setOf("2"), "module", Int::class))
+        assertEquals(1, module.startCount)
+        assertEquals(0, module.closeCount)
+        assertEquals(1, state.value)
+        source.emit(sample("1", 2))
+        source.emit(sample("2", 2))
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+        assertEquals(listOf("1", "2"), module.receivedData.map { it.deviceId })
+        service.deregisterModule("module")
+        assertEquals(1, module.closeCount)
+    }
+
+    @Test
+    fun shouldSortSamplesBeforeApplyingAggregation() = runTest {
+        val source = MutableSharedFlow<ImuData>()
+        val aggregated = mutableListOf<List<Long>>()
+        val service = createService(source, aggregatorFunction = { samples ->
+            aggregated.add(samples.map { it.controllerTimestampUs })
+            samples
+        })
+        val module = TestModule()
+        service.registerModule({ module }, setOf("1"), "module", Int::class)
+        runCurrent()
+
+        for (timestamp in listOf(3L, 1L, 4L, 2L)) source.emit(sample("1", timestamp))
+        advanceTimeBy(100.milliseconds)
+        runCurrent()
+
+        assertEquals(listOf(listOf(1L, 2L, 3L, 4L)), aggregated)
+        assertEquals(listOf(1L, 2L, 3L, 4L), module.receivedData.map { it.controllerTimestampUs })
+    }
 
     @Test
     fun shouldUpdateModuleWithProperData() = runTest {
@@ -405,8 +580,14 @@ class ModuleServiceUnitTest {
             override fun reset(): String = ""
         }
 
+        var builderWasCalled = false
         expectException<IllegalArgumentException> {
-            service.registerModule({ module2 }, setOf("1"), "module1", String::class)
+            service.registerModule(
+                { builderWasCalled = true; module2 }, setOf("1"), "module1", String::class,
+            )
         }
+        assertTrue(!builderWasCalled)
+        assertEquals(1, module1.startCount)
+        assertEquals(0, module1.closeCount)
     }
 }

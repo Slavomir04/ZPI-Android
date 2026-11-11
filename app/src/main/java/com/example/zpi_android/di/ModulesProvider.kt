@@ -11,11 +11,6 @@ import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
 import javax.inject.Singleton
 
-enum class ModuleIdentifier {
-    BARBELL_CENTER_TILT,
-    BARBELL_ENDS_TILT,
-    MOTION,
-}
 
 @Module
 @InstallIn(SingletonComponent::class)

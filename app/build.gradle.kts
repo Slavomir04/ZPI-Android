@@ -14,6 +14,7 @@ val localProperties = Properties().apply {
         .asText.orNull?.let { load(it.reader()) }
 }
 fun localSetting(name: String): String = localProperties.getProperty(name, "")
+val phaseDetectorOnly = providers.gradleProperty("phaseDetectorOnly").orNull == "true"
 
 fun String.asBuildConfigString(): String = "\"" + replace("\\", "\\\\")
     .replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n") + "\""
@@ -37,7 +38,13 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        testInstrumentationRunner = if (phaseDetectorOnly)
+            "com.example.zpi_android.domain.module.modules.phase.PhaseDetectorTestRunner"
+        else "androidx.test.runner.AndroidJUnitRunner"
+        if (phaseDetectorOnly) {
+            testInstrumentationRunnerArguments["class"] =
+                "com.example.zpi_android.domain.module.modules.phase.BMI270HmmPhaseDetectorInstrumentedTest"
+        }
         listOf("SUPABASE_URL", "SUPABASE_ANON_KEY", "POWERSYNC_URL").forEach { name ->
             buildConfigField("String", name, localSetting(name).asBuildConfigString())
         }
@@ -47,6 +54,7 @@ android {
 
     buildTypes {
         release {
+            proguardFiles("proguard-rules.pro")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")
@@ -60,6 +68,10 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    sourceSets {
+        getByName("test").resources.srcDirs("src/sharedTest/resources", "src/main/assets")
+        getByName("androidTest").assets.srcDir("src/sharedTest/resources")
     }
 }
 
@@ -88,6 +100,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.hilt.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.onnxruntime.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
