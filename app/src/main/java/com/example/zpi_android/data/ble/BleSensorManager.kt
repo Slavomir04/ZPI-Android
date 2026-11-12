@@ -85,7 +85,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         val adapter = checkNotNull(bluetoothAdapter) { "Bluetooth unavailable" }
         check(adapter.isEnabled) { "Bluetooth disabled" }
         var device: BluetoothDevice = adapter.getRemoteDevice(deviceId)
-        
+
         this.connectionsStatesMap.put(deviceId, DeviceConnectionState.DEVICE_STATE_CONNECTING)
         this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
 
@@ -186,7 +186,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 this@BleSensorManager._receivedReadsPerFrameFlow.update { current ->
                     HashMap(current).apply { remove(address) }
                 }
-                
+
                 this@BleSensorManager.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_DISCONNECTED)
                 this@BleSensorManager._connectionStatesFlow.value = HashMap(this@BleSensorManager.connectionsStatesMap)
             }
@@ -291,6 +291,19 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 // Jest to przyblizona czestotliwosc wysylania ramek BLE (15 ms), a nie ODR BMI270.
                 val refreshHz: Int = 66
 
+                // ODR wyznaczany tak samo jak w plex_SetODR() w firmware (okres BLE = 15000 us).
+                val requiredHz = (readsPerFrame.toLong() * 1_000_000L + 14_999L) / 15_000L
+                val odrHz: Long = when {
+                    requiredHz <= 25L -> 25L
+                    requiredHz <= 50L -> 50L
+                    requiredHz <= 100L -> 100L
+                    requiredHz <= 200L -> 200L
+                    requiredHz <= 400L -> 400L
+                    requiredHz <= 800L -> 800L
+                    else -> 1600L
+                }
+                val sampleIntervalUs = 1_000_000L / odrHz
+
                 // Jedna notyfikacja BLE zawiera readsPerFrame odrebnych probek.
                 for(readIdx in 0 until readsPerFrame)
                 {
@@ -302,9 +315,16 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                     var accelY: Short = buffer.short
                     var accelZ: Short = buffer.short
 
+                    // Timestamp w naglowku jest przyblizonym punktem odniesienia dla ostatniej
+                    // probki. Starsze probki cofamy o rowne odstepy wynikajace z ODR BMI270.
+                    // Maska zachowuje 32-bitowe zawijanie micros() po stronie mikrokontrolera.
+                    val sampleOffsetUs = (readsPerFrame - 1 - readIdx).toLong() * sampleIntervalUs
+                    val sampleControllerTimestampUs =
+                        (controllerTimestampUs - sampleOffsetUs) and 0xFFFFFFFFL
+
                     var parsedData: ImuData = ImuData(
                         deviceId = gatt.device.address,
-                        controllerTimestampUs = controllerTimestampUs,
+                        controllerTimestampUs = sampleControllerTimestampUs,
                         receptionTimestampUs = receptionTimestampUs,
                         refreshHz = refreshHz,
                         accelRangeRaw = accelRangeRaw,
@@ -329,19 +349,19 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                         Log.d(
                             "BLE_IMU",
                             "Device: ${parsedData.deviceId}\n" +
-                            "controllerTimestampUs: ${parsedData.controllerTimestampUs} us (czas odczytu FIFO)\n" +
-                            "receptionTimestampUs: ${parsedData.receptionTimestampUs} us\n" +
-                            "readsPerFrame: $readsPerFrame\n" +
-                            "BLE refreshHz (stala): ${parsedData.refreshHz} Hz\n" +
-                            "Accel: X=${parsedData.accelX}, Y=${parsedData.accelY}, Z=${parsedData.accelZ}\n" +
-                            "Gyro:  X=${parsedData.gyroX}, Y=${parsedData.gyroY}, Z=${parsedData.gyroZ}\n" +
-                            "RAW: $rawHex"
+                                    "controllerTimestampUs: ${parsedData.controllerTimestampUs} us (czas odczytu FIFO)\n" +
+                                    "receptionTimestampUs: ${parsedData.receptionTimestampUs} us\n" +
+                                    "readsPerFrame: $readsPerFrame\n" +
+                                    "BLE refreshHz (stala): ${parsedData.refreshHz} Hz\n" +
+                                    "Accel: X=${parsedData.accelX}, Y=${parsedData.accelY}, Z=${parsedData.accelZ}\n" +
+                                    "Gyro:  X=${parsedData.gyroX}, Y=${parsedData.gyroY}, Z=${parsedData.gyroZ}\n" +
+                                    "RAW: $rawHex"
                         )
                     }
                     /**/
 
-                    // Timestamp jest jeden na pakiet, wiec wszystkie probki maja
-                    // ten sam timestamp z MCU. Nie dopisujemy fikcyjnych czasow.
+                    // Timestamp MCU jest interpolowany osobno dla kazdej probki;
+                    // receptionTimestampUs pozostaje rzeczywistym czasem odbioru notyfikacji.
                     this@BleSensorManager._imuDataFlow.tryEmit(parsedData)
                 }
             }

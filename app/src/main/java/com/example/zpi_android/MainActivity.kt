@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.widget.TextView
 import com.example.zpi_android.ble.BleSensorManager
+import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.ble.DeviceConnectionState
 import com.example.zpi_android.data.ble.IBleSensorManager
 import kotlinx.coroutines.CancellationException
@@ -35,6 +36,7 @@ class MainActivity : Activity() {
 
     companion object {
         private const val TAG = "BLE_TEST"
+        private const val FRAME_TAG = "BLE_FRAME"
         private const val PERMISSION_REQUEST = 1201
         private const val DEVICE_NAME = "GIMU Device"
     }
@@ -50,13 +52,79 @@ class MainActivity : Activity() {
     private var lastSampleLogMs = 0L
     private var previousRates = emptyMap<String, Int>()
 
+    // Kazda notyfikacja BLE jest rozpakowywana przez BleSensorManager na pojedyncze
+    // obiekty ImuData. Po interpolacji controllerTimestampUs jest inny dla kazdej probki,
+    // natomiast receptionTimestampUs jest wspolny dla wszystkich probek tej samej notyfikacji.
+    private data class ReceivedFrame(
+        val deviceId: String,
+        val controllerTimestampUs: Long,
+        val receptionTimestampUs: Long,
+        val samples: MutableList<ImuData> = mutableListOf()
+    )
+
+    private val pendingFrames = mutableMapOf<String, ReceivedFrame>()
+    private var framesLogged = 0L
+
+    private fun collectSampleIntoFrame(data: ImuData) {
+        val current = pendingFrames[data.deviceId]
+        if (current != null &&
+            current.receptionTimestampUs != data.receptionTimestampUs) {
+            printFullFrame(current)
+            pendingFrames.remove(data.deviceId)
+        }
+
+        val frame = pendingFrames.getOrPut(data.deviceId) {
+            ReceivedFrame(
+                deviceId = data.deviceId,
+                controllerTimestampUs = data.controllerTimestampUs,
+                receptionTimestampUs = data.receptionTimestampUs
+            )
+        }
+        frame.samples.add(data)
+    }
+
+    private fun printFullFrame(frame: ReceivedFrame) {
+        if (frame.samples.isEmpty()) return
+        framesLogged++
+        val count = frame.samples.size
+        val message = buildString {
+            append("FRAME #").append(framesLogged)
+            append(" | device=").append(frame.deviceId)
+            append(" | MCU pierwszej probki=").append(frame.controllerTimestampUs).append("us")
+            append(" | RX=").append(frame.receptionTimestampUs).append("us")
+            append(" | ODEBRANE PROBKI=").append(count).append('\n')
+
+            frame.samples.forEachIndexed { index, sample ->
+                append("  [").append(index + 1).append('/').append(count).append("] ")
+                append("accel=(")
+                append(sample.accelX).append(", ")
+                append(sample.accelY).append(", ")
+                append(sample.accelZ).append(") ")
+                append("gyro=(")
+                append(sample.gyroX).append(", ")
+                append(sample.gyroY).append(", ")
+                append(sample.gyroZ).append(") ")
+                append("ranges=(acc:").append(sample.accelRangeRaw)
+                append(", gyro:").append(sample.gyroRangeRaw).append(')')
+                append(" MCU=").append(sample.controllerTimestampUs).append("us")
+                append('\n')
+            }
+        }
+        Log.d(FRAME_TAG, message)
+    }
+
+    private fun flushPendingFrames() {
+        pendingFrames.values.toList().forEach(::printFullFrame)
+        pendingFrames.clear()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         statusText = TextView(this).apply {
             textSize = 17f
             setPadding(32, 48, 32, 32)
-            text = "Test BLE: szczegoly w Logcat (tag:BLE_TEST)"
+            text = "Test BLE: wyniki w BLE_TEST, pelne ramki w BLE_FRAME"
         }
         setContentView(statusText)
 
@@ -67,14 +135,14 @@ class MainActivity : Activity() {
 
     private fun log(message: String) {
         Log.d(TAG, message)
-        statusText.text = "Test BLE\n\n$message\n\nLogcat: tag:BLE_TEST"
+        statusText.text = "Test BLE\n\n$message\n\nLogcat: tag:BLE_FRAME (wszystkie probki)"
     }
 
     private fun result(name: String, ok: Boolean, details: String = "") {
         if (ok) passed++ else failed++
         val message = "${if (ok) "PASS" else "FAIL"} [$name] $details"
         if (ok) Log.i(TAG, message) else Log.e(TAG, message)
-        statusText.text = "$message\n\nPASS: $passed   FAIL: $failed\nLogcat: tag:BLE_TEST"
+        statusText.text = "$message\n\nPASS: $passed   FAIL: $failed\nLogcat: tag:BLE_FRAME"
     }
 
     private fun observeAllFlows() {
@@ -106,6 +174,7 @@ class MainActivity : Activity() {
         }
         scope.launch {
             ble.imuDataFlow.collect { data ->
+                collectSampleIntoFrame(data)
                 sampleCount++
                 val now = SystemClock.elapsedRealtime()
                 // Nie spamujemy Logcata tysiacami probek na sekunde.
@@ -114,12 +183,12 @@ class MainActivity : Activity() {
                     Log.d(
                         TAG,
                         "imuDataFlow: sample=$sampleCount device=${data.deviceId} " +
-                            "MCU=${data.controllerTimestampUs}us " +
-                            "RX=${data.receptionTimestampUs}us " +
-                            "accel=(${data.accelX}, ${data.accelY}, ${data.accelZ}) " +
-                            "gyro=(${data.gyroX}, ${data.gyroY}, ${data.gyroZ}) " +
-                            "ranges=(acc:${data.accelRangeRaw}, gyro:${data.gyroRangeRaw}), " +
-                            "refreshHz=${data.refreshHz}"
+                                "MCU=${data.controllerTimestampUs}us " +
+                                "RX=${data.receptionTimestampUs}us " +
+                                "accel=(${data.accelX}, ${data.accelY}, ${data.accelZ}) " +
+                                "gyro=(${data.gyroX}, ${data.gyroY}, ${data.gyroZ}) " +
+                                "ranges=(acc:${data.accelRangeRaw}, gyro:${data.gyroRangeRaw}), " +
+                                "refreshHz=${data.refreshHz}"
                     )
                 }
             }
@@ -186,6 +255,7 @@ class MainActivity : Activity() {
                 // Przy bledzie lub zniszczeniu Activity nie zostawiamy aktywnego skanowania.
                 try { ble.stopScanning() } catch (_: Exception) {}
                 try { ble.disconnectAll() } catch (_: Exception) {}
+                flushPendingFrames()
                 Log.i(TAG, "KONIEC TESTOW: PASS=$passed, FAIL=$failed, probki IMU=$sampleCount")
             }
         }
@@ -259,7 +329,8 @@ class MainActivity : Activity() {
                 observed,
                 if (observed) "Potwierdzono w rzeczywistej ramce BLE" else "Brak potwierdzenia w 6 s"
             )
-            delay(350L)
+            // Przy 19 probkach zostawiamy wiecej czasu na obserwacje pelnych ramek.
+            delay(if (rate == 19) 2_000L else 350L)
         }
 
         // 5. Bledne wartosci powinny zostac odrzucone przez manager.
@@ -304,7 +375,7 @@ class MainActivity : Activity() {
         try { ble.stopScanning() } catch (_: Exception) {}
         try { ble.disconnectAll() } catch (_: Exception) {}
         scope.cancel()
+        flushPendingFrames()
         super.onDestroy()
     }
 }
-
