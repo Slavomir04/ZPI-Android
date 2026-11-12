@@ -1,0 +1,23 @@
+requirementDiagram
+    direction TB
+    %% Pełne polskie tytuły i opisy wymagań.
+    %% Pola oceny ryzyka i metody weryfikacji pominięto celowo.
+
+    requirement "Bezpieczeństwo" {
+        id: "NF15-NF16"
+        text: "Wymagania dotyczą kontroli uprawnień dostępu do danych użytkownika przechowywanych w Supabase oraz szyfrowania komunikacji pomiędzy aplikacją i usługami zdalnymi."
+    }
+
+    requirement "Kontrola dostępu do danych użytkownika" {
+        id: "NF15"
+        text: "System zapewnia, że użytkownik może uzyskiwać dostęp do danych przechowywanych w Supabase wyłącznie w zakresie, do którego posiada odpowiednie uprawnienia."
+    }
+
+    requirement "Szyfrowanie komunikacji z Supabase" {
+        id: "NF16"
+        text: "Komunikacja aplikacji mobilnej z usługami Supabase odbywa się za pośrednictwem szyfrowanych połączeń HTTPS/TLS."
+    }
+
+    %% Hierarchia wymagań: kategoria zawiera wymagania szczegółowe.
+    "Bezpieczeństwo" - contains -> "Kontrola dostępu do danych użytkownika"
+    "Bezpieczeństwo" - contains -> "Szyfrowanie komunikacji z Supabase"

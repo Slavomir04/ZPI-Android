@@ -1,0 +1,53 @@
+requirementDiagram
+    direction TB
+    %% Pełne polskie tytuły i opisy wymagań.
+    %% Pola oceny ryzyka i metody weryfikacji pominięto celowo.
+
+    requirement "Moduł analizy ruchu" {
+        id: "F20-F26"
+        text: "Wymagania obejmują wykrywanie powtórzeń i pauz, analizę dynamiki oraz symetrii ruchu, generowanie raportów dla serii i porównywanie wyników."
+    }
+
+    functionalRequirement "Automatyczna identyfikacja powtórzeń" {
+        id: "F20"
+        text: "System umożliwia automatyczną identyfikację poszczególnych powtórzeń w ramach serii ćwiczenia na podstawie danych z modułów pomiarowych."
+    }
+
+    functionalRequirement "Wykrywanie i pomiar pauz" {
+        id: "F21"
+        text: "System umożliwia wykrywanie pauz występujących podczas wykonywania serii ćwiczenia oraz określanie czasu ich trwania."
+    }
+
+    functionalRequirement "Analiza dynamiki ruchu" {
+        id: "F22"
+        text: "System umożliwia analizę dynamiki ruchu w poszczególnych seriach ćwiczenia na podstawie zarejestrowanych wartości przyspieszenia i prędkości kątowej."
+    }
+
+    functionalRequirement "Analiza symetrii ruchu" {
+        id: "F23"
+        text: "System umożliwia analizę symetrii ruchu poprzez porównanie danych pochodzących z modułów pomiarowych umieszczonych w odpowiednich, porównywanych obszarach ciała."
+    }
+
+    functionalRequirement "Raporty z poszczególnych serii" {
+        id: "F24"
+        text: "System umożliwia generowanie odrębnego raportu zawierającego wyniki analizy każdej zakończonej serii ćwiczenia."
+    }
+
+    functionalRequirement "Porównywanie wyników serii" {
+        id: "F25"
+        text: "System umożliwia porównywanie wyników analizy wybranych serii pochodzących z tego samego lub różnych wykonań ćwiczenia."
+    }
+
+    functionalRequirement "Przypisanie danych do serii i źródła" {
+        id: "F26"
+        text: "System zapisuje dane pomiarowe z zachowaniem informacji o przynależności poszczególnych pomiarów do serii oraz ich źródłach i znacznikach czasu."
+    }
+
+    %% Hierarchia wymagań: kategoria zawiera wymagania szczegółowe.
+    "Moduł analizy ruchu" - contains -> "Automatyczna identyfikacja powtórzeń"
+    "Moduł analizy ruchu" - contains -> "Wykrywanie i pomiar pauz"
+    "Moduł analizy ruchu" - contains -> "Analiza dynamiki ruchu"
+    "Moduł analizy ruchu" - contains -> "Analiza symetrii ruchu"
+    "Moduł analizy ruchu" - contains -> "Raporty z poszczególnych serii"
+    "Moduł analizy ruchu" - contains -> "Porównywanie wyników serii"
+    "Moduł analizy ruchu" - contains -> "Przypisanie danych do serii i źródła"

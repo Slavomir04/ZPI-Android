@@ -1,0 +1,35 @@
+requirementDiagram
+    direction LR
+    %% Nazwy wymagań są ich tytułami, pole text zawiera opis.
+    %% Identyfikatory odsyłają do ostatecznej specyfikacji GIMU.
+
+    requirement "Wymagania funkcjonalne systemu GIMU" {
+        id: "F"
+        text: "System umożliwia współpracę modułów pomiarowych z aplikacją mobilną, analizę ćwiczeń i serii oraz obsługę kont i synchronizacji danych."
+    }
+
+    requirement "Moduły pomiarowe i komunikacja" {
+        id: "F1-F4"
+        text: "Wymagania dotyczące rejestrowania danych z czujników IMU, transmisji Bluetooth Low Energy, rozpoznawania modułów pomiarowych oraz przełączania trybów ich pracy."
+    }
+
+    requirement "Aplikacja mobilna" {
+        id: "F5-F19"
+        text: "Wymagania obejmują obsługę połączeń z modułami, konfigurację szablonów, zarządzanie ćwiczeniami i seriami, podgląd bieżących wyników oraz historię pomiarów."
+    }
+
+    requirement "Moduł analizy ruchu" {
+        id: "F20-F26"
+        text: "Wymagania obejmują wykrywanie powtórzeń i pauz, analizę dynamiki oraz symetrii ruchu, generowanie raportów dla serii i porównywanie wyników."
+    }
+
+    requirement "Konta użytkowników i synchronizacja danych" {
+        id: "F27-F31"
+        text: "Wymagania dotyczące rejestracji i logowania, powiązania danych z kontem, przechowywania lokalnego, pracy bez internetu oraz synchronizacji z Supabase."
+    }
+
+    %% contains oznacza relację zawierania (słowo kluczowe Mermaid).
+    "Wymagania funkcjonalne systemu GIMU" - contains -> "Moduły pomiarowe i komunikacja"
+    "Wymagania funkcjonalne systemu GIMU" - contains -> "Aplikacja mobilna"
+    "Wymagania funkcjonalne systemu GIMU" - contains -> "Moduł analizy ruchu"
+    "Wymagania funkcjonalne systemu GIMU" - contains -> "Konta użytkowników i synchronizacja danych"

@@ -1,0 +1,35 @@
+requirementDiagram
+    direction TB
+    %% Pełne polskie tytuły i opisy wymagań.
+    %% Pola oceny ryzyka i metody weryfikacji pominięto celowo.
+
+    requirement "Niezawodność i integralność danych" {
+        id: "NF9-NF12"
+        text: "Wymagania określają zachowanie aplikacji przy utracie Bluetooth i internetu oraz ochronę danych lokalnych i ich spójność podczas synchronizacji z Supabase."
+    }
+
+    requirement "Odporność na utratę połączenia Bluetooth" {
+        id: "NF9"
+        text: "Utrata połączenia Bluetooth z jednym z modułów pomiarowych nie powoduje awarii aplikacji ani utraty wcześniej zapisanych danych."
+    }
+
+    requirement "Działanie podczas utraty połączenia internetowego" {
+        id: "NF10"
+        text: "Utrata połączenia internetowego w trakcie wykonywania serii nie powoduje przerwania pomiarów, lokalnego zapisywania danych ani analizy ruchu."
+    }
+
+    requirement "Spójność synchronizowanych danych" {
+        id: "NF11"
+        text: "System zapewnia spójność danych pomiędzy lokalną bazą danych a bazą Supabase, zapobiegając powstawaniu zduplikowanych wykonań ćwiczeń i wyników analizy podczas ponawiania synchronizacji."
+    }
+
+    requirement "Odporność na przerwanie synchronizacji" {
+        id: "NF12"
+        text: "Przerwanie synchronizacji z zewnętrzną bazą danych nie powoduje utraty danych zapisanych lokalnie."
+    }
+
+    %% Hierarchia wymagań: kategoria zawiera wymagania szczegółowe.
+    "Niezawodność i integralność danych" - contains -> "Odporność na utratę połączenia Bluetooth"
+    "Niezawodność i integralność danych" - contains -> "Działanie podczas utraty połączenia internetowego"
+    "Niezawodność i integralność danych" - contains -> "Spójność synchronizowanych danych"
+    "Niezawodność i integralność danych" - contains -> "Odporność na przerwanie synchronizacji"

@@ -1,0 +1,35 @@
+requirementDiagram
+    direction TB
+    %% Pełne polskie tytuły i opisy wymagań.
+    %% Pola oceny ryzyka i metody weryfikacji pominięto celowo.
+
+    requirement "Moduły pomiarowe i komunikacja" {
+        id: "F1-F4"
+        text: "Wymagania dotyczące rejestrowania danych z czujników IMU, transmisji Bluetooth Low Energy, rozpoznawania modułów pomiarowych oraz przełączania trybów ich pracy."
+    }
+
+    functionalRequirement "Tryb aktywny i tryb uśpienia" {
+        id: "F1"
+        text: "System umożliwia przełączanie modułów pomiarowych pomiędzy trybem aktywnym a trybem uśpienia w celu ograniczenia zużycia energii."
+    }
+
+    functionalRequirement "Rejestrowanie danych przez czujniki IMU" {
+        id: "F2"
+        text: "Moduły pomiarowe rejestrują wartości przyspieszenia i prędkości kątowej w trzech osiach za pomocą czujników IMU."
+    }
+
+    functionalRequirement "Przesyłanie danych przez Bluetooth Low Energy" {
+        id: "F3"
+        text: "System umożliwia przesyłanie danych pomiarowych z modułów do aplikacji mobilnej za pośrednictwem Bluetooth Low Energy."
+    }
+
+    functionalRequirement "Jednoznaczna identyfikacja modułów" {
+        id: "F4"
+        text: "System umożliwia jednoznaczną identyfikację poszczególnych modułów pomiarowych w celu rozróżniania źródeł odbieranych danych."
+    }
+
+    %% Hierarchia wymagań: kategoria zawiera wymagania szczegółowe.
+    "Moduły pomiarowe i komunikacja" - contains -> "Tryb aktywny i tryb uśpienia"
+    "Moduły pomiarowe i komunikacja" - contains -> "Rejestrowanie danych przez czujniki IMU"
+    "Moduły pomiarowe i komunikacja" - contains -> "Przesyłanie danych przez Bluetooth Low Energy"
+    "Moduły pomiarowe i komunikacja" - contains -> "Jednoznaczna identyfikacja modułów"

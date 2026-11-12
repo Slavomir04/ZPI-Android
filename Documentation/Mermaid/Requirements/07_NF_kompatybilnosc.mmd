@@ -1,0 +1,23 @@
+requirementDiagram
+    direction TB
+    %% Pełne polskie tytuły i opisy wymagań.
+    %% Pola oceny ryzyka i metody weryfikacji pominięto celowo.
+
+    requirement "Kompatybilność i utrzymywalność" {
+        id: "NF13-NF14"
+        text: "Wymagania określają minimalną wersję systemu Android oraz podział aplikacji na niezależne, możliwe do rozwijania i testowania moduły."
+    }
+
+    designConstraint "Zgodność z systemem Android" {
+        id: "NF13"
+        text: "Aplikacja mobilna zapewnia kompatybilność z urządzeniami działającymi pod kontrolą systemu Android w wersji 15 lub nowszej."
+    }
+
+    designConstraint "Modułowość architektury oprogramowania" {
+        id: "NF14"
+        text: "Architektura oprogramowania zapewnia rozdzielenie modułów komunikacji Bluetooth, rejestracji danych, analizy ruchu, lokalnego przechowywania danych oraz synchronizacji z Supabase, umożliwiając ich niezależne rozwijanie i testowanie."
+    }
+
+    %% Hierarchia wymagań: kategoria zawiera wymagania szczegółowe.
+    "Kompatybilność i utrzymywalność" - contains -> "Zgodność z systemem Android"
+    "Kompatybilność i utrzymywalność" - contains -> "Modułowość architektury oprogramowania"
