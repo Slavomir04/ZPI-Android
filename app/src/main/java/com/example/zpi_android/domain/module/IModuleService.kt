@@ -12,7 +12,7 @@ interface IModuleService {
     suspend fun cancel()
 
     /**
-     * Register module, update it with desire routes
+     * Registers or replaces a module and its routes, preserving its StateFlow.
      */
     suspend fun <State : Any> registerModule(
         moduleBuilder: () -> IModule<ImuData, State>,

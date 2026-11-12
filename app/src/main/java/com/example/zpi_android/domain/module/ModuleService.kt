@@ -93,7 +93,8 @@ class ModuleService (
 
         val convertedDataMap : MutableMap<String, List<ImuData>> = mutableMapOf()
         for ((k,q) in dataSnap) {
-            convertedDataMap[k] = aggregatorFunction(q.toList())
+            val ordered = q.toList().sortedWith(comparator)
+            convertedDataMap[k] = aggregatorFunction(ordered)
         }
 
         mutexModuleHolders.withLock {
@@ -121,7 +122,6 @@ class ModuleService (
         identifier: String,
         stateType: KClass<State>,
     ): StateFlow<State?> {
-        val newModule = moduleBuilder()
         mutexModuleHolders.withLock {
             val existing = moduleHolders[identifier]
             if (existing != null) {
@@ -130,10 +130,11 @@ class ModuleService (
                 }
                 @Suppress("UNCHECKED_CAST")
                 val typedHolder = existing as ModuleHolder<State>
-                typedHolder.overrideModule(newModule, routes)
+                typedHolder.overrideModule(moduleBuilder(), routes)
                 return typedHolder.state
             }
 
+            val newModule = moduleBuilder()
             val holder = ModuleHolder(newModule, routes, stateType)
             moduleHolders[identifier] = holder
             return holder.state
@@ -142,13 +143,9 @@ class ModuleService (
 
     override suspend fun deregisterModule(identifier: String) {
         mutexModuleHolders.withLock {
-            with(moduleHolders[identifier]){
-                if (this != null) {
-                    moduleHolders.remove(identifier)
-                }else{
-                    throw IllegalArgumentException("Module with identifier $identifier does not exist")
-                }
-            }
+            val holder = moduleHolders.remove(identifier)
+                ?: throw IllegalArgumentException("Module with identifier $identifier does not exist")
+            holder.closeModule()
         }
     }
 
@@ -157,7 +154,6 @@ class ModuleService (
             return moduleHolders.contains(identifier)
         }
     }
-
 
     override suspend fun <State : Any> getModuleState(
         identifier: String,
@@ -205,12 +201,15 @@ class ModuleService (
         }
     }
 
-    data class ModuleHolder<State : Any>(
+    private class ModuleHolder<State : Any>(
         private var module : IModule<ImuData, State>,
-        var routes: Set<String>,
+        routes: Set<String>,
         val stateType: KClass<State>,
     ){
-        private var _state : MutableStateFlow<State> = MutableStateFlow(module.getState())
+        var routes: Set<String> = routes.toSet()
+            private set
+
+        private var _state : MutableStateFlow<State> = MutableStateFlow(startModule(module))
         val state : StateFlow<State?> = _state
 
         fun modifyModule(modifierModule: (IModule<ImuData, State>) -> Unit){
@@ -227,9 +226,28 @@ class ModuleService (
         }
 
         fun overrideModule(module: IModule<ImuData, State>, routes: Set<String>){
-            this.module = module
-            this.routes = routes
-            _state.value = module.getState()
+            val newState = if (this.module !== module) {
+                val state = startModule(module)
+                this.module.onClose()
+                this.module = module
+                state
+            } else module.getState()
+            this.routes = routes.toSet()
+            _state.value = newState
+        }
+
+        fun closeModule() {
+            module.onClose()
+        }
+
+        private fun startModule(module: IModule<ImuData, State>): State {
+            try {
+                module.onStart()
+                return module.getState()
+            } catch (exception: Exception) {
+                module.onClose()
+                throw exception
+            }
         }
     }
 }

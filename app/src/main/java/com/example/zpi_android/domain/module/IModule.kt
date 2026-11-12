@@ -1,6 +1,10 @@
 package com.example.zpi_android.domain.module
 
 interface IModule<D, S> {
+    fun onStart() {}
+
+    fun onClose() {}
+
     /**
      * Update module with new data, update state
      * @return new state
