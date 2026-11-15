@@ -43,8 +43,11 @@ internal object ExerciseDataQueries {
     /**
      * Sama kolumna wykresów (`imu_samples`) ćwiczenia [exerciseId] użytkownika [userId] – bez reszty ćwiczenia,
      * szablonu i urządzeń. Emituje `null`, gdy ćwiczenie nie ma DATA.
+     *
+     * `watch` PowerSync wymaga niepustego typu wiersza, więc pustą kolumnę mapujemy na `""`
+     * (kodek czyta ją jako brak wykresów), a `null` zostaje tylko dla braku wiersza.
      */
-    fun observeChartData(queries: Queries, exerciseId: String, userId: String): Flow<String?> = queries.watch(
+    fun observeChartData(queries: Queries, exerciseId: String, userId: String): Flow<String?> = queries.watch<String>(
         """
             SELECT data.imu_samples AS chart_data
             FROM ${DataEntity.tableName} AS data
@@ -52,8 +55,8 @@ internal object ExerciseDataQueries {
             WHERE data.exercise_id = ? AND exercise.user_id = ? AND exercise.deleted_at IS NULL
         """.trimIndent(),
         listOf(exerciseId, userId),
-        mapper = { cursor -> cursor.getStringOptional("chart_data") },
-    ).map { rows -> rows.firstOrNull() }
+        mapper = { cursor -> cursor.getStringOptional("chart_data").orEmpty() },
+    ).map { rows: List<String> -> rows.firstOrNull() }
 
     fun deleteByExerciseId(context: ConnectionContext, exerciseId: String) {
         context.execute("DELETE FROM ${DataEntity.tableName} WHERE exercise_id = ?", listOf(exerciseId))
