@@ -13,8 +13,15 @@ class ImuLowPassFilterTest {
     private val halfStepCutoffHz = ln(2.0) / (2.0 * PI * 0.01)
 
     @Test
-    fun rejectsNonPositiveAndNaNCutoffFrequencies() {
-        for (cutoff in listOf(0.0, -1.0, Double.NaN)) {
+    fun filtersAcrossUnsignedControllerTimestampWrap() {
+        val filter = halfStepFilter()
+        filter(listOf(sample(0xFFFF_FFFFL - 4_999, 0)))
+        assertEquals(500.toShort(), filter(listOf(sample(5_000, 1_000))).single().accelX)
+    }
+
+    @Test
+    fun rejectsInvalidCutoffFrequencies() {
+        for (cutoff in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
             assertThrows(IllegalArgumentException::class.java) { ImuLowPassFilter(accelCutoffHz = cutoff) }
             assertThrows(IllegalArgumentException::class.java) { ImuLowPassFilter(gyroCutoffHz = cutoff) }
         }
@@ -65,7 +72,7 @@ class ImuLowPassFilterTest {
     }
 
     @Test
-    fun continuesFilteringAcrossBatchesUsingActualControllerIntervals() {
+    fun usesActualControllerIntervals() {
         val filter = halfStepFilter()
         filter(listOf(sample(0, 0)))
 
@@ -78,8 +85,7 @@ class ImuLowPassFilterTest {
 
     @Test
     fun keepsFractionalHistoryUntilOutputIsRounded() {
-        val quarterStepCutoff = -ln(0.75) / (2.0 * PI * 0.01)
-        val filter = ImuLowPassFilter(quarterStepCutoff, quarterStepCutoff)
+        val filter = ImuLowPassFilter(-ln(0.75) / (2.0 * PI * 0.01), -ln(0.75) / (2.0 * PI * 0.01))
         filter(listOf(sample(0, 0)))
 
         val result = filter(listOf(sample(10_000, 1), sample(20_000, 1), sample(30_000, 1)))
@@ -107,7 +113,7 @@ class ImuLowPassFilterTest {
     }
 
     @Test
-    fun repeatedAndOlderTimestampsPassThroughWithoutChangingFilterHistory() {
+    fun ignoresRepeatedAndOlderTimestamps() {
         val filter = halfStepFilter()
         filter(listOf(sample(1_000, 0)))
         val duplicate = sample(1_000, 10_000)

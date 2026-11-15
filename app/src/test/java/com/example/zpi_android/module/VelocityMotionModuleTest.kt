@@ -154,6 +154,42 @@ class VelocityMotionModuleTest {
     }
 
     @Test
+    fun `zerowanie z zewnatrz - predkosc 0 i wyjscie z UNRELIABLE bez czekania na bezruch`() {
+        val strict = VelocityMotionModule(VelocityTrackerSettings(maxVelocityUncertaintyMs = 0.3))
+        val steps = stream(seconds = 8)
+        var forcedAtUs: Long? = null
+        val results = steps.map { step ->
+            val state = strict.update(listOf(step.sample)).devices.getValue(ID)
+            if (forcedAtUs == null && state.estimationStatus == MotionStatus.UNRELIABLE) {
+                strict.zeroVelocityUpdate()
+                forcedAtUs = step.timelineUs
+                step to strict.getState().devices.getValue(ID)
+            } else step to state
+        }
+        val forced = results.first { it.first.timelineUs == forcedAtUs }.second
+        assertEquals(MotionStatus.STATIONARY, forced.estimationStatus)
+        assertEquals(0.0, forced.velZ, 0.0)
+        // Zaraz po zerowaniu tracker liczy dalej (TRACKING), a nie czeka w UNRELIABLE na bezruch.
+        val next = results.first { it.first.timelineUs > forcedAtUs!! }.second
+        assertTrue(next.estimationStatus == MotionStatus.TRACKING || next.estimationStatus == MotionStatus.STATIONARY)
+    }
+
+    @Test
+    fun `zerowanie z zewnatrz przed kalibracja nic nie robi, kalibracja od nowa wraca do INITIALIZING`() {
+        val module = VelocityMotionModule()
+        val steps = stream(seconds = 3)
+        module.update(listOf(steps.first().sample))
+        module.zeroVelocityUpdate()
+        assertEquals(MotionStatus.INITIALIZING, module.getState().devices.getValue(ID).estimationStatus)
+
+        steps.drop(1).forEach { module.update(listOf(it.sample)) }
+        assertTrue(module.getState().devices.getValue(ID).estimationStatus != MotionStatus.INITIALIZING)
+        module.calibrate()
+        assertEquals(MotionStatus.INITIALIZING, module.getState().devices.getValue(ID).estimationStatus)
+        assertEquals(0.0, module.getState().devices.getValue(ID).velZ, 0.0)
+    }
+
+    @Test
     fun `przepelnienie zegara modulu nie przerywa sledzenia`() {
         // Zegar modułu przekręca się (2³² µs) w środku nagrania – w trakcie 3. powtórzenia.
         val results = track(stream(seconds = 15, controllerOffsetUs = 0x1_0000_0000L - 8_000_000L))

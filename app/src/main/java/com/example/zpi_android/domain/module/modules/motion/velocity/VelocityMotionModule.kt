@@ -2,7 +2,7 @@ package com.example.zpi_android.domain.module.modules.motion.velocity
 
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.motion.DeviceMotionState
-import com.example.zpi_android.domain.module.modules.motion.IMotion
+import com.example.zpi_android.domain.module.modules.motion.IMotionModule
 import com.example.zpi_android.domain.module.modules.motion.MotionState
 import com.example.zpi_android.domain.module.modules.motion.MotionStatus
 import com.example.zpi_android.domain.module.modules.motion.impl.MotionVector3
@@ -15,7 +15,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * Szacowanie prędkości modułu z IMU – implementacja [IMotion] nastawiona na prędkość pionową sztangi.
+ * Szacowanie prędkości modułu z IMU – implementacja [IMotionModule] nastawiona na prędkość pionową sztangi.
  *
  * **Układ odniesienia.** Po kalibracji (bezruch na starcie) oś Z układu odniesienia wskazuje **w górę**
  * (przeciwnie do grawitacji), a X i Y leżą poziomo. W [DeviceMotionState]:
@@ -35,6 +35,10 @@ import kotlin.math.sqrt
  *    Przerwa w danych / nasycenie czujnika / nieznany zakres → `INTERRUPTED` (prędkość 0).
  *    **Z obu stanów moduł wraca sam** przy najbliższym bezruchu (bez ponownej kalibracji od zera).
  *
+ * **Sterowanie z zewnątrz.** [zeroVelocityUpdate] zeruje prędkość na żądanie, np. gdy inny moduł (detektor faz)
+ * uznał pauzę; działa też w stanach `UNRELIABLE` / `INTERRUPTED` i od razu z nich wyprowadza. [calibrate]
+ * zaczyna kalibrację od nowa (`INITIALIZING`). Własne wykrywanie bezruchu z punktu 3 działa niezależnie od tego.
+ *
  * **Czas** to zegar modułu ([ImuData.controllerTimestampUs], 32-bit `micros()` z obsługą przepełnienia).
  * Próbki są porządkowane po nim, nie po czasie odbioru – kilka pomiarów w jednym pakiecie BLE (planowane
  * paczkowanie) ma ten sam czas odbioru, ale różne czasy modułu. Restart modułu (zegar od zera) jest rozpoznawany
@@ -45,7 +49,7 @@ import kotlin.math.sqrt
  */
 class VelocityMotionModule(
     private val settings: VelocityTrackerSettings = VelocityTrackerSettings(),
-) : IMotion {
+) : IMotionModule {
 
     private val estimators = HashMap<String, DeviceVelocityEstimator>()
     private var state = MotionState()
@@ -65,6 +69,23 @@ class VelocityMotionModule(
     }
 
     override fun getState(): MotionState = state
+
+    /** Zerowanie prędkości we wszystkich modułach, które mają już kalibrację (patrz [DeviceVelocityEstimator.forceZeroVelocity]). */
+    override fun zeroVelocityUpdate() {
+        estimators.values.forEach { it.forceZeroVelocity() }
+        publishAll()
+    }
+
+    /** Kalibracja od nowa we wszystkich modułach: wymaga ponownie bezruchu przez czas kalibracji. */
+    override fun calibrate() {
+        estimators.values.forEach { it.recalibrate() }
+        publishAll()
+    }
+
+    private fun publishAll() {
+        val snapshots = estimators.mapValues { it.value.snapshot() }
+        state = MotionState(devices = state.devices + snapshots, updatedDeviceIds = snapshots.keys)
+    }
 
     override fun reset(): MotionState {
         estimators.clear()
@@ -96,6 +117,8 @@ internal class DeviceVelocityEstimator(
     private var calibrationAnchor: MotionVector3? = null
 
     // Śledzenie.
+    /** Ostatnie przyspieszenie w osiach czujnika (m/s²) – do korekty przechyłu przy zerowaniu z zewnątrz. */
+    private var lastAcceleration: MotionVector3? = null
     private var orientation = Quaternion.IDENTITY
     private var gravityReference = MotionVector3(0.0, 0.0, GRAVITY)
     private var gyroscopeBias = MotionVector3()
@@ -143,6 +166,7 @@ internal class DeviceVelocityEstimator(
         val acceleration = MotionVector3(sample.accelX.toDouble(), sample.accelY.toDouble(), sample.accelZ.toDouble()) * (GRAVITY / accelLsbPerG)
         val angularVelocity = MotionVector3(sample.gyroX.toDouble(), sample.gyroY.toDouble(), sample.gyroZ.toDouble()) * (1.0 / gyroLsbPerDps)
 
+        lastAcceleration = acceleration
         if (status == MotionStatus.INITIALIZING) {
             calibrate(acceleration, angularVelocity, elapsedSeconds)
         } else {
@@ -263,6 +287,39 @@ internal class DeviceVelocityEstimator(
         else -> velocity.magnitude <= settings.zeroVelocityGateMs || stillSeconds >= settings.longStillDurationSeconds
     }
 
+    /**
+     * Zerowanie na żądanie (moduł stoi – tak twierdzi np. detektor faz). Bez kalibracji nic nie robi.
+     * Przechył korygujemy do ostatniego odczytu grawitacji: w całości po przerwie / niepewności, inaczej częściowo,
+     * bo pojedynczy odczyt w pauzie z drżeniem rąk jest zaszumiony. Dryfu żyroskopu nie ruszamy – do tego potrzebny
+     * jest dłuższy, pewny bezruch (wykrywany w [track]).
+     */
+    fun forceZeroVelocity() {
+        if (status == MotionStatus.INITIALIZING) return
+        lastAcceleration?.let { acceleration ->
+            val weight = if (fullTiltCorrectionPending) 1.0 else EXTERNAL_TILT_CORRECTION_WEIGHT
+            orientation = (Quaternion.align(orientation.rotate(acceleration), gravityReference, weight) * orientation).normalized()
+        }
+        fullTiltCorrectionPending = false
+        stillSeconds = 0.0
+        zeroVelocityUpdate()
+    }
+
+    /** Kalibracja od nowa – stan jak po połączeniu modułu (czas ostatniej próbki zostaje). */
+    fun recalibrate() {
+        status = MotionStatus.INITIALIZING
+        resetCalibration()
+        orientation = Quaternion.IDENTITY
+        gyroscopeBias = MotionVector3()
+        previousAngularVelocity = MotionVector3()
+        stillSeconds = 0.0
+        fullTiltCorrectionPending = false
+        velocity = MotionVector3()
+        linearAcceleration = MotionVector3()
+        previousLinear = MotionVector3()
+        velocityUncertainty = 0.0
+        orientationUncertaintyRadians = 0.0
+    }
+
     private fun zeroVelocityUpdate() {
         status = MotionStatus.STATIONARY
         velocity = MotionVector3()
@@ -300,6 +357,8 @@ internal class DeviceVelocityEstimator(
         const val GRAVITY = 9.80665
         /** Dryf żyroskopu doganiamy wolniej niż przechył – krótkie pauzy z drżeniem rąk nie mogą go przestawić. */
         const val GYRO_BIAS_TIME_CONSTANT_SECONDS = 2.0
+        /** Jaką część odchyłki przechyłu poprawia jedno zerowanie z zewnątrz (gdy nie było przerwy). */
+        const val EXTERNAL_TILT_CORRECTION_WEIGHT = 0.3
     }
 }
 

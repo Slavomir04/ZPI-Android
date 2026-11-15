@@ -1,7 +1,8 @@
 package com.example.zpi_android.domain.module.modules.phase
 
 import com.example.zpi_android.domain.module.imuSample
-import com.example.zpi_android.domain.module.modules.phase.impl.BMI270LinearVerticalPhaseDetector
+import com.example.zpi_android.domain.module.modules.phase.impl.linear.BMI270LinearVerticalPhaseDetector
+import com.example.zpi_android.domain.module.modules.phase.impl.linear.BMI270LinearVerticalPhaseDetector.Thresholds
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
@@ -9,8 +10,54 @@ import org.junit.Test
 
 class BMI270LinearVerticalPhaseDetectorTest {
     @Test
+    fun calibrationUsesCurrentAccelerationAndSurvivesReset() {
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
+            Thresholds(outboundDurationMs = 0, returnDurationMs = 0, restDurationMs = 0),
+        )
+        assertThrows(IllegalStateException::class.java) { module.calibrate() }
+        module.update(listOf(imuSample(controllerTimestampUs = 0, accelZ = 24_576)))
+
+        module.calibrate()
+
+        assertEquals(MovementPhase.REST, module.getState().phase)
+        assertEquals(MovementPhase.REST, module.update(listOf(
+            imuSample(controllerTimestampUs = 1_000, accelZ = 24_576),
+        )).phase)
+        assertEquals(MovementPhase.OUTBOUND, module.update(listOf(
+            imuSample(controllerTimestampUs = 2_000, accelZ = 28_672),
+        )).phase)
+        module.reset()
+        assertThrows(IllegalStateException::class.java) { module.calibrate() }
+        assertEquals(MovementPhase.REST, module.update(listOf(
+            imuSample(controllerTimestampUs = 0, accelZ = 24_576),
+        )).phase)
+    }
+
+    @Test
+    fun calibrationClearsPendingPhaseConfirmation() {
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
+            Thresholds(outboundDurationMs = 100, returnDurationMs = 100, restDurationMs = 100),
+        )
+        module.update(listOf(
+            imuSample(controllerTimestampUs = 0),
+            imuSample(controllerTimestampUs = 100_000),
+            imuSample(controllerTimestampUs = 110_000, accelZ = 24_576),
+        ))
+
+        module.calibrate()
+
+        assertEquals(MovementPhase.REST, module.update(listOf(
+            imuSample(controllerTimestampUs = 160_000, accelZ = 28_672),
+            imuSample(controllerTimestampUs = 210_000, accelZ = 28_672),
+        )).phase)
+        assertEquals(MovementPhase.OUTBOUND, module.update(listOf(
+            imuSample(controllerTimestampUs = 260_000, accelZ = 28_672),
+        )).phase)
+    }
+
+    @Test
     fun startsUnknownAndKeepsStateForEmptyBatch() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
         val state = module.getState()
 
         assertEquals(MovementPhase.UNKNOWN, state.phase)
@@ -19,7 +66,7 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun confirmsRestOnlyAfterTheConfiguredDuration() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector.create()
 
         assertEquals(MovementPhase.UNKNOWN, module.update(listOf(
             imuSample(controllerTimestampUs = 0),
@@ -32,9 +79,11 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun keepsPhaseEntryTimestampWhileAccelerationChangesOrTheNextPhaseIsPending() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector(PhaseDetectorThresholds(
-            outboundDurationMs = 0,
-        ))
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
+            Thresholds(
+                outboundDurationMs = 0,
+            )
+        )
         val outbound = module.update(listOf(imuSample(controllerTimestampUs = 0, accelZ = 24_576)))
 
         assertEquals(MovementPhase.OUTBOUND, outbound.phase)
@@ -78,14 +127,16 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun keepsPreviousPhaseBetweenThresholdsAndDetectsRestAtInclusiveBoundary() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector(PhaseDetectorThresholds(
-            outboundAccelerationG = 0.25,
-            returnAccelerationG = 0.25,
-            restAccelerationG = 0.125,
-            outboundDurationMs = 0,
-            returnDurationMs = 0,
-            restDurationMs = 0,
-        ))
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
+            Thresholds(
+                outboundAccelerationG = 0.25,
+                returnAccelerationG = 0.25,
+                restAccelerationG = 0.125,
+                outboundDurationMs = 0,
+                returnDurationMs = 0,
+                restDurationMs = 0,
+            )
+        )
         val cases = listOf(
             1.25 to MovementPhase.UNKNOWN,
             1.5 to MovementPhase.OUTBOUND,
@@ -109,11 +160,13 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun changesPhaseAtEachConfiguredTimeBoundaryUsingReceptionTime() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector(PhaseDetectorThresholds(
-            outboundDurationMs = 20,
-            returnDurationMs = 30,
-            restDurationMs = 40,
-        ))
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
+            Thresholds(
+                outboundDurationMs = 20,
+                returnDurationMs = 30,
+                restDurationMs = 40,
+            )
+        )
         val cases = listOf(
             Triple(0L, 24_576, MovementPhase.UNKNOWN),
             Triple(19_999L, 24_576, MovementPhase.UNKNOWN),
@@ -139,7 +192,7 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun restartsPendingTransitionAfterConditionIsInterrupted() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
         module.update(listOf(imuSample(controllerTimestampUs = 0, accelZ = 24_576)))
         module.update(listOf(imuSample(controllerTimestampUs = 19_000, accelZ = 24_576)))
         module.update(listOf(imuSample(controllerTimestampUs = 20_000)))
@@ -155,7 +208,7 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun restartsTimerWhenPendingPhaseChanges() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
         module.update(listOf(imuSample(controllerTimestampUs = 0, accelZ = 24_576)))
         module.update(listOf(imuSample(controllerTimestampUs = 19_000, accelZ = 8_192)))
         module.update(listOf(imuSample(controllerTimestampUs = 20_000, accelZ = 24_576)))
@@ -170,7 +223,7 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun sortsSamplesByReceptionTimeBeforeProcessingBatch() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
         val state = module.update(listOf(
             imuSample(controllerTimestampUs = 3, receptionTimestampUs = 20_000, accelZ = 24_576),
             imuSample(controllerTimestampUs = 1, receptionTimestampUs = 0, accelZ = 24_576),
@@ -182,7 +235,7 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun duplicateAndOlderSamplesDoNotChangeStateOrAdvancePendingTransition() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
         val first = imuSample(controllerTimestampUs = 1_000, accelZ = 24_576)
         val state = module.update(listOf(first))
 
@@ -224,7 +277,7 @@ class BMI270LinearVerticalPhaseDetectorTest {
 
     @Test
     fun resetClearsReadingsSampleHistoryAndPendingTransition() {
-        val module: PhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector()
         val first = imuSample(controllerTimestampUs = 0, accelZ = 24_576)
         assertEquals(MovementPhase.OUTBOUND, module.update(listOf(
             first,
@@ -248,19 +301,45 @@ class BMI270LinearVerticalPhaseDetectorTest {
     @Test
     fun rejectsInvalidThresholdConfiguration() {
         for (value in listOf(-1.0, 0.0, Double.NaN, Double.POSITIVE_INFINITY)) {
-            assertThrows(IllegalArgumentException::class.java) { PhaseDetectorThresholds(outboundAccelerationG = value) }
-            assertThrows(IllegalArgumentException::class.java) { PhaseDetectorThresholds(returnAccelerationG = value) }
+            assertThrows(IllegalArgumentException::class.java) {
+                Thresholds(
+                    outboundAccelerationG = value
+                )
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                Thresholds(
+                    returnAccelerationG = value
+                )
+            }
         }
-        assertThrows(IllegalArgumentException::class.java) { PhaseDetectorThresholds(restAccelerationG = -0.1) }
-        assertThrows(IllegalArgumentException::class.java) { PhaseDetectorThresholds(restAccelerationG = 0.2) }
-        assertThrows(IllegalArgumentException::class.java) { PhaseDetectorThresholds(outboundDurationMs = -1) }
-        assertThrows(IllegalArgumentException::class.java) { PhaseDetectorThresholds(returnDurationMs = -1) }
-        assertThrows(IllegalArgumentException::class.java) { PhaseDetectorThresholds(restDurationMs = -1) }
+        assertThrows(IllegalArgumentException::class.java) {
+            Thresholds(
+                restAccelerationG = -0.1
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Thresholds(
+                restAccelerationG = 0.2
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Thresholds(
+                outboundDurationMs = -1
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            Thresholds(
+                returnDurationMs = -1
+            )
+        }
+        assertThrows(IllegalArgumentException::class.java) { Thresholds(restDurationMs = -1) }
     }
 
-    private fun immediateModule(): PhaseDetectorModule = BMI270LinearVerticalPhaseDetector(PhaseDetectorThresholds(
-        outboundDurationMs = 0,
-        returnDurationMs = 0,
-        restDurationMs = 0,
-    ))
+    private fun immediateModule(): IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
+        Thresholds(
+            outboundDurationMs = 0,
+            returnDurationMs = 0,
+            restDurationMs = 0,
+        )
+    )
 }

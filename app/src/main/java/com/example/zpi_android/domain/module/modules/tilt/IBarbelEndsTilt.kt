@@ -11,17 +11,16 @@ interface IBarbelEndsTilt : IModule<ImuData, BarbellEndsTiltState> {
 
     fun assignDevices(left: TiltSensorConfiguration?, right: TiltSensorConfiguration?): BarbellEndsTiltState
 
-    /** Calibration and mounting configuration follow the device when sides are swapped. */
-    fun swapDevices(): BarbellEndsTiltState
-
+    /**
+     * Set reference point of [BarbellSide]
+     */
     fun calibrate(side: BarbellSide): Boolean
 
-    /** Calibrates all assigned sensors atomically; fails if any assigned sensor has no valid tilt. */
+    /**
+     * Set reference point
+     */
     fun calibrate(): Boolean
 
-    fun clearCalibration(side: BarbellSide): BarbellEndsTiltState
-
-    fun clearCalibration(): BarbellEndsTiltState
 }
 
 data class BarbellEndsTiltState(

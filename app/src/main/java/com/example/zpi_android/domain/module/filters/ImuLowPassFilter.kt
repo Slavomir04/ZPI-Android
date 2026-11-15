@@ -11,8 +11,8 @@ class ImuLowPassFilter(
 ) : (List<ImuData>) -> List<ImuData> {
 
     init {
-        require(accelCutoffHz > 0.0)
-        require(gyroCutoffHz > 0.0)
+        require(accelCutoffHz.isFinite() && accelCutoffHz > 0.0)
+        require(gyroCutoffHz.isFinite() && gyroCutoffHz > 0.0)
     }
 
     private data class DeviceState(
@@ -29,7 +29,6 @@ class ImuLowPassFilter(
         }
 
     private fun filter(sample: ImuData): ImuData {
-        val timestamp = sample.controllerTimestampUs
 
         val accel = doubleArrayOf(
             sample.accelX.toDouble(),
@@ -47,23 +46,23 @@ class ImuLowPassFilter(
 
         if (state == null) {
             states[sample.deviceId] = DeviceState(
-                timestampUs = timestamp,
+                timestampUs = sample.controllerTimestampUs,
                 accel = accel,
                 gyro = gyro
             )
             return sample
         }
 
-        val deltaUs = timestamp - state.timestampUs
-
-        if (deltaUs <= 0L) {
-            return sample
-        }
-
+        val timestamp = sample.controllerTimestampUs
+        val delta = timestamp - state.timestampUs
+        val deltaUs = if (timestamp in 0..0xFFFF_FFFFL && state.timestampUs in 0..0xFFFF_FFFFL) {
+            val wrapped = delta and 0xFFFF_FFFFL
+            if (wrapped in 1 until 0x8000_0000L) wrapped else 0L
+        } else delta
+        if (deltaUs <= 0L) return sample
         val dt = deltaUs / 1_000_000.0
-
-        val accelAlpha = alpha(accelCutoffHz, dt)
-        val gyroAlpha = alpha(gyroCutoffHz, dt)
+        val accelAlpha = 1.0 - exp(-2.0 * PI * accelCutoffHz * dt)
+        val gyroAlpha = 1.0 - exp(-2.0 * PI * gyroCutoffHz * dt)
 
         for (i in 0..2) {
             state.accel[i] += accelAlpha *
@@ -73,8 +72,8 @@ class ImuLowPassFilter(
                     (gyro[i] - state.gyro[i])
         }
 
-        state.timestampUs = timestamp
 
+        state.timestampUs = timestamp
         return sample.copy(
             accelX = state.accel[0].toRawShort(),
             accelY = state.accel[1].toRawShort(),
@@ -85,9 +84,6 @@ class ImuLowPassFilter(
             gyroZ = state.gyro[2].toRawShort()
         )
     }
-
-    private fun alpha(cutoffHz: Double, dt: Double): Double =
-        1.0 - exp(-2.0 * PI * cutoffHz * dt)
 
     private fun Double.toRawShort(): Short =
         roundToInt()
