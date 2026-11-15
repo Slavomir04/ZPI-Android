@@ -1,8 +1,12 @@
 package com.example.zpi_android.exercise
 
-import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
+import com.example.zpi_android.domain.exercise.ChartValues
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
@@ -54,7 +58,7 @@ class TemplateSoftDeleteTest {
         sequenceJson = TrainingPlan(listOf(SetStep())).toSequence(),
         createdAt = Instant.fromEpochMilliseconds(0),
     )
-    private val samples = listOf(ImuData("SIM-01", 1, 1, 100, 2, 3, 0, 0, 4096, 0, 0, 0))
+    private val charts = ExerciseCharts(sets = listOf(SetCharts(setNumber = 1, velocity = ChartData(timesMs = listOf(0, 120), series = listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.8f)))))))
     private val result = ExerciseResult(
         template = TemplateSnapshot("t1", "Wyciskanie", TrackingSettingsStep(), listOf(SetStep(8, 60.0))),
         startedAtEpochMs = 0,
@@ -65,7 +69,7 @@ class TemplateSoftDeleteTest {
     private suspend fun trainAndDelete(): String {
         templates.upsert(template)
         val exerciseId = exercises.upsert(
-            Exercise(name = "Wyciskanie", exerciseTemplate = template, data = ExerciseData(samples), result = result,
+            Exercise(name = "Wyciskanie", exerciseTemplate = template, data = ExerciseData(charts), result = result,
                 status = Exercise.Status.FINISHED, createdAt = Instant.fromEpochMilliseconds(0)),
         )
         repositories.now = Instant.fromEpochMilliseconds(5_000)
@@ -84,7 +88,7 @@ class TemplateSoftDeleteTest {
     }
 
     @Test
-    fun `historia zostaje - wynik i probki, szablon oznaczony jako usuniety`() = runBlocking<Unit> {
+    fun `historia zostaje - wynik i wykresy, szablon oznaczony jako usuniety`() = runBlocking<Unit> {
         val exerciseId = trainAndDelete()
         val history = exercises.observeHistoryItems().first()
         assertEquals(1, history.size)
@@ -92,7 +96,7 @@ class TemplateSoftDeleteTest {
         assertTrue(history.single().templateDeleted)
 
         val details = exercises.getById(exerciseId)!!
-        assertEquals(samples, details.data!!.imuSamples)
+        assertEquals(charts, details.data!!.charts)
         assertNotNull(details.exerciseTemplate.deletedAt)
         assertNotNull(exercises.observeById(exerciseId).first())
     }

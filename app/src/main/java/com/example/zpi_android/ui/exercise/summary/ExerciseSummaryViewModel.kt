@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.data.exercise.ExerciseHistory
 import com.example.zpi_android.data.exercise.HistoryEntry
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTotals
 import com.example.zpi_android.domain.exercise.SetRecord
@@ -50,6 +51,8 @@ data class ExerciseSummaryUiState(
     val templateDeleted: Boolean = false,
     /** Komunikat do pokazania (np. błąd zapisu korekty) albo `null`. */
     val message: String? = null,
+    /** Wykresy serii z DATA; `null` = jeszcze nie wczytane albo starsze ćwiczenie (wykresy z wyniku). */
+    val charts: ExerciseCharts? = null,
 ) {
     /** Wybrana seria albo `null` na ekranie podsumowania ćwiczenia. */
     val selectedSet: SetRecord? get() = selectedSetNumber?.let { number -> result?.sets?.firstOrNull { it.setNumber == number } }
@@ -80,9 +83,12 @@ class ExerciseSummaryViewModel @Inject constructor(
             emit(null)
         }
 
+    /** Wykresy z DATA. Błąd odczytu nie blokuje podsumowania – zostają wykresy z wyniku (starsze ćwiczenia). */
+    private val charts: Flow<ExerciseCharts?> = history.observeCharts(exerciseId).catch { emit(null) }
+
     /** Stan podsumowania. */
     val uiState: StateFlow<ExerciseSummaryUiState> =
-        combine(entry, message) { entry, message ->
+        combine(entry, message, charts) { entry, message, charts ->
             val result = entry?.result
             ExerciseSummaryUiState(
                 isLoading = false,
@@ -97,6 +103,7 @@ class ExerciseSummaryViewModel @Inject constructor(
                 isSimulated = entry?.isSimulated == true,
                 templateDeleted = entry?.templateDeleted == true,
                 message = message,
+                charts = charts,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExerciseSummaryUiState(exerciseId = exerciseId, selectedSetNumber = setNumber))
 

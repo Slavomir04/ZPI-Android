@@ -85,6 +85,15 @@ interface IExerciseRepository {
     fun observeHistoryItems(): Flow<List<ExerciseHistoryItem>> =
         observeAll().map { exercises -> exercises.mapNotNull { it.toHistoryItem() } }
 
+    /**
+     * Wykresy ćwiczenia z DATA ([ExerciseData.charts]); `null` = brak DATA albo starsze ćwiczenie bez wykresów.
+     *
+     * Domyślna implementacja czyta całe ćwiczenie. Implementacja bazodanowa powinna nadpisać ją zapytaniem
+     * o samą kolumnę wykresów – starsze ćwiczenia mają w DATA duże surowe próbki, których tu nie potrzeba.
+     */
+    fun observeCharts(exerciseId: String): Flow<ExerciseCharts?> =
+        observeById(exerciseId).map { it?.data?.charts }
+
     /** Lekki odpowiednik [observeById] dla ekranów podsumowania, które nie używają surowych próbek. */
     fun observeHistoryItemById(id: String): Flow<ExerciseHistoryItem?> =
         observeById(id).map { it?.toHistoryItem() }

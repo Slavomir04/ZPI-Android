@@ -1,9 +1,13 @@
 package com.example.zpi_android.exercise
 
-import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
+import com.example.zpi_android.domain.exercise.ChartValues
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
@@ -97,19 +101,19 @@ class ExerciseResultTest {
     }
 
     @Test
-    fun `updateResult zapisuje wynik i nie gubi surowych probek`() = runBlocking {
+    fun `updateResult zapisuje wynik i nie gubi wykresow`() = runBlocking {
         val repository = MockExerciseRepository()
         val template = ExerciseTemplate("t", "me", name = "Wyciskanie", sequenceJson = TrainingPlan(listOf(SetStep())).toSequence(), createdAt = Instant.fromEpochMilliseconds(0))
-        val samples = listOf(ImuData("SIM-01", 1, 1, 100, 2, 3, 0, 0, 4096, 0, 0, 0))
+        val charts = ExerciseCharts(sets = listOf(SetCharts(setNumber = 1, velocity = ChartData(timesMs = listOf(0, 120), series = listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.8f)))))))
         val id = repository.upsert(
-            Exercise(name = "Wyciskanie", exerciseTemplate = template, data = ExerciseData(samples), result = result,
+            Exercise(name = "Wyciskanie", exerciseTemplate = template, data = ExerciseData(charts), result = result,
                 status = Exercise.Status.FINISHED, createdAt = Instant.fromEpochMilliseconds(0)),
         )
         val corrected = result.withSet(set1.copy(correctedReps = 8))
         repository.updateResult(id, corrected)
         val stored = repository.getById(id)!!
         assertEquals(8, stored.result!!.sets.first().effectiveReps)
-        assertEquals(samples, stored.data!!.imuSamples)
+        assertEquals(charts, stored.data!!.charts)
         assertEquals(17, stored.result!!.totals().totalReps)
     }
 

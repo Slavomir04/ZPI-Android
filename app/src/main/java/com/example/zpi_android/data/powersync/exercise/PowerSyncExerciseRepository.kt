@@ -7,6 +7,7 @@ import com.example.zpi_android.data.powersync.exercise.queries.ExerciseQueries
 import com.example.zpi_android.data.powersync.exercise.queries.ExerciseTemplateQueries
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
 import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
@@ -43,8 +44,8 @@ class PowerSyncExerciseRepository(
         require(data == null || data.createdAt <= data.updatedAt) {
             "Exercise data updatedAt must not precede createdAt"
         }
-        val samples = data?.let { codec.imuSamplesToJson(it.imuSamples) }
         val settings = codec.chartSettingsToJson(data?.chartSettings)
+        val chartData = data?.let { codec.chartsToJson(it.charts) }
         val result = codec.exerciseResultToJson(exercise.result)
 
         withDomainErrors {
@@ -96,7 +97,7 @@ class PowerSyncExerciseRepository(
                     val dataEntity = DataEntity(
                         id = existingData?.id ?: UUID.randomUUID().toString(),
                         exerciseId = id,
-                        imuSamples = requireNotNull(samples),
+                        chartData = requireNotNull(chartData),
                         chartSettings = settings,
                         createdAt = data.createdAt.toEpochMilliseconds(),
                         updatedAt = data.updatedAt.toEpochMilliseconds(),
@@ -152,6 +153,16 @@ class PowerSyncExerciseRepository(
             if (userId == null) flowOf(emptyList()) else ExerciseQueries.observeHistory(database, userId)
         }
         .distinctUntilChanged()
+        .withDomainErrors()
+
+    override fun observeCharts(exerciseId: String): Flow<ExerciseCharts?> = auth.user
+        .map { it?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { userId ->
+            if (userId == null) flowOf(null) else ExerciseDataQueries.observeChartData(database, exerciseId, userId)
+        }
+        .distinctUntilChanged()
+        .map { json -> json?.let(codec::jsonToCharts) }
         .withDomainErrors()
 
     override fun observeHistoryItemById(id: String): Flow<ExerciseHistoryItem?> = auth.user

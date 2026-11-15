@@ -6,7 +6,7 @@ Ten plik zastępuje `uwagi-dla-zespolu-2026-11-07.md`: wszystko, co tam było i 
 - Trening działa od początku do końca na symulatorze i na emulatorze: wybór modułu, powtórzenia, pauzy, prędkość w m/s na żywo i w podsumowaniu, utrata połączenia w trakcie serii, ustawienia zaawansowane z podglądem.
 - Na prawdziwym module sprawdzone jest tylko połączenie i strumień danych (90–98 Hz, 1–6 % strat). Testy ruchu czekają na uchwyty.
 - **Pilne:** błąd RLS przy wysyłaniu EXERCISE blokuje całą synchronizację (Slavomir, niżej).
-- **Do ustalenia:** co robimy z surowymi danymi DATA (Slavomir, niżej). Od tej decyzji zależy następny etap frontendu.
+- **Do wykonania:** wszyscy na nowej wersji aplikacji, potem czyszczenie starych surowych próbek z DATA (Slavomir, niżej).
 
 ---
 
@@ -64,16 +64,19 @@ symulator (debug) ────────────────────�
      - polityki EXERCISE i DATA dopuszczają `template.user_id IS NULL`, **albo**
      - aplikacja przed treningiem z szablonu udostępnionego robi jego kopię.
    - **Niezależnie od decyzji:** w `uploadData` błędy nie do naprawienia (kody `22…`, `23…`, `42501`) logować i odrzucać (`transaction.complete(null)`). Błędy sieci rzucać dalej, żeby PowerSync ponowił.
-2. **DATA – decyzja potrzebna, zanim ruszy następny etap frontendu.**
-   - **Dziś:** próbka w JSON zajmuje ok. 234 B. Przy 2 modułach × 100 Hz to ok. 2,8 MB na minutę ruchu w jednym wierszu synchronizowanym przez PowerSync.
-   - **Pytanie 1:** czy DATA ma w ogóle iść do chmury?
-     - jeśli nie: zostaje lokalnie (tabela lokalna PowerSync) i problem znika;
-     - jeśli tak: niżej moja propozycja formatu.
-   - **Propozycja:**
-     - jeden wiersz na **serię i moduł**: `exercise_id, set_number, device_id, format_version, sample_count, payload`;
-     - `payload` binarnie (base64 w tekście albo `bytea`): nagłówek z zakresami i czasem startu, potem na próbkę **20 B** (u32 zegar modułu, i32 przesunięcie czasu odbioru, 6 × i16);
-     - wychodzi ok. 9× mniej niż w JSON, czyli ok. 120 kB na minutę na moduł (ok. 160 kB w base64).
-   - **Po stronie frontendu zrobię:** koder i dekoder z testami na atrapie repozytorium oraz odtwarzanie nagranej serii na ekranie „Testuj ustawienia” (strojenie progów na prawdziwych danych). Potrzebuję od Ciebie tylko interfejsu repozytorium, np. `saveSetData(...)` i `getSetData(exerciseId, setNumber)`.
+2. **DATA: punkty wykresów zamiast surowych próbek (zrobione po stronie aplikacji, bez zmian w schemacie).**
+   - Zasada: `EXERCISE.result` = agregaty (serie, powtórzenia, ciężar, pauzy, prędkości), `DATA` = dane do wykresów.
+     Surowych próbek nie zapisujemy.
+   - W **`DATA.imu_samples`** aplikacja zapisuje teraz obiekt JSON `ExerciseCharts` (uproszczone przebiegi serii,
+     algorytm RDP – kilkaset punktów na serię, kilka kB). Nazwa kolumny została historyczna; `chart_settings` bez zmian.
+     Ślady wykresów zniknęły też z `result`.
+   - **Bez migracji schematu.** Starsze wiersze z tablicą próbek aplikacja czyta jako „brak wykresów” (wykresy z `result`).
+   - **Wszyscy muszą przejść na nową wersję** – starszy build nie odczyta nowego formatu `imu_samples`
+     (np. `getById`) i dalej zapisywałby surowe próbki.
+   - Potem jednorazowo: `database/migracje/2026-11-15_data_usun_surowe_probki.sql` (usuwa stare próbki, nieodwracalne).
+   - Po stronie danych zmieniłem: `DataEntity` (pole `chartData` → kolumna `imu_samples`), `PowerSyncDataCodec`,
+     `ExerciseData` (bez `imuSamples`, z `charts`), nowe `observeCharts(exerciseId)` i testy instrumentalne DATA
+     (`PowerSyncExerciseRepositoryIntegrationTest`, `PowerSyncRepositoryObservationTest`). Rzuć okiem, czy pasuje.
 3. **`ImuData.accelRangeRaw` / `gyroRangeRaw` bez wartości domyślnych.** Stare surowe próbki się nie zdeserializują. Proponuję domyślnie `-1` = „zakres nieznany” (moduły już takie odrzucają).
 4. **Dwie paginacje** (`Page<T>` i `ExerciseHistoryPage`). `observeSearch` dla ćwiczeń ciągnie pełne DATA, więc nie nadaje się do list. Do ujednolicenia, np. `observeHistorySearch(): Page<List<ExerciseHistoryItem>>`.
 

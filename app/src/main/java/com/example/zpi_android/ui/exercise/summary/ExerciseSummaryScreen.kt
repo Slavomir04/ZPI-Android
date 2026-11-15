@@ -103,7 +103,13 @@ fun SetSummaryScreen(
             return@SummaryScaffold
         }
         ScreenHeader("Seria ${set.setNumber} z ${result.sets.size}", state.name)
-        SetSummaryContent(set, result.template.settings, editable = true, onCorrect = { reps, weight -> onCorrect(set.setNumber, reps, weight) })
+        SetSummaryContent(
+            set,
+            result.template.settings,
+            editable = true,
+            onCorrect = { reps, weight -> onCorrect(set.setNumber, reps, weight) },
+            charts = state.charts?.forSet(set.setNumber),
+        )
     }
 }
 

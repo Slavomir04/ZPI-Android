@@ -8,7 +8,11 @@ import com.powersync.db.getStringOptional
 data class DataEntity(
     val id: String,
     val exerciseId: String,
-    val imuSamples: String,
+    /**
+     * JSON punktów wykresów ([com.example.zpi_android.domain.exercise.ExerciseCharts]). Kolumna nazywa się
+     * historycznie `imu_samples` – dawniej trzymała surowe próbki; starsze wiersze mogą mieć tam jeszcze tablicę próbek.
+     */
+    val chartData: String,
     val chartSettings: String?,
     val createdAt: Long,
     val updatedAt: Long,
@@ -30,7 +34,7 @@ data class DataEntity(
         fun SqlCursor.toDataEntity(): DataEntity = DataEntity(
             id = getString("id"),
             exerciseId = getString("exercise_id"),
-            imuSamples = getString("imu_samples"),
+            chartData = getString("imu_samples"),
             chartSettings = getStringOptional("chart_settings"),
             createdAt = getLong("created_at"),
             updatedAt = getLong("updated_at"),

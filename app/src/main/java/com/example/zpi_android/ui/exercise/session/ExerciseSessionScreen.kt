@@ -68,6 +68,7 @@ import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TraceRecord
 import com.example.zpi_android.domain.module.symmetry.RepSymmetry
 import com.example.zpi_android.ui.common.charts.ChartColors
+import com.example.zpi_android.ui.exercise.mounting.MountingGuideDialog
 import com.example.zpi_android.ui.exercise.summary.SetSummaryContent
 import com.example.zpi_android.ui.exercise.summary.TestBadge
 import com.example.zpi_android.ui.exercise.summary.repSymmetryText
@@ -229,6 +230,11 @@ fun ExerciseSessionScreen(
             },
             onDismiss = { showExitDialog = false },
         )
+    }
+
+    // Instrukcja montażu przed pierwszą serią ćwiczenia z jednym modułem (do „Nie pokazuj więcej”).
+    if (state.showMountingGuide && state.phase == SessionPhase.READY) {
+        MountingGuideDialog(onConfirm = { dontShowAgain -> onAction(ExerciseSessionAction.DismissMountingGuide(dontShowAgain)) })
     }
 
     if (state.saveFailed) {
@@ -621,6 +627,7 @@ private fun SetSummaryPhaseContent(state: ExerciseSessionUiState, onAction: (Exe
         settings = state.settings,
         editable = true,
         onCorrect = { reps, weight -> onAction(ExerciseSessionAction.CorrectSet(last.setNumber, reps, weight)) },
+        charts = state.charts.forSet(last.setNumber),
     )
     if (state.hasMoreSets) {
         AppPanel(contentSpacing = 10.dp) {

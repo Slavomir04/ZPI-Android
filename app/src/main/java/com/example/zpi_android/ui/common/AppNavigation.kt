@@ -36,6 +36,7 @@ import com.example.zpi_android.domain.exercise.AdvancedTrackingSettings
 import com.example.zpi_android.ui.exercise.advanced.ADVANCED_RESULT_KEY
 import com.example.zpi_android.ui.exercise.advanced.PREVIEW_JSON
 import com.example.zpi_android.ui.exercise.advanced.TrackingPreviewRoute
+import com.example.zpi_android.ui.exercise.mounting.MountingGuideRoute
 import com.example.zpi_android.ui.exercise.editor.TemplateEditorRoute
 import com.example.zpi_android.ui.exercise.session.ExerciseSessionRoute
 import com.example.zpi_android.ui.exercise.setup.ExerciseSetupRoute
@@ -276,9 +277,17 @@ fun AppNavigation(
                 SetSummaryRoute(onBack = { navController.popBackStack() })
             }
             composable(AppDestination.EXERCISE_DEVICES.route) {
-                DeviceConnectionRoute(onBack = { navController.popBackStack() })
+                DeviceConnectionRoute(
+                    onBack = { navController.popBackStack() },
+                    onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) },
+                )
             }
-            composable(AppDestination.DEVICE_CONNECTION.route) { DeviceConnectionRoute() }
+            composable(AppDestination.DEVICE_CONNECTION.route) {
+                DeviceConnectionRoute(onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) })
+            }
+            composable(AppDestination.MOUNTING_GUIDE.route) {
+                MountingGuideRoute(onBack = { navController.popBackStack() })
+            }
         }
     }
 

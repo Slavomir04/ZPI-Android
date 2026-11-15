@@ -2,7 +2,12 @@ package com.example.zpi_android.data.powersync.exercise.queries
 
 import com.example.zpi_android.data.powersync.entity.DataEntity
 import com.example.zpi_android.data.powersync.entity.DataEntity.Companion.toDataEntity
+import com.example.zpi_android.data.powersync.entity.ExerciseEntity
+import com.powersync.db.Queries
+import com.powersync.db.getStringOptional
 import com.powersync.db.internal.ConnectionContext
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 internal object ExerciseDataQueries {
     fun findByExerciseId(context: ConnectionContext, exerciseId: String): DataEntity? = context.getOptional(
@@ -18,7 +23,7 @@ internal object ExerciseDataQueries {
                 VALUES (?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             listOf(
-                entity.id, entity.exerciseId, entity.imuSamples, entity.chartSettings,
+                entity.id, entity.exerciseId, entity.chartData, entity.chartSettings,
                 entity.createdAt, entity.updatedAt,
             ),
         )
@@ -31,9 +36,24 @@ internal object ExerciseDataQueries {
                 SET imu_samples = ?, chart_settings = ?, created_at = ?, updated_at = ?
                 WHERE id = ?
             """.trimIndent(),
-            listOf(entity.imuSamples, entity.chartSettings, entity.createdAt, entity.updatedAt, entity.id),
+            listOf(entity.chartData, entity.chartSettings, entity.createdAt, entity.updatedAt, entity.id),
         )
     }
+
+    /**
+     * Sama kolumna wykresów (`imu_samples`) ćwiczenia [exerciseId] użytkownika [userId] – bez reszty ćwiczenia,
+     * szablonu i urządzeń. Emituje `null`, gdy ćwiczenie nie ma DATA.
+     */
+    fun observeChartData(queries: Queries, exerciseId: String, userId: String): Flow<String?> = queries.watch(
+        """
+            SELECT data.imu_samples AS chart_data
+            FROM ${DataEntity.tableName} AS data
+            INNER JOIN ${ExerciseEntity.tableName} AS exercise ON exercise.id = data.exercise_id
+            WHERE data.exercise_id = ? AND exercise.user_id = ? AND exercise.deleted_at IS NULL
+        """.trimIndent(),
+        listOf(exerciseId, userId),
+        mapper = { cursor -> cursor.getStringOptional("chart_data") },
+    ).map { rows -> rows.firstOrNull() }
 
     fun deleteByExerciseId(context: ConnectionContext, exerciseId: String) {
         context.execute("DELETE FROM ${DataEntity.tableName} WHERE exercise_id = ?", listOf(exerciseId))

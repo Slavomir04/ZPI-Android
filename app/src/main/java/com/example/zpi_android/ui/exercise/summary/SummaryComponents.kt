@@ -41,8 +41,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.zpi_android.domain.exercise.BodySide
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTotals
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.ui.common.charts.ChartColors
@@ -133,6 +136,7 @@ fun SetSummaryContent(
     settings: TrackingSettingsStep,
     editable: Boolean,
     onCorrect: (reps: Int?, weightKg: Double?) -> Unit,
+    charts: SetCharts? = null,
 ) {
     // Najpierw pytanie o powtórzenia, jeśli wykrycie różni się od planu – zanim użytkownik przejdzie dalej.
     if (editable) {
@@ -141,7 +145,7 @@ fun SetSummaryContent(
         }
     }
     SetStatistics(record, settings)
-    SetCharts(record, settings)
+    SetChartPanels(record, settings, charts)
     if (editable) SetCorrectionPanel(record, onCorrect)
 }
 
@@ -205,8 +209,22 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
  * kolejnych powtórzeń – jej spadek w serii to klasyczna miara zmęczenia w treningu opartym na prędkości.
  */
 @Composable
-private fun VelocityCharts(record: SetRecord) {
-    record.velocityTrace?.takeIf { it.values.size >= MIN_TRACE_POINTS }?.let { trace ->
+private fun VelocityCharts(record: SetRecord, chart: ChartData?) {
+    val velocity = chart?.takeIf { it.isDrawable }?.valuesOf(ChartKeys.VELOCITY)
+    if (chart != null && velocity != null) {
+        AppPanel {
+            PanelTitle("Przebieg prędkości", "Prędkość pionowa: powyżej zera w górę, poniżej w dół${zoomHint(chart)}")
+            GimuLineChart(
+                x = chart.timesMs.map { it / 1000.0 },
+                series = listOf(ChartSeries("Prędkość", velocity.map(Float::toDouble), ChartColors.Primary)),
+                yUnit = "m/s",
+                xUnit = "s",
+                minY = null,
+                minVisibleX = TRACE_MIN_VISIBLE_SECONDS,
+            )
+        }
+    } else record.velocityTrace?.takeIf { it.values.size >= MIN_TRACE_POINTS }?.let { trace ->
+        // Starsze wyniki: przebieg co stały odstęp zapisany w wyniku serii.
         AppPanel {
             val durationSeconds = trace.values.size * trace.intervalMs / 1000.0
             val zoomHint = if (durationSeconds > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
@@ -233,6 +251,35 @@ private fun VelocityCharts(record: SetRecord) {
     }
 }
 
+/** Przyspieszenie z wykresów w DATA (punkty uproszczone, wspólna oś czasu dla lewej i prawej strony). */
+@Composable
+private fun AccelerationChart(chart: ChartData, settings: TrackingSettingsStep) {
+    if (!(settings.movementDynamics || settings.symmetryTracking)) return
+    val series = buildList {
+        chart.valuesOf(ChartKeys.LEFT)?.let { add(ChartSeries("Lewe", it.map(Float::toDouble), ChartColors.Left)) }
+        chart.valuesOf(ChartKeys.RIGHT)?.let { add(ChartSeries("Prawe", it.map(Float::toDouble), ChartColors.Right)) }
+        chart.valuesOf(ChartKeys.COMBINED)?.let { add(ChartSeries("Przyspieszenie", it.map(Float::toDouble), ChartColors.Primary)) }
+    }
+    if (series.isEmpty()) return
+    AppPanel {
+        PanelTitle("Przebieg przyspieszenia", "Bez grawitacji, szczyty zachowane${zoomHint(chart)}")
+        GimuLineChart(
+            x = chart.timesMs.map { it / 1000.0 },
+            series = series,
+            yUnit = "m/s²",
+            xUnit = "s",
+            minVisibleX = TRACE_MIN_VISIBLE_SECONDS,
+        )
+        if (series.size > 1) ChartLegend(series)
+    }
+}
+
+/** Podpowiedź o przybliżaniu, gdy wykres jest dłuższy niż dwa minimalne okna. */
+private fun zoomHint(chart: ChartData): String {
+    val durationSeconds = (chart.timesMs.lastOrNull() ?: 0) / 1000.0
+    return if (durationSeconds > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
+}
+
 /** „łącznie 6 s · moduł nie wrócił” – pomiary z tych fragmentów serii są niepełne. */
 private fun connectionGapsNote(record: SetRecord): String {
     val totalMs = record.connectionGaps.sumOf { it.durationMs }
@@ -241,10 +288,14 @@ private fun connectionGapsNote(record: SetRecord): String {
 }
 
 @Composable
-private fun SetCharts(record: SetRecord, settings: TrackingSettingsStep) {
-    VelocityCharts(record)
+private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, charts: SetCharts?) {
+    VelocityCharts(record, charts?.velocity)
     // Przebieg przyspieszenia – gdy mierzona była dynamika (także w trybie symetrii: Lewe/Prawe).
-    record.trace?.let { trace ->
+    val acceleration = charts?.acceleration?.takeIf { it.isDrawable }
+    if (acceleration != null) {
+        AccelerationChart(acceleration, settings)
+    } else record.trace?.let { trace ->
+        // Starsze wyniki: przebieg co stały odstęp zapisany w wyniku serii.
         val series = buildList {
             trace.left?.let { add(ChartSeries("Lewe", it.map(Float::toDouble), ChartColors.Left)) }
             trace.right?.let { add(ChartSeries("Prawe", it.map(Float::toDouble), ChartColors.Right)) }

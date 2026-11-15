@@ -1,8 +1,12 @@
 package com.example.zpi_android.data.integration
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.zpi_android.data.ImuData
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.ChartSettings
+import com.example.zpi_android.domain.exercise.ChartValues
+import com.example.zpi_android.domain.exercise.ExerciseCharts
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
@@ -46,7 +50,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
             assertEquals(user.id, row.getValue("user_id").jsonPrimitive.content)
             assertEquals(expected.name, row.getValue("name_snapshot").jsonPrimitive.content)
             val data = admin.rows("DATA", mapOf("exercise_id" to "eq.${expected.id}")).single()
-            assertEquals(Json.encodeToJsonElement(expectedData.imuSamples), data["imu_samples"])
+            assertEquals(Json.encodeToJsonElement(expectedData.charts), data["imu_samples"])
             assertEquals(Json.encodeToJsonElement(expectedData.chartSettings), data["chart_settings"])
         }
 
@@ -100,7 +104,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
             status = Exercise.Status.IN_PROGRESS,
             updatedAt = initial.updatedAt + 1.seconds,
             data = initialData.copy(
-                imuSamples = initialData.imuSamples.reversed(),
+                charts = initialData.charts.withSet(initialData.charts.sets.single().copy(setNumber = 2)),
                 chartSettings = ChartSettings("Time [s]", "Acceleration [m/s²]"),
                 updatedAt = initialData.updatedAt + 1.seconds,
             ),
@@ -140,7 +144,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         eventually {
             assertEquals(withEmptyData, reader.exercises.getById(requireNotNull(withEmptyData.id)))
             val row = admin.rows("DATA", mapOf("exercise_id" to "eq.${withEmptyData.id}")).single()
-            assertEquals(Json.encodeToJsonElement(emptyList<ImuData>()), row["imu_samples"])
+            assertEquals(Json.encodeToJsonElement(ExerciseCharts()), row["imu_samples"])
             assertEquals(JsonNull, row["chart_settings"])
         }
 
@@ -383,27 +387,19 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
     )
 
     private fun sampleData(): ExerciseData = ExerciseData(
-        imuSamples = listOf(
-            sample(1, 125, -250, 981),
-            sample(2, -50, 0, 975),
+        charts = ExerciseCharts(
+            sets = listOf(
+                SetCharts(
+                    setNumber = 1,
+                    velocity = ChartData(
+                        timesMs = listOf(0, 140, 620),
+                        series = listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.85f, -0.4f))),
+                    ),
+                ),
+            ),
         ),
         chartSettings = ChartSettings("Time", "Acceleration"),
         createdAt = now(),
-    )
-
-    private fun sample(sampleIndex: Long, accelX: Short, accelY: Short, accelZ: Short): ImuData = ImuData(
-        deviceId = "sensor-left",
-        controllerTimestampUs = sampleIndex * 1_000,
-        receptionTimestampUs = sampleIndex * 1_000 + 50,
-        refreshHz = 1_000,
-        accelRangeRaw = 1,
-        gyroRangeRaw = 2,
-        accelX = accelX,
-        accelY = accelY,
-        accelZ = accelZ,
-        gyroX = 25,
-        gyroY = -50,
-        gyroZ = 100,
     )
 
     private fun now(): Instant = Instant.fromEpochMilliseconds(Clock.System.now().toEpochMilliseconds())

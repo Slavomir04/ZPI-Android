@@ -1,6 +1,7 @@
 package com.example.zpi_android.data.exercise
 
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
 import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
 import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
@@ -13,6 +14,7 @@ import kotlin.time.ExperimentalTime
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 
 /**
@@ -131,6 +133,13 @@ class ExerciseHistory @Inject constructor(
                 exercise?.toEntry(recent) ?: recent?.toEntry(exerciseId)
             }
         }
+
+    /**
+     * Wykresy jednego treningu (DATA). Treningi z generatora danych testowych ich nie mają –
+     * podsumowanie rysuje wtedy przebiegi zapisane w wyniku.
+     */
+    fun observeCharts(exerciseId: String): Flow<ExerciseCharts?> =
+        if (SimulatedHistoryStore.isGeneratedId(exerciseId)) flowOf(null) else exercises.observeCharts(exerciseId)
 
     /**
      * Zapisuje korektę wyniku. Ekran odświeża się od razu (pamięć), a zapis do bazy trwa w tle –

@@ -44,6 +44,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.ui.common.components.AppPanel
+import com.example.zpi_android.ui.exercise.mounting.MountingGuideTexts
 import com.example.zpi_android.ui.common.components.BackTopBar
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.PanelTitle
@@ -374,13 +375,9 @@ private fun measuringMethodLabel(method: MeasuringSelectionMethod?): String = wh
     MeasuringSelectionMethod.SIMULATED_BUTTON -> "Wybrany symulowanym przyciskiem (tryb testowy)."
 }
 
-/** Treść instrukcji montażu modułów. */
-private val MOUNTING_STEPS = listOf(
-    "Zamocuj urządzenia po przeciwnych stronach sztangi lub maszyny, na elementach poruszających się razem z obciążeniem.",
-    "Nie montuj ich na obrotowych końcówkach gryfu, łożyskach ani dodatkowych ruchomych przegubach.",
-    "Zachowaj możliwie dużą odległość między urządzeniami, aby umożliwić dokładniejszy pomiar różnic ruchu.",
-    "Stań w pozycji początkowej ćwiczenia i naciśnij przycisk funkcyjny na urządzeniu znajdującym się po Twojej prawej stronie.",
-)
+/** Instrukcja przed ćwiczeniem z symetrią: montaż dwóch modułów + wskazanie prawego. */
+private val MOUNTING_STEPS = MountingGuideTexts.TWO_MODULES +
+    "Stań w pozycji początkowej ćwiczenia i naciśnij przycisk funkcyjny na urządzeniu znajdującym się po Twojej prawej stronie."
 
 @Preview(showBackground = true, backgroundColor = 0xFF020617, heightDp = 900)
 @Composable

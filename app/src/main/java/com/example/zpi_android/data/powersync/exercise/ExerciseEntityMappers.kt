@@ -31,10 +31,10 @@ internal fun ExerciseTemplateEntity.toDomain(requiredDevices: List<Device> = emp
     )
 
 internal fun DataEntity.toDomain(): ExerciseData = ExerciseData(
-    imuSamples = dataCodec.jsonToImuSamples(imuSamples),
     chartSettings = dataCodec.jsonToChartSettings(chartSettings),
     createdAt = Instant.fromEpochMilliseconds(createdAt),
     updatedAt = Instant.fromEpochMilliseconds(updatedAt),
+    charts = dataCodec.jsonToCharts(chartData),
 )
 
 internal fun ExerciseEntity.toDomain(template: ExerciseTemplate, data: ExerciseData?): Exercise = Exercise(

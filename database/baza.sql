@@ -61,7 +61,7 @@ CREATE TABLE app."EXERCISE" (
 CREATE TABLE app."DATA" (
     id             UUID NOT NULL PRIMARY KEY,
     exercise_id    UUID NOT NULL UNIQUE,
-    imu_samples    JSON NOT NULL,
+    imu_samples    JSON NOT NULL, -- punkty wykresów serii (ExerciseCharts); nazwa historyczna (dawniej surowe próbki)
     chart_settings JSON,
     created_at     BIGINT NOT NULL,
     updated_at     BIGINT NOT NULL,

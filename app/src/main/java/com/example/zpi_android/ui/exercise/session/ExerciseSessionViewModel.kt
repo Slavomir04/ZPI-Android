@@ -8,9 +8,11 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.ble.DeviceConnectionState
 import com.example.zpi_android.data.ble.IBleSensorManager
 import com.example.zpi_android.data.exercise.RecentExerciseResults
+import com.example.zpi_android.data.settings.GuidePreferences
 import com.example.zpi_android.data.simulation.ISimulatedUser
 import com.example.zpi_android.data.simulation.isSimulatedDeviceId
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseData
 import com.example.zpi_android.domain.exercise.ConnectionGapRecord
 import com.example.zpi_android.domain.exercise.ExerciseResult
@@ -21,21 +23,18 @@ import com.example.zpi_android.domain.exercise.MotionAnalysis
 import com.example.zpi_android.domain.exercise.PauseRecord
 import com.example.zpi_android.domain.exercise.RepRecord
 import com.example.zpi_android.domain.exercise.RepSymmetryRecord
-import com.example.zpi_android.domain.exercise.SampleRange
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.SymmetryRecord
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
-import com.example.zpi_android.domain.exercise.TraceRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
-import com.example.zpi_android.domain.exercise.VelocityTraceRecord
 import com.example.zpi_android.domain.exercise.trainingPlan
 import com.example.zpi_android.domain.exercise.withSet
 import com.example.zpi_android.domain.module.IModuleService
-import com.example.zpi_android.domain.module.movement.AccelerationTrace
+import com.example.zpi_android.domain.module.charts.SetChartsBuilder
 import com.example.zpi_android.domain.module.movement.DynamicsModule
 import com.example.zpi_android.domain.module.movement.DynamicsState
 import com.example.zpi_android.domain.module.movement.PauseState
@@ -196,6 +195,10 @@ data class ExerciseSessionUiState(
     val live: LiveSetUiState = LiveSetUiState(),
     /** Przygotowanie serii (tylko w [SessionPhase.PREPARING]). */
     val preparation: PreparationUi? = null,
+    /** Wykresy zakończonych serii (te same, które trafiają do DATA). */
+    val charts: ExerciseCharts = ExerciseCharts(),
+    /** Okno z instrukcją montażu przed pierwszą serią (ćwiczenie z jednym modułem, dopóki nie wyłączono). */
+    val showMountingGuide: Boolean = false,
     /** Zakończone serie (z korektami) – te same rekordy, które trafiają do wyniku ćwiczenia. */
     val results: List<SetRecord> = emptyList(),
     /** Identyfikatory połączonych modułów. */
@@ -268,6 +271,11 @@ sealed interface ExerciseSessionAction {
     data object FinishedHandled : ExerciseSessionAction
     /** „Czekaj dalej” po upływie okna oczekiwania na moduł – nowe okno [ConnectionWatchdog.DEFAULT_GRACE_MS]. */
     data object KeepWaitingForSensor : ExerciseSessionAction
+    /**
+     * Zamknięcie instrukcji montażu.
+     * @property dontShowAgain zaznaczone „Nie pokazuj więcej”
+     */
+    data class DismissMountingGuide(val dontShowAgain: Boolean) : ExerciseSessionAction
 }
 
 /**
@@ -292,6 +300,8 @@ class ExerciseSessionViewModel @Inject constructor(
     private val soundNotifier: ISoundNotifier,
     /** Symulowany ćwiczący – w symulatorze stoi nieruchomo w trakcie kalibracji. */
     private val simulatedUser: ISimulatedUser,
+    /** Czy pokazywać instrukcję montażu (lokalne ustawienie telefonu). */
+    private val guidePreferences: GuidePreferences,
     private val symmetryModules: ISymmetryModuleFactory,
     private val recentResults: RecentExerciseResults,
     /** Zasięg aplikacji – sprzątanie modułów musi się wykonać także po zamknięciu ekranu. */
@@ -352,8 +362,13 @@ class ExerciseSessionViewModel @Inject constructor(
     private var sideState: SideDynamicsState? = null
     private var symmetryState: SymmetryState? = null
 
-    /** Próbki IMU zebrane w trakcie serii – zapisywane w ExerciseData przy zakończeniu treningu. */
+    /**
+     * Surowe próbki IMU bieżącej serii – tylko w pamięci, do policzenia prędkości i wykresów po jej końcu.
+     * Do bazy trafiają same wykresy ([charts]), a próbki są czyszczone po każdej serii.
+     */
     private val recordedSamples = ArrayList<ImuData>()
+    /** Wykresy zakończonych serii – zapisywane w DATA razem z postępem ćwiczenia. */
+    private var charts = ExerciseCharts()
     private var setSamplesFrom = 0
 
     private var exerciseId: String? = null
@@ -397,8 +412,13 @@ class ExerciseSessionViewModel @Inject constructor(
                 if (template == null) {
                     state.copy(phase = SessionPhase.NOT_FOUND)
                 } else {
-                    state.copy(phase = SessionPhase.READY, template = template, plan = template.trainingPlan())
-                        .withDevices(lastConnectionStates)
+                    val plan = template.trainingPlan()
+                    state.copy(
+                        phase = SessionPhase.READY,
+                        template = template,
+                        plan = plan,
+                        showMountingGuide = !plan.settings.symmetryTracking && !guidePreferences.isSingleModuleGuideHidden,
+                    ).withDevices(lastConnectionStates)
                 }
             }
         }
@@ -426,6 +446,10 @@ class ExerciseSessionViewModel @Inject constructor(
             ExerciseSessionAction.DismissMessage -> _uiState.update { it.copy(message = null) }
             is ExerciseSessionAction.CorrectSet -> correctSet(action)
             ExerciseSessionAction.FinishedHandled -> _uiState.update { it.copy(finishedExerciseId = null) }
+            is ExerciseSessionAction.DismissMountingGuide -> {
+                if (action.dontShowAgain) guidePreferences.hideSingleModuleGuide()
+                _uiState.update { it.copy(showMountingGuide = false) }
+            }
             ExerciseSessionAction.KeepWaitingForSensor -> {
                 watchdog.extendGrace()
                 refreshConnection()
@@ -793,7 +817,7 @@ class ExerciseSessionViewModel @Inject constructor(
                 }
             }
 
-            // 3. Nagrywanie surowych próbek serii do zapisu w ExerciseData.
+            // 3. Surowe próbki serii (w pamięci) – po serii liczymy z nich prędkość i wykresy.
             launch { bleSensorManager.imuDataFlow.filter { it.deviceId in routes }.collect { recordedSamples += it } }
 
             // 4. Zegar serii (biegnie także w czasie przerwy w połączeniu) i ponawianie połączeń.
@@ -852,11 +876,15 @@ class ExerciseSessionViewModel @Inject constructor(
         cleanupJob = viewModelScope.launch { deregisterModules() }
 
         val record = buildSetRecord(state, watchdog.finish())
+        // Próbki serii nie są już potrzebne – prędkość i wykresy są policzone.
+        recordedSamples.clear()
+        setSamplesFrom = 0
         result = result?.copy(sets = result?.sets.orEmpty() + record)
         val nextIndex = state.currentSetIndex + 1
         _uiState.update {
             it.copy(
                 results = it.results + record,
+                charts = charts,
                 currentSetIndex = nextIndex,
                 phase = SessionPhase.SET_SUMMARY,
                 live = it.live.copy(connection = LiveConnectionUi()),
@@ -874,19 +902,20 @@ class ExerciseSessionViewModel @Inject constructor(
         val sides = state.sideAssignment?.takeIf { settings.symmetryTracking }
 
         val reps = repsState
-        val trace = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) {
-            val perDevice = AccelerationTrace.build(setSamples)
-            if (sides != null) {
-                TraceRecord(AccelerationTrace.DEFAULT_INTERVAL_MS, left = perDevice[sides.leftDeviceId], right = perDevice[sides.rightDeviceId])
-            } else {
-                TraceRecord(AccelerationTrace.DEFAULT_INTERVAL_MS, combined = AccelerationTrace.combine(perDevice.values))
-            }
-        } else {
-            null
-        }
         val peak = listOfNotNull(dynamicsState?.peakAcceleration, sideState?.peakLeft, sideState?.peakRight).maxOrNull()
         // Prędkość liczona z surowych próbek serii (bez filtra wygładzającego, z czasem modułu – zgodnym z czasami powtórzeń).
         val velocitySeries = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) VelocityAnalysis.track(setSamples, settings.effectiveAdvanced.velocityTrackerSettings()) else null
+        // Wykresy serii (uproszczone punkty) idą do DATA, nie do wyniku – wynik zostaje mały.
+        charts = charts.withSet(
+            SetChartsBuilder.build(
+                setNumber = state.currentSetNumber,
+                samples = setSamples,
+                velocity = velocitySeries,
+                sides = sides,
+                calibrationOffsetMs = calibrationOffsetMs,
+                includeAcceleration = MotionAnalysis.DYNAMICS in analyses || sides != null,
+            ),
+        )
         val repRecords = reps?.reps.orEmpty().map { rep ->
             val repVelocity = velocitySeries?.let { VelocityAnalysis.repVelocity(it, rep.startOffsetMs, rep.endOffsetMs) }
             RepRecord(
@@ -916,15 +945,9 @@ class ExerciseSessionViewModel @Inject constructor(
                     reps = symmetry.reps.map { RepSymmetryRecord(it.repNumber, it.symmetryPercent, it.dominantSide) },
                 )
             } ?: if (sides != null) SymmetryRecord(algorithmVersion = "brak", isTestResult = true, reps = emptyList()) else null,
-            trace = trace,
-            sampleRange = setSamples.takeIf { it.isNotEmpty() }?.let { SampleRange(it.first().receptionTimestampUs, it.last().receptionTimestampUs) },
             connectionGaps = gaps,
             peakVelocityMs = velocitySeries?.let { VelocityAnalysis.peak(it)?.toFloat() },
             meanConcentricVelocityMs = repConcentric.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
-            velocityTrace = velocitySeries
-                ?.let { VelocityAnalysis.trace(it) }
-                ?.takeIf { it.isNotEmpty() }
-                ?.let { VelocityTraceRecord(VelocityAnalysis.DEFAULT_INTERVAL_MS, it) },
             calibrationOffsetMs = calibrationOffsetMs,
         )
     }
@@ -981,7 +1004,9 @@ class ExerciseSessionViewModel @Inject constructor(
             recentResults.put(id, snapshot)
             saveMutex.withLock {
                 try {
-                    exerciseRepository.upsert(buildExercise(id = id, template = template, status = Exercise.Status.IN_PROGRESS, result = snapshot))
+                    exerciseRepository.upsert(
+                        buildExercise(id = id, template = template, status = Exercise.Status.IN_PROGRESS, result = snapshot, data = chartsData()),
+                    )
                 } catch (cancellation: CancellationException) {
                     throw cancellation
                 } catch (error: Exception) {
@@ -1019,7 +1044,7 @@ class ExerciseSessionViewModel @Inject constructor(
                             template = template,
                             status = if (finished.sets.isEmpty()) Exercise.Status.CANCELED else Exercise.Status.FINISHED,
                             result = finished,
-                            data = ExerciseData(imuSamples = recordedSamples.toList()),
+                            data = chartsData(),
                         ),
                     )
                 }
@@ -1033,6 +1058,12 @@ class ExerciseSessionViewModel @Inject constructor(
                 _uiState.update { it.copy(isFinishing = false, saveFailed = true, message = "Nie udało się zapisać treningu (${error.message})") }
             }
         }
+    }
+
+    /** DATA ćwiczenia: same wykresy serii (bez surowych próbek). */
+    private fun chartsData(): ExerciseData {
+        val createdAt = exerciseCreatedAt ?: Clock.System.now()
+        return ExerciseData(charts = charts, createdAt = createdAt, updatedAt = maxOf(createdAt, Clock.System.now()))
     }
 
     private fun buildExercise(

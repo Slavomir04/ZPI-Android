@@ -93,6 +93,8 @@ private val ConnectedGreen = Color(0xFF34D399)
 fun DeviceConnectionRoute(
     /** Podane, gdy ekran otwarto z przygotowania ćwiczenia – wtedy pojawia się górny pasek ze strzałką powrotu. */
     onBack: (() -> Unit)? = null,
+    /** Otwarcie instrukcji montażu modułów. */
+    onOpenMountingGuide: () -> Unit = {},
     viewModel: DeviceConnectionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -144,6 +146,7 @@ fun DeviceConnectionRoute(
         onOpenAppSettings = openAppSettings,
         onEnableBluetooth = enableBluetooth,
         onBack = onBack,
+        onOpenMountingGuide = onOpenMountingGuide,
         // Narzędzia deweloperskie (nagrywanie surowych próbek) – tylko w buildzie z symulatorem.
         devTools = { if (BuildConfig.ENABLE_SIMULATED_GIMU) RawRecordingRoute() },
     )
@@ -175,6 +178,7 @@ fun DeviceConnectionScreen(
     onOpenAppSettings: () -> Unit,
     onEnableBluetooth: () -> Unit,
     onBack: (() -> Unit)? = null,
+    onOpenMountingGuide: () -> Unit = {},
     /** Dodatkowe panele deweloperskie na dole ekranu (np. nagrywanie surowych próbek). */
     devTools: @Composable () -> Unit = {},
 ) {
@@ -218,6 +222,10 @@ fun DeviceConnectionScreen(
             ScanButton(state, onScan, onStop = { onAction(DeviceConnectionAction.StopScan) })
 
             FoundDevicesPanel(state, onAction)
+
+            OutlinedButton(onClick = onOpenMountingGuide, modifier = Modifier.fillMaxWidth()) {
+                Text("Jak założyć moduł – instrukcja montażu", color = Slate200)
+            }
 
             state.simulation?.let { SimulationPanel(it, state, onAction) }
 

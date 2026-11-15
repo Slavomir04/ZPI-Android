@@ -22,6 +22,8 @@ enum class AppDestination(val route: String) {
     STATISTICS("statistics"),
     /** „Testuj ustawienia”: suwaki ustawień zaawansowanych z podglądem na żywo (otwierany z edytora szablonu). */
     TRACKING_PREVIEW("tracking_preview"),
+    /** Instrukcja montażu modułów (otwierana z zakładki Czujniki). */
+    MOUNTING_GUIDE("mounting_guide"),
 }
 
 /** Nazwy argumentów tras. ViewModele odczytują je z `SavedStateHandle` pod tymi samymi kluczami. */

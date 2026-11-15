@@ -262,7 +262,7 @@ internal object ExerciseQueries {
                 DataEntity(
                     id = dataId,
                     exerciseId = getString("id"),
-                    imuSamples = getString("imu_samples"),
+                    chartData = getString("imu_samples"),
                     chartSettings = getStringOptional("chart_settings"),
                     createdAt = getLong("data_created_at"),
                     updatedAt = getLong("data_updated_at"),
