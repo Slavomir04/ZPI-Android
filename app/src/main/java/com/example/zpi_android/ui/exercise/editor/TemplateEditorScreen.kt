@@ -37,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.domain.device.Device
+import com.example.zpi_android.domain.exercise.AdvancedTrackingSettings
+import com.example.zpi_android.ui.exercise.advanced.PREVIEW_JSON
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.BackTopBar
 import com.example.zpi_android.ui.common.components.EmptyState
@@ -46,13 +48,31 @@ import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.common.components.SwitchRow
 import com.example.zpi_android.ui.theme.*
 
-/** Edytor szablonu ćwiczenia: nowy szablon, edycja własnego albo kopia udostępnionego. */
+/**
+ * Edytor szablonu ćwiczenia: nowy szablon, edycja własnego albo kopia udostępnionego.
+ *
+ * @param onOpenPreview otwarcie ekranu „Testuj ustawienia” z bieżącymi ustawieniami zaawansowanymi (JSON)
+ * @param advancedResult ustawienia (JSON) zwrócone z ekranu „Testuj ustawienia” albo `null`
+ * @param onAdvancedResultConsumed wywoływane po przejęciu [advancedResult] – nawigacja czyści wynik
+ */
 @Composable
 fun TemplateEditorRoute(
     onClose: () -> Unit,
+    onOpenPreview: (settingsJson: String) -> Unit = {},
+    advancedResult: String? = null,
+    onAdvancedResultConsumed: () -> Unit = {},
     viewModel: TemplateEditorViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // Wynik z „Testuj ustawienia” przychodzi przez nawigację; przejmujemy go raz i czyścimy.
+    LaunchedEffect(advancedResult) {
+        val json = advancedResult ?: return@LaunchedEffect
+        runCatching { PREVIEW_JSON.decodeFromString(AdvancedTrackingSettings.serializer(), json) }
+            .getOrNull()
+            ?.let { viewModel.onAction(TemplateEditorAction.AdvancedSettingsChanged(it)) }
+        onAdvancedResultConsumed()
+    }
 
     // Zdarzenie jednorazowe „zapisano → wróć”: ViewModel ustawia flagę w stanie, a ekran na nią reaguje.
     // Dzięki temu ViewModel nie musi znać nawigacji, a efekt odpali się dokładnie raz.
@@ -60,7 +80,12 @@ fun TemplateEditorRoute(
         if (state.isSaved) onClose()
     }
 
-    TemplateEditorScreen(state = state, onAction = viewModel::onAction, onBack = onClose)
+    TemplateEditorScreen(
+        state = state,
+        onAction = viewModel::onAction,
+        onBack = onClose,
+        onOpenPreview = { onOpenPreview(PREVIEW_JSON.encodeToString(AdvancedTrackingSettings.serializer(), state.advanced)) },
+    )
 }
 
 /** Widok edytora dla gotowego [TemplateEditorUiState]. */
@@ -69,6 +94,7 @@ fun TemplateEditorScreen(
     state: TemplateEditorUiState,
     onAction: (TemplateEditorAction) -> Unit,
     onBack: () -> Unit,
+    onOpenPreview: () -> Unit = {},
 ) {
     Scaffold(containerColor = Slate950, topBar = { BackTopBar(onBack) }) { padding ->
         when {
@@ -84,7 +110,7 @@ fun TemplateEditorScreen(
                 OutlinedButton(onClick = onBack, modifier = Modifier.fillMaxWidth()) { Text("Wróć") }
             }
 
-            else -> EditorForm(state, onAction, Modifier.padding(padding))
+            else -> EditorForm(state, onAction, onOpenPreview, Modifier.padding(padding))
         }
     }
 }
@@ -93,6 +119,7 @@ fun TemplateEditorScreen(
 private fun EditorForm(
     state: TemplateEditorUiState,
     onAction: (TemplateEditorAction) -> Unit,
+    onOpenPreview: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -239,6 +266,13 @@ private fun EditorForm(
             state.measurementError?.let { Text(it, color = Red400, fontSize = 12.sp) }
         }
 
+        // --- Ustawienia zaawansowane ---
+        AdvancedSettingsPanel(
+            settings = state.advanced,
+            onOpenPreview = onOpenPreview,
+            onReset = { onAction(TemplateEditorAction.ResetAdvancedSettings) },
+        )
+
         // --- Moduły pomiarowe ---
         DevicesPanel(state.availableDevices, state.selectedDeviceIds) { id, selected ->
             onAction(TemplateEditorAction.DeviceToggled(id, selected))
@@ -270,6 +304,35 @@ private fun EditorForm(
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             } else {
                 Text(if (state.mode == EditorMode.COPY) "Zapisz kopię" else "Zapisz szablon", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+/**
+ * Skrót ustawień zaawansowanych: czy są domyślne, przejście do „Testuj ustawienia” i przywrócenie domyślnych.
+ * Same suwaki są na osobnym ekranie, bo bez podglądu na żywo trudno ocenić skutek zmiany.
+ */
+@Composable
+private fun AdvancedSettingsPanel(
+    settings: AdvancedTrackingSettings,
+    onOpenPreview: () -> Unit,
+    onReset: () -> Unit,
+) {
+    AppPanel(contentSpacing = 8.dp) {
+        PanelTitle("Ustawienia zaawansowane", "Czułość wykrywania bezruchu, powtórzeń i pomiaru prędkości")
+        Text(
+            if (settings.isDefault) "Domyślne" else "Zmienione (${settings.changedCount})",
+            color = if (settings.isDefault) Slate400 else Cyan400,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.SemiBold,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = onOpenPreview, modifier = Modifier.weight(1f)) {
+                Text("Dostosuj i testuj", color = Slate200)
+            }
+            if (!settings.isDefault) {
+                TextButton(onClick = onReset) { Text("Przywróć domyślne", color = Slate300) }
             }
         }
     }

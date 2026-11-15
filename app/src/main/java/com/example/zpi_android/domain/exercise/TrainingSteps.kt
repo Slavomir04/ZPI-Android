@@ -44,7 +44,13 @@ data class TrackingSettingsStep(
      * Domyślnie `false`, więc szablony bez tego pola wczytują się bez migracji.
      */
     val symmetryTracking: Boolean = false,
+    /** Zaawansowane parametry analizy ruchu; `null` = wartości domyślne (patrz [AdvancedTrackingSettings]). */
+    val advanced: AdvancedTrackingSettings? = null,
 ) : ExerciseStep {
+
+    /** Parametry analizy do użycia – zapisane albo domyślne, przycięte do dozwolonych zakresów. */
+    val effectiveAdvanced: AdvancedTrackingSettings
+        get() = (advanced ?: AdvancedTrackingSettings()).coerced()
 
     /** Czy szablon mierzy cokolwiek. */
     val hasAnyMeasurement: Boolean

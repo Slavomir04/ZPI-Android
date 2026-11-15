@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.device.Device
+import com.example.zpi_android.domain.exercise.AdvancedTrackingSettings
 import com.example.zpi_android.domain.device.IDeviceRepository
 import com.example.zpi_android.domain.exercise.ExerciseStep
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
@@ -83,6 +84,8 @@ data class TemplateEditorUiState(
     val pauseSoundAlert: Boolean = true,
     /** Pomiar symetrii (wymaga dwóch aktywnych modułów GIMU w trakcie ćwiczenia). */
     val symmetryTracking: Boolean = false,
+    /** Ustawienia zaawansowane (progi bezruchu, powtórzeń, prędkości) – zmieniane na ekranie „Testuj ustawienia”. */
+    val advanced: AdvancedTrackingSettings = AdvancedTrackingSettings(),
     /** Aktywne moduły pomiarowe z bazy (IDeviceRepository) – do przypisania do szablonu. */
     val availableDevices: List<Device> = emptyList(),
     /** Identyfikatory modułów przypisanych do szablonu. */
@@ -187,6 +190,13 @@ sealed interface TemplateEditorAction {
      * @property selected `true` = moduł przypisany do szablonu
      */
     data class DeviceToggled(val deviceId: String, val selected: Boolean) : TemplateEditorAction
+    /**
+     * Ustawienia zaawansowane wrócone z ekranu „Testuj ustawienia”.
+     * @property settings nowe ustawienia
+     */
+    data class AdvancedSettingsChanged(val settings: AdvancedTrackingSettings) : TemplateEditorAction
+    /** Przywrócenie domyślnych ustawień zaawansowanych. */
+    data object ResetAdvancedSettings : TemplateEditorAction
     /** Zamknięcie komunikatu o błędzie zapisu. */
     data object DismissSaveError : TemplateEditorAction
     /** Walidacja i zapis szablonu. */
@@ -277,6 +287,7 @@ class TemplateEditorViewModel @Inject constructor(
                 pauseThresholdSeconds = (plan.settings.pauseThresholdMillis / 1000.0).roundToInt().toString(),
                 pauseSoundAlert = plan.settings.pauseSoundAlert,
                 symmetryTracking = plan.settings.symmetryTracking,
+                advanced = plan.settings.effectiveAdvanced,
                 selectedDeviceIds = template.requiredDevices.map { it.id }.toSet(),
                 preservedStepCount = plan.otherSteps.size,
             )
@@ -336,6 +347,12 @@ class TemplateEditorViewModel @Inject constructor(
                 )
             }
 
+            is TemplateEditorAction.AdvancedSettingsChanged ->
+                _uiState.update { it.copy(advanced = action.settings.coerced()) }
+
+            TemplateEditorAction.ResetAdvancedSettings ->
+                _uiState.update { it.copy(advanced = AdvancedTrackingSettings()) }
+
             TemplateEditorAction.DismissSaveError -> _uiState.update { it.copy(saveError = null) }
 
             TemplateEditorAction.Save -> save()
@@ -390,6 +407,8 @@ class TemplateEditorViewModel @Inject constructor(
                     ?: (TrackingSettingsStep.DEFAULT_PAUSE_THRESHOLD_MILLIS / 1000)) * 1000,
                 pauseSoundAlert = state.pauseSoundAlert,
                 symmetryTracking = state.symmetryTracking,
+                // Domyślnych nie zapisujemy – szablon zostaje taki jak dotąd, a przyszła zmiana domyślnych go obejmie.
+                advanced = state.advanced.takeUnless { it.isDefault },
             ),
             otherSteps = preservedSteps,
         )

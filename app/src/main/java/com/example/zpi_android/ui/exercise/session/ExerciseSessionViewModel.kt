@@ -37,12 +37,13 @@ import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.movement.AccelerationTrace
 import com.example.zpi_android.domain.module.movement.DynamicsModule
 import com.example.zpi_android.domain.module.movement.DynamicsState
-import com.example.zpi_android.domain.module.movement.PauseModule
 import com.example.zpi_android.domain.module.movement.PauseState
 import com.example.zpi_android.domain.module.movement.RepCountState
-import com.example.zpi_android.domain.module.movement.RepCounterModule
 import com.example.zpi_android.domain.module.movement.SideDynamicsModule
 import com.example.zpi_android.domain.module.movement.SideDynamicsState
+import com.example.zpi_android.domain.module.pauseModule
+import com.example.zpi_android.domain.module.repCounterModule
+import com.example.zpi_android.domain.module.velocityTrackerSettings
 import com.example.zpi_android.domain.module.modules.motion.MotionState
 import com.example.zpi_android.domain.module.modules.motion.MotionStatus
 import com.example.zpi_android.domain.module.modules.motion.velocity.VelocityAnalysis
@@ -554,6 +555,8 @@ class ExerciseSessionViewModel @Inject constructor(
             return
         }
         val settings = state.settings
+        // Parametry analizy z szablonu (suwaki „ustawienia zaawansowane”) albo domyślne.
+        val advanced = settings.effectiveAdvanced
         val analyses = settings.requiredAnalyses
         val sides = state.sideAssignment?.takeIf { settings.symmetryTracking }
 
@@ -584,17 +587,17 @@ class ExerciseSessionViewModel @Inject constructor(
             // 1. Rejestracja modułów wynikających z szablonu (także niewidocznych, gdy wymaga ich inna metryka).
             //    Rejestracja pod tym samym identyfikatorem podmienia moduł na nowy, więc każda seria startuje od zera.
             val repsFlow = if (MotionAnalysis.REPS in analyses) {
-                moduleService.registerModule({ RepCounterModule() }, routes, moduleReps, RepCountState::class)
+                moduleService.registerModule({ advanced.repCounterModule() }, routes, moduleReps, RepCountState::class)
             } else null
             val dynamicsFlow = if (MotionAnalysis.DYNAMICS in analyses) {
                 moduleService.registerModule({ DynamicsModule() }, routes, moduleDynamics, DynamicsState::class)
             } else null
             val pauseFlow = if (MotionAnalysis.PAUSES in analyses) {
-                moduleService.registerModule({ PauseModule() }, routes, modulePause, PauseState::class)
+                moduleService.registerModule({ advanced.pauseModule() }, routes, modulePause, PauseState::class)
             } else null
             // Prędkość pionowa na żywo (wskaźnik). Wynik serii liczy się po jej końcu z surowych próbek – VelocityAnalysis.
             val velocityFlow = if (MotionAnalysis.DYNAMICS in analyses) {
-                moduleService.registerModule({ VelocityMotionModule() }, routes, moduleVelocity, MotionState::class)
+                moduleService.registerModule({ VelocityMotionModule(advanced.velocityTrackerSettings()) }, routes, moduleVelocity, MotionState::class)
             } else null
             val sidesFlow = sides?.let { moduleService.registerModule({ SideDynamicsModule(it) }, routes, moduleSides, SideDynamicsState::class) }
             // Moduł symetrii żyje we własnym zadaniu – przy przerwie w połączeniu jest zatrzymywany i uruchamiany od nowa.
@@ -729,7 +732,7 @@ class ExerciseSessionViewModel @Inject constructor(
         }
         val peak = listOfNotNull(dynamicsState?.peakAcceleration, sideState?.peakLeft, sideState?.peakRight).maxOrNull()
         // Prędkość liczona z surowych próbek serii (bez filtra wygładzającego, z czasem modułu – zgodnym z czasami powtórzeń).
-        val velocitySeries = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) VelocityAnalysis.track(setSamples) else null
+        val velocitySeries = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) VelocityAnalysis.track(setSamples, settings.effectiveAdvanced.velocityTrackerSettings()) else null
         val repRecords = reps?.reps.orEmpty().map { rep ->
             val repVelocity = velocitySeries?.let { VelocityAnalysis.repVelocity(it, rep.startOffsetMs, rep.endOffsetMs) }
             RepRecord(

@@ -20,6 +20,8 @@ enum class AppDestination(val route: String) {
     HISTORY("history"),
     /** Statystyki: przegląd tygodni i postęp szablonu (zakładka dolnego paska). */
     STATISTICS("statistics"),
+    /** „Testuj ustawienia”: suwaki ustawień zaawansowanych z podglądem na żywo (otwierany z edytora szablonu). */
+    TRACKING_PREVIEW("tracking_preview"),
 }
 
 /** Nazwy argumentów tras. ViewModele odczytują je z `SavedStateHandle` pod tymi samymi kluczami. */
@@ -40,6 +42,8 @@ object NavArgs {
     const val EXERCISE_ID = "exerciseId"
     /** Numer serii w podsumowaniu ćwiczenia, od 1. */
     const val SET_NUMBER = "setNumber"
+    /** Ustawienia zaawansowane przekazywane do podglądu „Testuj ustawienia” (JSON, zakodowany w adresie). */
+    const val ADVANCED_SETTINGS = "settings"
 }
 
 /**
@@ -105,4 +109,11 @@ object AppRoutes {
 
     /** Adres szczegółów serii [setNumber] ćwiczenia [exerciseId]. */
     fun setSummary(exerciseId: String, setNumber: Int): String = "${AppDestination.EXERCISE_SUMMARY.route}/$exerciseId/set/$setNumber"
+
+    /** Wzorzec trasy podglądu ustawień zaawansowanych: `tracking_preview?settings={json}`. */
+    val trackingPreviewPattern = "${AppDestination.TRACKING_PREVIEW.route}?${NavArgs.ADVANCED_SETTINGS}={${NavArgs.ADVANCED_SETTINGS}}"
+
+    /** Adres podglądu z bieżącymi ustawieniami [settingsJson] z edytora (JSON jest kodowany w adresie). */
+    fun trackingPreview(settingsJson: String): String =
+        "${AppDestination.TRACKING_PREVIEW.route}?${NavArgs.ADVANCED_SETTINGS}=${java.net.URLEncoder.encode(settingsJson, "UTF-8")}"
 }
