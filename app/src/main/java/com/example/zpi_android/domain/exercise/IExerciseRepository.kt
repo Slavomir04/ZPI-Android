@@ -90,20 +90,23 @@ interface IExerciseRepository {
         observeById(id).map { it?.toHistoryItem() }
 
     /**
-     * Obserwuje pierwsze [limit] lekkich rekordów pasujących do [nameQuery]. Implementacja bazodanowa pobiera
+     * Obserwuje lekką stronę rekordów pasujących do [nameQuery]. Implementacja bazodanowa pobiera
      * o jeden rekord więcej, aby ustalić [ExerciseHistoryPage.hasMore], ale nie materializuje dalszej historii.
      */
     fun observeHistoryPage(
         limit: Int,
+        offset: Int = 0,
         nameQuery: String = "",
     ): Flow<ExerciseHistoryPage> {
         require(limit > 0) { "History page limit must be positive" }
+        require(offset >= 0) { "History page offset must not be negative" }
         return observeHistoryItems().map { history ->
             val matching = history
                 .filter(::isVisibleHistoryItem)
                 .filter { nameQuery.isBlank() || it.name.contains(nameQuery.trim(), ignoreCase = true) }
                 .sortedWith(compareByDescending<ExerciseHistoryItem> { it.startedAt }.thenBy { it.id })
-            ExerciseHistoryPage(matching.take(limit), matching.size > limit)
+            val page = matching.drop(offset)
+            ExerciseHistoryPage(page.take(limit), page.size > limit)
         }
     }
 

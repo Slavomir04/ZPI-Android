@@ -78,9 +78,10 @@ internal object ExerciseQueries {
         queries: Queries,
         userId: String,
         limit: Int,
+        offset: Int,
         nameQuery: String,
     ): Flow<ExerciseHistoryPage> {
-        val query = historyPageQuery(userId, limit, nameQuery)
+        val query = historyPageQuery(userId, limit, offset, nameQuery)
         return queries.watch(query.sql, query.parameters, mapper = ::toHistoryItem).map { rows ->
             ExerciseHistoryPage(
                 items = rows.take(limit),
@@ -172,7 +173,7 @@ internal object ExerciseQueries {
 
     private data class SearchQuery(val sql: String, val parameters: List<Any?>)
 
-    private fun historyPageQuery(userId: String, limit: Int, nameQuery: String): SearchQuery {
+    private fun historyPageQuery(userId: String, limit: Int, offset: Int, nameQuery: String): SearchQuery {
         val conditions = mutableListOf(HISTORY_ACCESSIBLE, HISTORY_VISIBLE)
         val parameters = mutableListOf<Any?>(userId)
         val normalizedName = nameQuery.normalizedForHistorySearch()
@@ -181,9 +182,10 @@ internal object ExerciseQueries {
             parameters += "%${normalizedName.escapeLikePattern()}%"
         }
         parameters += limit + 1
+        parameters += offset
         return SearchQuery(
             sql = "$SELECT_HISTORY_BASE WHERE ${conditions.joinToString(" AND ")} " +
-                "ORDER BY exercise.started_at DESC, exercise.id LIMIT ?",
+                "ORDER BY exercise.started_at DESC, exercise.id LIMIT ? OFFSET ?",
             parameters = parameters,
         )
     }

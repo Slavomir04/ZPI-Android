@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,10 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -100,46 +100,56 @@ fun ExerciseTemplatesScreen(
     var templateToDelete by remember { mutableStateOf<ExerciseTemplate?>(null) }
 
     Scaffold(containerColor = Slate950) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 16.dp).verticalScroll(rememberScrollState()),
+        LazyColumn(
+            modifier = Modifier.fillMaxSize().padding(padding),
+            contentPadding = PaddingValues(horizontal = 18.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            SearchField(state.query, onQueryChange)
+            item(key = "search") { SearchField(state.query, onQueryChange) }
 
-            ScreenHeader("Szablony ćwiczeń", "Ostatnio używane są na górze. Naciśnij ▶, aby rozpocząć ćwiczenie.")
+            item(key = "header") {
+                ScreenHeader("Szablony ćwiczeń", "Ostatnio używane są na górze. Naciśnij ▶, aby rozpocząć ćwiczenie.")
+            }
 
-            state.errorMessage?.let { message -> ErrorBanner(message, onDismissError) }
+            state.errorMessage?.let { message ->
+                item(key = "error") { ErrorBanner(message, onDismissError) }
+            }
             if (!state.isSignedIn) {
-                AppPanel(borderColor = Slate800, contentSpacing = 4.dp) {
-                    Text("Nie jesteś zalogowany", color = Slate200, fontWeight = FontWeight.Bold)
-                    Text("Zaloguj się, aby tworzyć własne szablony i zapisywać treningi.", color = Slate400, fontSize = 12.sp)
+                item(key = "sign-in") {
+                    AppPanel(borderColor = Slate800, contentSpacing = 4.dp) {
+                        Text("Nie jesteś zalogowany", color = Slate200, fontWeight = FontWeight.Bold)
+                        Text("Zaloguj się, aby tworzyć własne szablony i zapisywać treningi.", color = Slate400, fontSize = 12.sp)
+                    }
                 }
             }
 
-            Button(onClick = onAddTemplate, enabled = state.isSignedIn, modifier = Modifier.fillMaxWidth()) {
-                Text("+ Dodaj szablon", fontWeight = FontWeight.Bold)
+            item(key = "add-template") {
+                Button(onClick = onAddTemplate, enabled = state.isSignedIn, modifier = Modifier.fillMaxWidth()) {
+                    Text("+ Dodaj szablon", fontWeight = FontWeight.Bold)
+                }
             }
 
             when {
-                state.isLoading -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = Cyan400)
-                }
-                state.totalCount == 0 -> AppPanel { EmptyState("Brak szablonów ćwiczeń", "Dodaj pierwszy szablon, aby rozpocząć trening.") }
-                state.items.isEmpty() -> AppPanel {
-                    EmptyState("Brak wyników", "Żaden szablon nie pasuje do „${state.query.trim()}”.")
-                }
-                else -> state.items.forEach { item ->
-                    // key() pozwala Compose rozpoznać kartę po id, a nie po pozycji na liście (kolejność się zmienia).
-                    key(item.template.id) {
-                        TemplateCard(
-                            item = item,
-                            now = now,
-                            onEdit = { onEdit(item.template.id) },
-                            onCopy = { onCopy(item.template.id) },
-                            onDelete = { templateToDelete = item.template },
-                            onStart = { onStart(item) },
-                        )
+                state.isLoading -> item(key = "loading") {
+                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Cyan400)
                     }
+                }
+                state.totalCount == 0 -> item(key = "empty") {
+                    AppPanel { EmptyState("Brak szablonów ćwiczeń", "Dodaj pierwszy szablon, aby rozpocząć trening.") }
+                }
+                state.items.isEmpty() -> item(key = "no-results") {
+                    AppPanel { EmptyState("Brak wyników", "Żaden szablon nie pasuje do „${state.query.trim()}”.") }
+                }
+                else -> items(state.items, key = { it.template.id }) { item ->
+                    TemplateCard(
+                        item = item,
+                        now = now,
+                        onEdit = { onEdit(item.template.id) },
+                        onCopy = { onCopy(item.template.id) },
+                        onDelete = { templateToDelete = item.template },
+                        onStart = { onStart(item) },
+                    )
                 }
             }
         }
