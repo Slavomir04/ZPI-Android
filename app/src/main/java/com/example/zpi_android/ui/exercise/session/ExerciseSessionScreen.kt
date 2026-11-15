@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -126,7 +127,7 @@ fun ExerciseSessionScreen(
     var showExitDialog by remember { mutableStateOf(false) }
 
     // Potwierdzenie potrzebne tylko wtedy, gdy jest co stracić: trwa seria albo są już wyniki.
-    val needsExitConfirmation = state.phase == SessionPhase.IN_SET || state.results.isNotEmpty()
+    val needsExitConfirmation = state.phase == SessionPhase.IN_SET || state.phase == SessionPhase.PREPARING || state.results.isNotEmpty()
 
     fun requestExit() {
         if (state.isFinishing) return
@@ -168,13 +169,14 @@ fun ExerciseSessionScreen(
                     subtitle = when (state.phase) {
                         SessionPhase.SET_SUMMARY -> "Seria ${state.results.size} z ${state.totalSets} · podsumowanie"
                         SessionPhase.IN_SET -> "Seria ${state.currentSetNumber} z ${state.totalSets} · w trakcie"
+                        SessionPhase.PREPARING -> "Seria ${state.currentSetNumber} z ${state.totalSets} · przygotowanie"
                         else -> "Seria ${state.currentSetNumber} z ${state.totalSets}"
                     },
                 )
                 SetProgressBar(
                     total = state.totalSets,
                     completed = state.results.size,
-                    inSet = state.phase == SessionPhase.IN_SET,
+                    inSet = state.phase == SessionPhase.IN_SET || state.phase == SessionPhase.PREPARING,
                 )
 
                 state.message?.let { message ->
@@ -183,6 +185,11 @@ fun ExerciseSessionScreen(
 
                 when (state.phase) {
                     SessionPhase.READY -> ReadyContent(state, onStartSet = { onAction(ExerciseSessionAction.StartSet) })
+                    SessionPhase.PREPARING -> PreparationContent(
+                        preparation = state.preparation ?: PreparationUi(),
+                        onSkipCountdown = { onAction(ExerciseSessionAction.SkipCountdown) },
+                        onCancel = { onAction(ExerciseSessionAction.CancelPreparation) },
+                    )
                     SessionPhase.IN_SET -> LiveContent(
                         state,
                         onEndSet = { onAction(ExerciseSessionAction.EndSet) },
@@ -266,6 +273,59 @@ private fun ReadyContent(state: ExerciseSessionUiState, onStartSet: () -> Unit) 
         }
     }
 }
+
+/**
+ * Przygotowanie serii: odliczanie (czas na wyjęcie sztangi), potem kalibracja w bezruchu.
+ * W trakcie kalibracji pole miga na żółto – podobnie jak stoper po przekroczeniu progu pauzy (tam na czerwono).
+ */
+@Composable
+private fun PreparationContent(preparation: PreparationUi, onSkipCountdown: () -> Unit, onCancel: () -> Unit) {
+    when (preparation.stage) {
+        SetPreparation.Stage.COUNTDOWN -> AppPanel(contentSpacing = 10.dp) {
+            PanelTitle("Przygotuj się", "Wyjmij i ustaw sztangę. Potem chwila bezruchu na kalibrację.")
+            val seconds = ((preparation.countdownRemainingMs + 999) / 1_000).toInt()
+            Text(
+                "$seconds",
+                color = Cyan400,
+                fontSize = 72.sp,
+                lineHeight = 76.sp,
+                fontWeight = FontWeight.Black,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+            Button(onClick = onSkipCountdown, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                Text("Pomiń odliczanie", fontWeight = FontWeight.Bold)
+            }
+        }
+
+        else -> AppPanel(borderColor = CalibrationYellow, contentSpacing = 10.dp) {
+            PanelTitle("Kalibracja", "Stań nieruchomo ze sztangą – ok. ${preparation.calibrationMillis / 1_000} s")
+            Box(Modifier.fillMaxWidth().height(48.dp), contentAlignment = Alignment.Center) {
+                BlinkingText("Stój nieruchomo", CalibrationYellow, 30.sp)
+            }
+            LinearProgressIndicator(
+                progress = { preparation.calibrationProgress },
+                modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(4.dp)),
+                color = CalibrationYellow,
+                trackColor = Slate800,
+            )
+            Text(
+                when {
+                    preparation.waitingForData -> "Czekam na dane z modułu…"
+                    preparation.restarts > 0 -> "Wykryto ruch – kalibracja od nowa"
+                    else -> "Seria zacznie się sama po sygnale"
+                },
+                color = if (preparation.restarts > 0 || preparation.waitingForData) CalibrationYellow else Slate400,
+                fontSize = 13.sp,
+            )
+        }
+    }
+    TextButton(onClick = onCancel, modifier = Modifier.fillMaxWidth()) {
+        Text("Anuluj serię", color = Slate300)
+    }
+}
+
+/** Kolor kalibracji – żółty, odróżnia „stój” od czerwonego alarmu pauzy. */
+private val CalibrationYellow = Color(0xFFFACC15)
 
 /** Informacja o modułach: ile połączonych i których wymaganych brakuje. */
 @Composable
@@ -765,6 +825,40 @@ private fun LivePreview() {
                     isPauseOverThreshold = true,
                     longestPauseMs = 5_300,
                 ),
+            ),
+            onAction = {},
+        )
+    }
+}
+
+@Preview(name = "Odliczanie przed serią", showBackground = true, backgroundColor = 0xFF020617, heightDp = 900)
+@Composable
+private fun PreparationCountdownPreview() {
+    ZpiandroidTheme {
+        ExerciseSessionScreen(
+            state = ExerciseSessionUiState(
+                phase = SessionPhase.PREPARING,
+                template = previewTemplate,
+                plan = previewPlan,
+                connectedDeviceIds = setOf("SIM-IMU-1"),
+                preparation = PreparationUi(stage = SetPreparation.Stage.COUNTDOWN, countdownRemainingMs = 7_400),
+            ),
+            onAction = {},
+        )
+    }
+}
+
+@Preview(name = "Kalibracja", showBackground = true, backgroundColor = 0xFF020617, heightDp = 900)
+@Composable
+private fun PreparationCalibrationPreview() {
+    ZpiandroidTheme {
+        ExerciseSessionScreen(
+            state = ExerciseSessionUiState(
+                phase = SessionPhase.PREPARING,
+                template = previewTemplate,
+                plan = previewPlan,
+                connectedDeviceIds = setOf("SIM-IMU-1"),
+                preparation = PreparationUi(stage = SetPreparation.Stage.CALIBRATION, calibrationProgress = 0.6f, restarts = 1),
             ),
             onAction = {},
         )

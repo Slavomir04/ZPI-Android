@@ -1,6 +1,6 @@
 package com.example.zpi_android.di
 
-import com.example.zpi_android.data.notification.ToneSoundNotifier
+import com.example.zpi_android.data.notification.SoundPoolNotifier
 import com.example.zpi_android.domain.notification.ISoundNotifier
 import dagger.Binds
 import dagger.Module
@@ -16,5 +16,5 @@ import dagger.hilt.components.SingletonComponent
 abstract class NotificationModule {
 
     @Binds
-    abstract fun bindSoundNotifier(impl: ToneSoundNotifier): ISoundNotifier
+    abstract fun bindSoundNotifier(impl: SoundPoolNotifier): ISoundNotifier
 }

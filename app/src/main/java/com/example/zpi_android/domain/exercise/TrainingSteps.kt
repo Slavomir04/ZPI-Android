@@ -46,6 +46,13 @@ data class TrackingSettingsStep(
     val symmetryTracking: Boolean = false,
     /** Zaawansowane parametry analizy ruchu; `null` = wartości domyślne (patrz [AdvancedTrackingSettings]). */
     val advanced: AdvancedTrackingSettings? = null,
+    /**
+     * Odliczanie przed każdą serią (s) – czas na wyjęcie i ustawienie sztangi. Po nim zawsze jest kalibracja w bezruchu.
+     * 0 = kalibracja od razu po „Rozpocznij serię”.
+     */
+    val prepCountdownSeconds: Int = 0,
+    /** Sygnały dźwiękowe odliczania i kalibracji (sygnał pauzy ma osobny przełącznik [pauseSoundAlert]). */
+    val preparationSounds: Boolean = true,
 ) : ExerciseStep {
 
     /** Parametry analizy do użycia – zapisane albo domyślne, przycięte do dozwolonych zakresów. */

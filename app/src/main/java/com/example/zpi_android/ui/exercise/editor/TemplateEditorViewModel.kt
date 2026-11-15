@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.AdvancedTrackingSettings
+import com.example.zpi_android.ui.exercise.session.SetPreparation
 import com.example.zpi_android.domain.device.IDeviceRepository
 import com.example.zpi_android.domain.exercise.ExerciseStep
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
@@ -86,6 +87,10 @@ data class TemplateEditorUiState(
     val symmetryTracking: Boolean = false,
     /** Ustawienia zaawansowane (progi bezruchu, powtórzeń, prędkości) – zmieniane na ekranie „Testuj ustawienia”. */
     val advanced: AdvancedTrackingSettings = AdvancedTrackingSettings(),
+    /** Odliczanie przed serią (s), jedna z wartości [SetPreparation.COUNTDOWN_OPTIONS_SECONDS]. */
+    val prepCountdownSeconds: Int = 0,
+    /** Sygnały dźwiękowe odliczania i kalibracji. */
+    val preparationSounds: Boolean = true,
     /** Aktywne moduły pomiarowe z bazy (IDeviceRepository) – do przypisania do szablonu. */
     val availableDevices: List<Device> = emptyList(),
     /** Identyfikatory modułów przypisanych do szablonu. */
@@ -197,6 +202,16 @@ sealed interface TemplateEditorAction {
     data class AdvancedSettingsChanged(val settings: AdvancedTrackingSettings) : TemplateEditorAction
     /** Przywrócenie domyślnych ustawień zaawansowanych. */
     data object ResetAdvancedSettings : TemplateEditorAction
+    /**
+     * Wybór czasu odliczania przed serią.
+     * @property seconds jedna z wartości [SetPreparation.COUNTDOWN_OPTIONS_SECONDS]
+     */
+    data class PrepCountdownChanged(val seconds: Int) : TemplateEditorAction
+    /**
+     * Włączenie / wyłączenie sygnałów odliczania i kalibracji.
+     * @property enabled nowy stan
+     */
+    data class PreparationSoundsToggled(val enabled: Boolean) : TemplateEditorAction
     /** Zamknięcie komunikatu o błędzie zapisu. */
     data object DismissSaveError : TemplateEditorAction
     /** Walidacja i zapis szablonu. */
@@ -288,6 +303,8 @@ class TemplateEditorViewModel @Inject constructor(
                 pauseSoundAlert = plan.settings.pauseSoundAlert,
                 symmetryTracking = plan.settings.symmetryTracking,
                 advanced = plan.settings.effectiveAdvanced,
+                prepCountdownSeconds = plan.settings.prepCountdownSeconds.coerceToCountdownOption(),
+                preparationSounds = plan.settings.preparationSounds,
                 selectedDeviceIds = template.requiredDevices.map { it.id }.toSet(),
                 preservedStepCount = plan.otherSteps.size,
             )
@@ -353,6 +370,12 @@ class TemplateEditorViewModel @Inject constructor(
             TemplateEditorAction.ResetAdvancedSettings ->
                 _uiState.update { it.copy(advanced = AdvancedTrackingSettings()) }
 
+            is TemplateEditorAction.PrepCountdownChanged ->
+                _uiState.update { it.copy(prepCountdownSeconds = action.seconds.coerceToCountdownOption()) }
+
+            is TemplateEditorAction.PreparationSoundsToggled ->
+                _uiState.update { it.copy(preparationSounds = action.enabled) }
+
             TemplateEditorAction.DismissSaveError -> _uiState.update { it.copy(saveError = null) }
 
             TemplateEditorAction.Save -> save()
@@ -409,6 +432,8 @@ class TemplateEditorViewModel @Inject constructor(
                 symmetryTracking = state.symmetryTracking,
                 // Domyślnych nie zapisujemy – szablon zostaje taki jak dotąd, a przyszła zmiana domyślnych go obejmie.
                 advanced = state.advanced.takeUnless { it.isDefault },
+                prepCountdownSeconds = state.prepCountdownSeconds,
+                preparationSounds = state.preparationSounds,
             ),
             otherSteps = preservedSteps,
         )
@@ -492,3 +517,7 @@ class TemplateEditorViewModel @Inject constructor(
         }
     }
 }
+
+/** Najbliższa dostępna wartość odliczania (np. z ręcznie zmienionego JSON-a). */
+internal fun Int.coerceToCountdownOption(): Int =
+    SetPreparation.COUNTDOWN_OPTIONS_SECONDS.minBy { kotlin.math.abs(it - this) }

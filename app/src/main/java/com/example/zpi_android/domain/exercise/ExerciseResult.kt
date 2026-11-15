@@ -101,6 +101,11 @@ data class SetRecord(
     val meanConcentricVelocityMs: Float? = null,
     /** Przebieg prędkości pionowej do wykresu; `null` = nie mierzono. */
     val velocityTrace: VelocityTraceRecord? = null,
+    /**
+     * Ile ms od początku zapisu serii trwała kalibracja przed ruchem. Czasy powtórzeń, pauz i ślady liczone są
+     * od początku kalibracji, więc pierwsze [calibrationOffsetMs] ms wykresu to bezruch. 0 = brak (starsze wyniki).
+     */
+    val calibrationOffsetMs: Long = 0,
 ) {
     /** Powtórzenia do agregacji: korekta ma pierwszeństwo przed wykrytymi. */
     val effectiveReps: Int? get() = correctedReps ?: detectedReps

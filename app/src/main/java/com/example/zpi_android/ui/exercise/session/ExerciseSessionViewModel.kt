@@ -8,6 +8,7 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.ble.DeviceConnectionState
 import com.example.zpi_android.data.ble.IBleSensorManager
 import com.example.zpi_android.data.exercise.RecentExerciseResults
+import com.example.zpi_android.data.simulation.ISimulatedUser
 import com.example.zpi_android.data.simulation.isSimulatedDeviceId
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
@@ -79,6 +80,7 @@ enum class SessionPhase {
     LOADING,     // wczytywanie szablonu
     NOT_FOUND,   // szablon nie istnieje / niedostępny
     READY,       // przed pierwszą serią – czekamy na „Rozpocznij serię”
+    PREPARING,   // przed serią: odliczanie, potem kalibracja w bezruchu (patrz SetPreparation)
     IN_SET,      // trwa seria – podgląd na żywo
     SET_SUMMARY, // podsumowanie właśnie zakończonej serii (z korektą) → kolejna seria albo podsumowanie ćwiczenia
 }
@@ -129,6 +131,22 @@ data class LiveSetUiState(
     val sensorsConnected: Boolean get() = connection.lostDevices.isEmpty()
 }
 
+/** Przygotowanie serii (odliczanie i kalibracja) do pokazania na ekranie. */
+data class PreparationUi(
+    /** Etap: odliczanie albo kalibracja. */
+    val stage: SetPreparation.Stage = SetPreparation.Stage.COUNTDOWN,
+    /** Ile zostało odliczania (ms). */
+    val countdownRemainingMs: Long = 0,
+    /** Postęp kalibracji 0..1. */
+    val calibrationProgress: Float = 0f,
+    /** Czas kalibracji (ms) – do opisu „stój nieruchomo przez N s”. */
+    val calibrationMillis: Long = SetPreparation.DEFAULT_CALIBRATION_MILLIS,
+    /** Ile razy ruch przerwał kalibrację. */
+    val restarts: Int = 0,
+    /** Któryś moduł serii nie nadaje – kalibracja czeka na dane. */
+    val waitingForData: Boolean = false,
+)
+
 /** Stan pomiaru prędkości na żywo. */
 enum class VelocityStatusUi {
     /** Moduł kalibruje się – sztanga musi chwilę stać nieruchomo (start serii, powrót po przerwie). */
@@ -176,6 +194,8 @@ data class ExerciseSessionUiState(
     val currentSetIndex: Int = 0,
     /** Podgląd na żywo trwającej serii. */
     val live: LiveSetUiState = LiveSetUiState(),
+    /** Przygotowanie serii (tylko w [SessionPhase.PREPARING]). */
+    val preparation: PreparationUi? = null,
     /** Zakończone serie (z korektami) – te same rekordy, które trafiają do wyniku ćwiczenia. */
     val results: List<SetRecord> = emptyList(),
     /** Identyfikatory połączonych modułów. */
@@ -224,6 +244,10 @@ data class ExerciseSessionUiState(
 sealed interface ExerciseSessionAction {
     /** Rozpoczęcie serii – z ekranu startowego albo „Rozpocznij kolejną serię” z podsumowania serii. */
     data object StartSet : ExerciseSessionAction
+    /** Pominięcie reszty odliczania przed serią – od razu kalibracja. */
+    data object SkipCountdown : ExerciseSessionAction
+    /** Rezygnacja z serii w trakcie przygotowania – powrót do stanu sprzed „Rozpocznij serię”. */
+    data object CancelPreparation : ExerciseSessionAction
     /** Zakończenie serii – ekran przechodzi do jej podsumowania. */
     data object EndSet : ExerciseSessionAction
     /** Zapis ćwiczenia i przejście do podsumowania (także „Zakończ ćwiczenie” w dowolnym momencie). */
@@ -266,6 +290,8 @@ class ExerciseSessionViewModel @Inject constructor(
     private val bleSensorManager: IBleSensorManager,
     private val moduleService: IModuleService,
     private val soundNotifier: ISoundNotifier,
+    /** Symulowany ćwiczący – w symulatorze stoi nieruchomo w trakcie kalibracji. */
+    private val simulatedUser: ISimulatedUser,
     private val symmetryModules: ISymmetryModuleFactory,
     private val recentResults: RecentExerciseResults,
     /** Zasięg aplikacji – sprzątanie modułów musi się wykonać także po zamknięciu ekranu. */
@@ -302,6 +328,15 @@ class ExerciseSessionViewModel @Inject constructor(
     private val allModules = listOf(moduleReps, moduleDynamics, modulePause, moduleSides, moduleSymmetry, moduleVelocity)
 
     private var setJob: Job? = null
+    /** Odliczanie i kalibracja przed serią. */
+    private var preparationJob: Job? = null
+    private var preparation: SetPreparation? = null
+    /** Etap ekranu sprzed „Rozpocznij serię” – wracamy do niego po rezygnacji w trakcie przygotowania. */
+    private var phaseBeforePreparation = SessionPhase.READY
+    /** Początek kalibracji (elapsedRealtime) – od tej chwili liczą się czasy modułów i zapis próbek serii. */
+    private var calibrationStartedAtMs = 0L
+    /** Ile ms trwała kalibracja w bieżącej serii (patrz [SetRecord.calibrationOffsetMs]). */
+    private var calibrationOffsetMs = 0L
     /** Wyrejestrowanie modułów po serii – następna seria czeka na jego zakończenie. */
     private var cleanupJob: Job? = null
     private var setStartedAtMs = 0L
@@ -383,6 +418,8 @@ class ExerciseSessionViewModel @Inject constructor(
     fun onAction(action: ExerciseSessionAction) {
         when (action) {
             ExerciseSessionAction.StartSet -> startSet()
+            ExerciseSessionAction.SkipCountdown -> preparation?.let { handlePreparation(it.skipCountdown(SystemClock.elapsedRealtime())) }
+            ExerciseSessionAction.CancelPreparation -> cancelPreparation()
             ExerciseSessionAction.EndSet -> endSet()
             ExerciseSessionAction.FinishExercise -> finishExercise()
             ExerciseSessionAction.CloseWithoutSaving -> _uiState.update { it.copy(isClosed = true) }
@@ -554,15 +591,132 @@ class ExerciseSessionViewModel @Inject constructor(
             }
             return
         }
+        activeRoutes = routes
+        phaseBeforePreparation = state.phase
+        val settings = state.settings
+        val setPreparation = SetPreparation(countdownSeconds = settings.prepCountdownSeconds, deviceIds = routes)
+        preparation = setPreparation
+        _uiState.update { it.copy(phase = SessionPhase.PREPARING, preparation = PreparationUi(), live = LiveSetUiState(), message = null) }
+
+        ensureExerciseRecord(template, state)
+
+        // Odliczanie i kalibracja: zegar co PREPARATION_TICK_MS + próbki modułów serii (bezruch / ruch).
+        preparationJob = viewModelScope.launch {
+            launch {
+                bleSensorManager.imuDataFlow.filter { it.deviceId in routes }.collect { sample ->
+                    handlePreparation(setPreparation.onSample(sample, SystemClock.elapsedRealtime()))
+                }
+            }
+            handlePreparation(setPreparation.start(SystemClock.elapsedRealtime()))
+            while (isActive && setPreparation.stage != SetPreparation.Stage.DONE) {
+                handlePreparation(setPreparation.tick(SystemClock.elapsedRealtime()))
+                publishPreparation(setPreparation)
+                delay(PREPARATION_TICK_MS)
+            }
+        }
+    }
+
+    /** Reakcja na zdarzenia przygotowania serii: dźwięki, start modułów, restart po ruchu, start serii. */
+    private fun handlePreparation(events: List<SetPreparation.Event>) {
+        val settings = _uiState.value.settings
+        for (event in events) {
+            when (event) {
+                is SetPreparation.Event.CountdownTick -> if (settings.preparationSounds) soundNotifier.playCountdownTick()
+                SetPreparation.Event.CalibrationStarted -> {
+                    if (settings.preparationSounds) soundNotifier.playCalibrationStart()
+                    // Symulowany ćwiczący posłucha polecenia – na prawdziwych modułach nic się nie dzieje.
+                    simulatedUser.holdStill(activeRoutes, SetPreparation.DEFAULT_CALIBRATION_MILLIS + SIMULATED_HOLD_EXTRA_MS)
+                    calibrationStartedAtMs = SystemClock.elapsedRealtime()
+                    startSetModules(activeRoutes)
+                }
+                SetPreparation.Event.CalibrationRestarted -> {
+                    // Ruch w trakcie kalibracji: moduły i zapis próbek serii zaczynają od nowa.
+                    calibrationStartedAtMs = SystemClock.elapsedRealtime()
+                    setSamplesFrom = recordedSamples.size
+                    viewModelScope.launch { resetSetModules() }
+                }
+                SetPreparation.Event.CalibrationDone -> {
+                    if (settings.preparationSounds) soundNotifier.playCalibrationDone()
+                    beginMeasuredSet()
+                }
+            }
+        }
+        // Stan odświeża też pętla co PREPARATION_TICK_MS; tu tylko po zdarzeniu, żeby nie przebudowywać ekranu przy każdej próbce.
+        if (events.isNotEmpty()) preparation?.let(::publishPreparation)
+    }
+
+    private fun publishPreparation(setPreparation: SetPreparation) {
+        if (_uiState.value.phase != SessionPhase.PREPARING) return
+        val snapshot = setPreparation.snapshot()
+        _uiState.update {
+            it.copy(
+                preparation = PreparationUi(
+                    stage = snapshot.stage,
+                    countdownRemainingMs = snapshot.countdownRemainingMs,
+                    calibrationProgress = snapshot.calibrationProgress,
+                    restarts = snapshot.restarts,
+                    waitingForData = snapshot.waitingForData,
+                ),
+            )
+        }
+    }
+
+    /** Koniec kalibracji: od teraz biegnie zegar serii, a ekran pokazuje podgląd na żywo. */
+    private fun beginMeasuredSet() {
+        val now = SystemClock.elapsedRealtime()
+        calibrationOffsetMs = now - calibrationStartedAtMs
+        setStartedAtMs = now
+        setStartedAtEpochMs = Clock.System.now().toEpochMilliseconds()
+        preparation = null
+        preparationJob?.cancel()
+        preparationJob = null
+        _uiState.update { it.copy(phase = SessionPhase.IN_SET, preparation = null) }
+    }
+
+    /** Rezygnacja w trakcie przygotowania: sprzątanie modułów i próbek tej serii, powrót do poprzedniego ekranu. */
+    private fun cancelPreparation() {
+        if (_uiState.value.phase != SessionPhase.PREPARING) return
+        preparationJob?.cancel()
+        preparationJob = null
+        preparation = null
+        setJob?.cancel()
+        setJob = null
+        symmetryJob?.cancel()
+        symmetryJob = null
+        watchdog.finish()
+        cleanupJob = viewModelScope.launch { deregisterModules() }
+        if (recordedSamples.size > setSamplesFrom) recordedSamples.subList(setSamplesFrom, recordedSamples.size).clear()
+        _uiState.update { it.copy(phase = phaseBeforePreparation, preparation = null, live = LiveSetUiState()) }
+    }
+
+    /** Reset modułów serii (po ruchu w trakcie kalibracji) – tylko tych, które są zarejestrowane. */
+    private suspend fun resetSetModules() {
+        for (id in allModules) {
+            try {
+                if (moduleService.contains(id)) moduleService.resetModule(id)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                // Moduł mógł zostać wyrejestrowany w międzyczasie – nic do zrobienia.
+            }
+        }
+    }
+
+    /**
+     * Rejestracja modułów serii i zbieranie ich stanów – od początku kalibracji, żeby tracker prędkości skalibrował się
+     * w tym samym bezruchu, a czasy powtórzeń, pauz i próbek miały wspólny początek.
+     */
+    private fun startSetModules(routes: Set<String>) {
+        val state = _uiState.value
         val settings = state.settings
         // Parametry analizy z szablonu (suwaki „ustawienia zaawansowane”) albo domyślne.
         val advanced = settings.effectiveAdvanced
         val analyses = settings.requiredAnalyses
         val sides = state.sideAssignment?.takeIf { settings.symmetryTracking }
 
-        activeRoutes = routes
         setStartedAtMs = SystemClock.elapsedRealtime()
         setStartedAtEpochMs = Clock.System.now().toEpochMilliseconds()
+        calibrationOffsetMs = 0L
         lastPauseCount = 0
         pauseAlertPlayed = false
         repsState = null
@@ -576,9 +730,6 @@ class ExerciseSessionViewModel @Inject constructor(
         restoredUntilMs = 0L
         watchdog.watch(routes, lastConnectionStates)
         setSamplesFrom = recordedSamples.size
-        _uiState.update { it.copy(phase = SessionPhase.IN_SET, live = LiveSetUiState(), message = null) }
-
-        ensureExerciseRecord(template, state)
 
         val previousCleanup = cleanupJob
         setJob = viewModelScope.launch {
@@ -650,7 +801,10 @@ class ExerciseSessionViewModel @Inject constructor(
                 var lastConnectionRefreshMs = 0L
                 while (isActive) {
                     val now = SystemClock.elapsedRealtime()
-                    _uiState.update { it.copy(live = it.live.copy(setElapsedMs = now - setStartedAtMs)) }
+                    // Zegar serii rusza po kalibracji; połączenia pilnujemy od jej początku.
+                    if (_uiState.value.phase == SessionPhase.IN_SET) {
+                        _uiState.update { it.copy(live = it.live.copy(setElapsedMs = now - setStartedAtMs)) }
+                    }
                     val restoredMessageExpired = restoredUntilMs != 0L && now >= restoredUntilMs
                     if (now - lastConnectionRefreshMs >= CONNECTION_TICK_MS || restoredMessageExpired) {
                         lastConnectionRefreshMs = now
@@ -771,6 +925,7 @@ class ExerciseSessionViewModel @Inject constructor(
                 ?.let { VelocityAnalysis.trace(it) }
                 ?.takeIf { it.isNotEmpty() }
                 ?.let { VelocityTraceRecord(VelocityAnalysis.DEFAULT_INTERVAL_MS, it) },
+            calibrationOffsetMs = calibrationOffsetMs,
         )
     }
 
@@ -838,6 +993,7 @@ class ExerciseSessionViewModel @Inject constructor(
 
     private fun finishExercise() {
         if (_uiState.value.isFinishing) return
+        if (_uiState.value.phase == SessionPhase.PREPARING) cancelPreparation()
         if (_uiState.value.phase == SessionPhase.IN_SET) endSet()
         _uiState.update { it.copy(isFinishing = true, saveFailed = false) }
 
@@ -922,6 +1078,10 @@ class ExerciseSessionViewModel @Inject constructor(
 
     private companion object {
         const val CLOCK_TICK_MS = 200L
+        /** Odświeżanie odliczania i postępu kalibracji. */
+        const val PREPARATION_TICK_MS = 100L
+        /** Symulowany ćwiczący stoi trochę dłużej niż kalibracja – jak człowiek, który czeka na sygnał. */
+        const val SIMULATED_HOLD_EXTRA_MS = 1_000L
         /** Co ile odświeżać odliczanie i ponawiać próby połączenia. */
         const val CONNECTION_TICK_MS = 1_000L
         /** Jak długo pokazywać „Połączenie przywrócone”. */

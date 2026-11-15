@@ -17,6 +17,7 @@ import com.example.zpi_android.domain.module.IModule
 import com.example.zpi_android.domain.module.movement.DynamicsModule
 import com.example.zpi_android.domain.module.movement.RepCounterModule
 import com.example.zpi_android.domain.module.timing.DeviceClockAligner
+import com.example.zpi_android.ui.exercise.session.StillnessCriteria
 import com.example.zpi_android.ui.deviceconnection.StreamMeter
 import java.util.Collections
 import kotlin.math.abs
@@ -177,6 +178,37 @@ class GimuSimulationTest {
         received.clear()
         delay(500)
         assertTrue(received.isEmpty())
+
+        job.cancel()
+        scope.cancel()
+    }
+
+    @Test
+    fun `symulowany cwiczacy slucha polecenia stoj nieruchomo, a zegar modulu biegnie naprzod`() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val hub = SimulatedGimuHub(scope, isEnabled = true, nowMicros = { System.nanoTime() / 1_000 }, connectDelayMs = 50, serviceDiscoveryDelayMs = 10)
+        hub.setProfile(SimulationProfile.SYMMETRIC.copy(leadInMs = 200, restBetweenRepsMs = 0))
+        val id = hub.addDevice()!!
+        val received = Collections.synchronizedList(ArrayList<ImuData>())
+        val job = scope.launch { hub.imuDataFlow.collect { received += it } }
+        hub.connect(id)
+        delay(1_000) // trwają powtórzenia
+        val criteria = StillnessCriteria()
+        assertTrue("przed poleceniem moduł się rusza", synchronized(received) { received.toList() }.any { criteria.isStill(it) == false })
+
+        hub.holdStill(setOf(id, "PRAWDZIWY-MODUL"), durationMs = 1_200)
+        delay(100)
+        received.clear()
+        delay(900)
+        val held = synchronized(received) { received.toList() }
+        assertTrue(held.size > 50)
+        assertTrue("w trakcie polecenia bezruch", held.all { criteria.isStill(it) == true })
+        // Zegar kontrolera nie cofa się, choć przebieg ruchu zaczyna się od nowa.
+        assertTrue(held.zipWithNext().all { (a, b) -> b.controllerTimestampUs > a.controllerTimestampUs })
+
+        received.clear()
+        delay(1_500) // po końcu polecenia: 0,2 s bezruchu i znowu powtórzenia
+        assertTrue("po poleceniu ruch wraca", synchronized(received) { received.toList() }.any { criteria.isStill(it) == false })
 
         job.cancel()
         scope.cancel()

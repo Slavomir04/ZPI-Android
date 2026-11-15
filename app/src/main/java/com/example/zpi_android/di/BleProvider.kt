@@ -6,6 +6,7 @@ import com.example.zpi_android.data.ble.CompositeSensorManager
 import com.example.zpi_android.data.ble.IBleSensorManager
 import com.example.zpi_android.data.ble.IBluetoothStateMonitor
 import com.example.zpi_android.data.ble.IDeviceButtonEvents
+import com.example.zpi_android.data.simulation.ISimulatedUser
 import com.example.zpi_android.data.simulation.SimulatedGimuHub
 import dagger.Module
 import dagger.Provides
@@ -44,4 +45,8 @@ class BleProvider {
     /** Zdarzenia przycisku funkcyjnego modułów (wskazanie prawego modułu przed pomiarem symetrii). */
     @Provides
     fun provideDeviceButtonEvents(sensors: CompositeSensorManager): IDeviceButtonEvents = sensors
+
+    /** Symulowany ćwiczący (polecenie „stój nieruchomo” przed serią); w release symulator nie ma modułów, więc nic nie robi. */
+    @Provides
+    fun provideSimulatedUser(simulator: SimulatedGimuHub): ISimulatedUser = simulator
 }

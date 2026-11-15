@@ -4,4 +4,13 @@ package com.example.zpi_android.domain.notification
 interface ISoundNotifier {
     /** Sygnał o przekroczeniu progowego czasu pauzy. */
     fun playPauseAlert()
+
+    /** Piknięcie odliczania przed serią (ostatnie sekundy). */
+    fun playCountdownTick()
+
+    /** Początek kalibracji: użytkownik ma stać nieruchomo. */
+    fun playCalibrationStart()
+
+    /** Koniec kalibracji: można zaczynać ruch. */
+    fun playCalibrationDone()
 }

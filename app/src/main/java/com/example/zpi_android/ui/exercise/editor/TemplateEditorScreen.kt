@@ -14,7 +14,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
@@ -39,6 +43,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.AdvancedTrackingSettings
 import com.example.zpi_android.ui.exercise.advanced.PREVIEW_JSON
+import com.example.zpi_android.ui.exercise.session.SetPreparation
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.BackTopBar
 import com.example.zpi_android.ui.common.components.EmptyState
@@ -266,6 +271,14 @@ private fun EditorForm(
             state.measurementError?.let { Text(it, color = Red400, fontSize = 12.sp) }
         }
 
+        // --- Przygotowanie serii ---
+        PreparationPanel(
+            countdownSeconds = state.prepCountdownSeconds,
+            sounds = state.preparationSounds,
+            onCountdownChange = { onAction(TemplateEditorAction.PrepCountdownChanged(it)) },
+            onSoundsChange = { onAction(TemplateEditorAction.PreparationSoundsToggled(it)) },
+        )
+
         // --- Ustawienia zaawansowane ---
         AdvancedSettingsPanel(
             settings = state.advanced,
@@ -306,6 +319,52 @@ private fun EditorForm(
                 Text(if (state.mode == EditorMode.COPY) "Zapisz kopię" else "Zapisz szablon", fontWeight = FontWeight.Bold)
             }
         }
+    }
+}
+
+/**
+ * Odliczanie przed serią (czas na wyjęcie i ustawienie sztangi) i sygnały przygotowania.
+ * Kalibracja w bezruchu jest zawsze – tu wybiera się tylko, ile czasu ma ją poprzedzać.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PreparationPanel(
+    countdownSeconds: Int,
+    sounds: Boolean,
+    onCountdownChange: (Int) -> Unit,
+    onSoundsChange: (Boolean) -> Unit,
+) {
+    AppPanel(contentSpacing = 8.dp) {
+        PanelTitle("Przygotowanie serii", "Przed każdą serią: odliczanie, potem kilka sekund bezruchu na kalibrację")
+        Text("Odliczanie przed serią", color = Slate300, fontSize = 13.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SetPreparation.COUNTDOWN_OPTIONS_SECONDS.forEach { option ->
+                FilterChip(
+                    selected = option == countdownSeconds,
+                    onClick = { onCountdownChange(option) },
+                    label = { Text(if (option == 0) "Bez odliczania" else "$option s") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        containerColor = Slate900,
+                        labelColor = Slate400,
+                        selectedContainerColor = Cyan400.copy(alpha = 0.15f),
+                        selectedLabelColor = Cyan400,
+                    ),
+                )
+            }
+        }
+        Text(
+            "Czas na wyjęcie i ustawienie sztangi. Odliczanie można pominąć w trakcie treningu.",
+            color = Slate500,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+        )
+        HorizontalDivider(color = Slate800)
+        SwitchRow(
+            title = "Sygnały dźwiękowe",
+            subtitle = "Piknięcia odliczania oraz początek i koniec kalibracji",
+            checked = sounds,
+            onCheckedChange = onSoundsChange,
+        )
     }
 }
 

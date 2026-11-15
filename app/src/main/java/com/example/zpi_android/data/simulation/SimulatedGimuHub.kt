@@ -67,7 +67,7 @@ class SimulatedGimuHub(
     private val connectDelayMs: Long = 600,
     private val serviceDiscoveryDelayMs: Long = 300,
     private val initialRefreshHz: Int = DEFAULT_REFRESH_HZ,
-) : IBleSensorManager, IDeviceButtonEvents {
+) : IBleSensorManager, IDeviceButtonEvents, ISimulatedUser {
 
     private val lock = Any()
     private val states = LinkedHashMap<String, DeviceConnectionState>()
@@ -78,6 +78,11 @@ class SimulatedGimuHub(
     /** Numer serii symulacji, w której moduł ostatnio stracił połączenie wg [ConnectionDrop] (jedno zerwanie na serię). */
     private val droppedInCycle = HashMap<String, Long>()
     private var timelineOriginUs: Long? = null
+    /**
+     * Od którego miejsca osi czasu (µs od [timelineOriginUs]) moduł zaczyna przebieg ruchu od nowa – patrz [holdStill].
+     * Wcześniej nadaje bezruch. Brak wpisu = przebieg od początku osi czasu.
+     */
+    private val motionOriginUs = HashMap<String, Long>()
     private var nextNumber = 1
 
     private val _devices = MutableStateFlow<List<SimulatedDevice>>(emptyList())
@@ -146,6 +151,7 @@ class SimulatedGimuHub(
             refreshRates.remove(deviceId)
             unreachableUntilUs.remove(deviceId)
             droppedInCycle.remove(deviceId)
+            motionOriginUs.remove(deviceId)
             _devices.value = _devices.value.filterNot { it.id == deviceId }
             resetTimelineIfIdle()
             publish()
@@ -157,6 +163,7 @@ class SimulatedGimuHub(
         synchronized(lock) {
             _profile.value = profile
             timelineOriginUs = null
+            motionOriginUs.clear()
             unreachableUntilUs.clear()
             droppedInCycle.clear()
             val streaming = states.filterValues { it == DeviceConnectionState.DEVICE_STATE_CONNECTED }.keys
@@ -165,6 +172,28 @@ class SimulatedGimuHub(
                 jobs[id] = scope.launch(Dispatchers.Default) { stream(id) }
             }
         }
+    }
+
+    override fun holdStill(deviceIds: Set<String>, durationMs: Long) {
+        synchronized(lock) {
+            val origin = timelineOriginUs ?: return
+            val holdEndUs = nowMicros() - origin + durationMs * 1_000
+            deviceIds.filter { it in states }.forEach { id ->
+                motionOriginUs[id] = holdEndUs
+                droppedInCycle.remove(id) // nowy przebieg = zaplanowane zerwanie może wystąpić znowu
+            }
+        }
+    }
+
+    /**
+     * Czas przebiegu ruchu dla chwili [timelineUs] osi czasu: przed końcem [holdStill] – chwila z bezruchu
+     * na początku przebiegu (żeby szum się zmieniał), potem czas od końca bezruchu.
+     */
+    private fun motionTimeUs(deviceId: String, timelineUs: Long, profile: SimulationProfile): Long {
+        val origin = synchronized(lock) { motionOriginUs[deviceId] } ?: return timelineUs
+        val sinceOrigin = timelineUs - origin
+        if (sinceOrigin >= 0) return sinceOrigin
+        return Math.floorMod(timelineUs, maxOf(profile.leadInMs * 1_000L, 1L))
     }
 
     /** Wstrzymuje / wznawia nadawanie próbek – moduł pozostaje połączony (test „zatrzymania symulatora”). */
@@ -288,7 +317,8 @@ class SimulatedGimuHub(
                 val timelineUs = nextIndex * 1_000_000 / rate
                 nextIndex++
                 if (paused || generator.isPacketLost(timelineUs)) continue
-                val raw = generator.sampleAt(timelineUs)
+                // Zegar kontrolera biegnie zawsze naprzód (timelineUs), a przebieg ruchu może zacząć się od nowa.
+                val raw = generator.sampleAt(motionTimeUs(deviceId, timelineUs, profile))
                 _imuDataFlow.tryEmit(
                     ImuData(
                         deviceId = deviceId,
@@ -306,7 +336,7 @@ class SimulatedGimuHub(
                     ),
                 )
             }
-            if (shouldDropConnection(device, generator, elapsedUs)) return
+            if (shouldDropConnection(device, generator, motionTimeUs(deviceId, elapsedUs, profile))) return
             delay(TICK_MS)
         }
     }
@@ -341,6 +371,7 @@ class SimulatedGimuHub(
     private fun resetTimelineIfIdle() {
         if (states.values.none { it == DeviceConnectionState.DEVICE_STATE_CONNECTED || it == DeviceConnectionState.DEVICE_STATE_CONNECTING }) {
             timelineOriginUs = null
+            motionOriginUs.clear()
         }
     }
 
