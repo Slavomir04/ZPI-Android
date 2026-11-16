@@ -85,7 +85,10 @@ data class TemplateEditorUiState(
     val pauseSoundAlert: Boolean = true,
     /** Pomiar symetrii (wymaga dwóch aktywnych modułów GIMU w trakcie ćwiczenia). */
     val symmetryTracking: Boolean = false,
-    /** Ustawienia zaawansowane (progi bezruchu, powtórzeń, prędkości) – zmieniane na ekranie „Testuj ustawienia”. */
+    /**
+     * Ustawienia zaawansowane zapisane w szablonie (progi trackera prędkości). Nie ma ich już
+     * w edytorze – wczytane wartości są tylko przenoszone przy zapisie, żeby edycja szablonu ich nie kasowała.
+     */
     val advanced: AdvancedTrackingSettings = AdvancedTrackingSettings(),
     /** Odliczanie przed serią (s), jedna z wartości [SetPreparation.COUNTDOWN_OPTIONS_SECONDS]. */
     val prepCountdownSeconds: Int = 0,
@@ -195,13 +198,6 @@ sealed interface TemplateEditorAction {
      * @property selected `true` = moduł przypisany do szablonu
      */
     data class DeviceToggled(val deviceId: String, val selected: Boolean) : TemplateEditorAction
-    /**
-     * Ustawienia zaawansowane wrócone z ekranu „Testuj ustawienia”.
-     * @property settings nowe ustawienia
-     */
-    data class AdvancedSettingsChanged(val settings: AdvancedTrackingSettings) : TemplateEditorAction
-    /** Przywrócenie domyślnych ustawień zaawansowanych. */
-    data object ResetAdvancedSettings : TemplateEditorAction
     /**
      * Wybór czasu odliczania przed serią.
      * @property seconds jedna z wartości [SetPreparation.COUNTDOWN_OPTIONS_SECONDS]
@@ -363,12 +359,6 @@ class TemplateEditorViewModel @Inject constructor(
                     selectedDeviceIds = if (action.selected) state.selectedDeviceIds + action.deviceId else state.selectedDeviceIds - action.deviceId,
                 )
             }
-
-            is TemplateEditorAction.AdvancedSettingsChanged ->
-                _uiState.update { it.copy(advanced = action.settings.coerced()) }
-
-            TemplateEditorAction.ResetAdvancedSettings ->
-                _uiState.update { it.copy(advanced = AdvancedTrackingSettings()) }
 
             is TemplateEditorAction.PrepCountdownChanged ->
                 _uiState.update { it.copy(prepCountdownSeconds = action.seconds.coerceToCountdownOption()) }

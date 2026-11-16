@@ -62,15 +62,17 @@ W „Testuj ustawienia” albo w serii.
 ### B1. Nagrania wzorcowe
 - [ ] Nagrania T2–T5 według `instrukcja-nagrywania-probek.md`, z wysokością ruchu zmierzoną miarką.
 
-### B2. Seria na szablonie
-- [ ] Liczba powtórzeń zgadza się z wykonanymi.
-- [ ] Zatrzymanie na dole / górze dłuższe niż próg → wykryta pauza, stoper mruga, sygnał pauzy słychać.
+### B2. Seria na szablonie (silnik faz Sławka – martwy ciąg)
+- [ ] Nad kafelkami jest szary napis „Silnik faz ruchu (model martwego ciągu)”, a nie czerwony „Silnik faz niedostępny”.
+- [ ] Liczba powtórzeń zgadza się z wykonanymi (powtórzenie = pełny cykl: w górę i w dół albo w dół i w górę).
+- [ ] Zatrzymanie **na dole** dłuższe niż próg → pauza, stoper mruga, sygnał pauzy słychać.
+- [ ] Zatrzymanie **w górze** nie jest liczone jako pauza.
+- [ ] Prędkość po każdym opuszczeniu sztangi wraca do 0 (ZUPT z faz silnika).
 - [ ] Średnia prędkość w górę (MCV) w podsumowaniu w sensownym zakresie (szybki ruch ~0,5–1,2 m/s).
 - [ ] Kalibracja ze sztangą w rękach przechodzi (stanie nieruchomo ~5 s).
 
-### B3. Ustawienia zaawansowane („Testuj ustawienia”)
-- [ ] Zmiana progów suwakami widocznie zmienia wykrywanie (np. wysoki próg startu = mniej powtórzeń).
-- [ ] Zapisać, które ustawienia pomogły, jeśli domyślne się myliły.
+### B3. Silnik faz na innych ćwiczeniach
+- [ ] Przysiad / wyciskanie (start w górze): czy liczba powtórzeń i pauzy na dole się zgadzają.
 
 ---
 
@@ -92,5 +94,4 @@ W „Testuj ustawienia” albo w serii.
 ---
 
 ## Do dopisania
-- Silnik faz Sławka (po integracji): powtórzenia i pauzy z HMM, zerowanie prędkości w pauzach, kalibracja.
 - Instrukcja założenia modułu: czy zdjęcia i opis zgadzają się z montażem.

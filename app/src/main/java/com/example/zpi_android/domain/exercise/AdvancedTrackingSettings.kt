@@ -3,7 +3,10 @@ package com.example.zpi_android.domain.exercise
 import kotlinx.serialization.Serializable
 
 /**
- * Zaawansowane parametry analizy ruchu w szablonie – „suwaki” z edytora.
+ * Zaawansowane parametry analizy ruchu w szablonie.
+ *
+ * Od przejścia na silnik faz Sławka nie ma ich w edytorze: powtórzenia i pauzy wynikają z faz ruchu.
+ * Zapisane wartości dalej stroją tracker prędkości ([com.example.zpi_android.domain.module.velocityTrackerSettings]).
  *
  * Zapisywane w [TrackingSettingsStep.advanced] (JSON sekwencji szablonu, bez zmian w bazie).
  * `null` w szablonie = wartości domyślne, więc istniejące szablony działają bez migracji.

@@ -32,10 +32,6 @@ import com.example.zpi_android.ui.auth.LoginScreenRoute
 import com.example.zpi_android.ui.auth.RegisterScreenRoute
 import com.example.zpi_android.ui.deviceconnection.DeviceConnectionRoute
 import com.example.zpi_android.ui.exercise.ExerciseTemplatesRoute
-import com.example.zpi_android.domain.exercise.AdvancedTrackingSettings
-import com.example.zpi_android.ui.exercise.advanced.ADVANCED_RESULT_KEY
-import com.example.zpi_android.ui.exercise.advanced.PREVIEW_JSON
-import com.example.zpi_android.ui.exercise.advanced.TrackingPreviewRoute
 import com.example.zpi_android.ui.exercise.mounting.MountingGuideRoute
 import com.example.zpi_android.ui.exercise.editor.TemplateEditorRoute
 import com.example.zpi_android.ui.exercise.session.ExerciseSessionRoute
@@ -193,35 +189,8 @@ fun AppNavigation(
                         defaultValue = false
                     },
                 ),
-            ) { entry ->
-                // Wynik z „Testuj ustawienia” trafia do SavedStateHandle wpisu edytora (patrz trasa podglądu niżej).
-                val advancedResult by entry.savedStateHandle
-                    .getStateFlow<String?>(ADVANCED_RESULT_KEY, null)
-                    .collectAsStateWithLifecycle()
-                TemplateEditorRoute(
-                    onClose = { navController.popBackStack() },
-                    onOpenPreview = { json -> navController.navigate(AppRoutes.trackingPreview(json)) },
-                    advancedResult = advancedResult,
-                    onAdvancedResultConsumed = { entry.savedStateHandle[ADVANCED_RESULT_KEY] = null },
-                )
-            }
-            composable(
-                route = AppRoutes.trackingPreviewPattern,
-                arguments = listOf(
-                    navArgument(NavArgs.ADVANCED_SETTINGS) { type = NavType.StringType; nullable = true; defaultValue = null },
-                ),
             ) {
-                TrackingPreviewRoute(
-                    onClose = { navController.popBackStack() },
-                    onSave = { settings: AdvancedTrackingSettings ->
-                        navController.previousBackStackEntry?.savedStateHandle?.set(
-                            ADVANCED_RESULT_KEY,
-                            PREVIEW_JSON.encodeToString(AdvancedTrackingSettings.serializer(), settings),
-                        )
-                        navController.popBackStack()
-                    },
-                    onOpenDevices = { navController.navigate(AppDestination.EXERCISE_DEVICES.route) },
-                )
+                TemplateEditorRoute(onClose = { navController.popBackStack() })
             }
             composable(
                 route = AppRoutes.exerciseSessionPattern,

@@ -2,6 +2,7 @@ package com.example.zpi_android.domain.module.modules.motion.velocity
 
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.motion.MotionStatus
+import com.example.zpi_android.domain.module.movement.RestInterval
 
 /**
  * Prędkość pionowa jednego modułu w chwili [offsetMs].
@@ -39,11 +40,28 @@ object VelocityAnalysis {
      * liczą się od nieco innych pierwszych próbek (rozgrzewka licznika), a próg startu ucina początek ruchu.
      */
     const val REP_WINDOW_MARGIN_MS = 300L
+    /** Ile ms przed końcem odcinka bezruchu (początkiem ruchu) zerujemy prędkość – jeden krok silnika faz (10 Hz). */
+    const val REST_END_ZUPT_LEAD_MS = 100L
 
-    /** Prędkość pionowa każdego modułu z próbek [samples] (w kolejności nagrania). */
-    fun track(samples: List<ImuData>, settings: VelocityTrackerSettings = VelocityTrackerSettings()): Map<String, List<TimedVelocity>> =
+    /**
+     * Prędkość pionowa każdego modułu z próbek [samples] (w kolejności nagrania).
+     *
+     * @param restIntervals odcinki bezruchu według silnika faz (ms od pierwszej próbki w serii). Prędkość jest zerowana
+     *   na początku każdego odcinka i tuż przed jego końcem ([REST_END_ZUPT_LEAD_MS] wcześniej – ostatnia chwila przed
+     *   ruchem), tak jak na żywo zeruje ją ViewModel. Zerujemy punktowo, nie przez cały odcinek: ciągłe zerowanie
+     *   blokowałoby własne wykrywanie bezruchu trackera (to ono koryguje dryf żyroskopu).
+     */
+    fun track(
+        samples: List<ImuData>,
+        settings: VelocityTrackerSettings = VelocityTrackerSettings(),
+        restIntervals: List<RestInterval> = emptyList(),
+    ): Map<String, List<TimedVelocity>> =
         samples.groupBy { it.deviceId }.mapValues { (deviceId, deviceSamples) ->
             val estimator = DeviceVelocityEstimator(deviceId, settings)
+            val zuptPoints = restIntervals.flatMap { interval ->
+                listOfNotNull(interval.startOffsetMs, (interval.endOffsetMs - REST_END_ZUPT_LEAD_MS).takeIf { it > interval.startOffsetMs })
+            }.sorted()
+            var nextZupt = 0
             val out = ArrayList<TimedVelocity>(deviceSamples.size)
             var previousUs: Long? = null
             var previousReceptionUs = 0L
@@ -63,6 +81,12 @@ object VelocityAnalysis {
                 previousUs = sample.controllerTimestampUs
                 previousReceptionUs = sample.receptionTimestampUs
                 estimator.process(sample)
+                var zupt = false
+                while (nextZupt < zuptPoints.size && zuptPoints[nextZupt] <= elapsedUs / 1_000) {
+                    nextZupt++
+                    zupt = true
+                }
+                if (zupt) estimator.forceZeroVelocity()
                 val reliable = estimator.status == MotionStatus.TRACKING || estimator.status == MotionStatus.STATIONARY
                 out += TimedVelocity(elapsedUs / 1_000, estimator.velocity.z, reliable)
             }

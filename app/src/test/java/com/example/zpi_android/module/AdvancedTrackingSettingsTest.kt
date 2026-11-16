@@ -14,8 +14,6 @@ import com.example.zpi_android.domain.module.movement.RepCounterModule
 import com.example.zpi_android.domain.module.pauseModule
 import com.example.zpi_android.domain.module.repCounterModule
 import com.example.zpi_android.domain.module.velocityTrackerSettings
-import com.example.zpi_android.ui.exercise.advanced.ADVANCED_SLIDERS
-import com.example.zpi_android.ui.exercise.advanced.withSlider
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -94,19 +92,6 @@ class AdvancedTrackingSettingsTest {
         assertEquals(defaults, defaults.coerced())
         assertTrue(defaults.isDefault)
         assertEquals(0, defaults.changedCount)
-        ADVANCED_SLIDERS.forEach { slider ->
-            assertTrue(slider.key, slider.get(defaults) in slider.range)
-        }
-    }
-
-    @Test
-    fun `suwak zmienia jedna wartosc i liczy zmiany`() {
-        val changed = AdvancedTrackingSettings().withSlider("stillnessTolerance", 0.9f)
-        assertEquals(0.9f, changed.stillnessToleranceMs2)
-        assertFalse(changed.isDefault)
-        assertEquals(1, changed.changedCount)
-        // Szum Floata z suwaka nie liczy się jako zmiana.
-        assertTrue(changed.withSlider("stillnessTolerance", 0.6000001f).isDefault)
     }
 
     @Test

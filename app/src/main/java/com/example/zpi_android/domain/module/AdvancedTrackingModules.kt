@@ -7,8 +7,8 @@ import com.example.zpi_android.domain.module.movement.RepCounterModule
 import kotlin.math.roundToLong
 
 /*
- * Przełożenie suwaków z szablonu ([AdvancedTrackingSettings]) na parametry modułów analizy.
- * Jedno miejsce – trening i ekran „Testuj ustawienia” budują moduły tak samo.
+ * Przełożenie ustawień zaawansowanych z szablonu ([AdvancedTrackingSettings]) na parametry modułów analizy.
+ * W treningu korzysta z nich tracker prędkości; licznik progowy i detektor pauz zostały jako kod pomocniczy (testy).
  */
 
 /**

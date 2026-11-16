@@ -37,17 +37,22 @@ import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.charts.SetChartsBuilder
 import com.example.zpi_android.domain.module.movement.DynamicsModule
 import com.example.zpi_android.domain.module.movement.DynamicsState
+import com.example.zpi_android.domain.module.movement.IPhaseMovementModuleFactory
 import com.example.zpi_android.domain.module.movement.PauseState
+import com.example.zpi_android.domain.module.movement.PhaseEngineStatus
+import com.example.zpi_android.domain.module.movement.PhaseMovementModule
+import com.example.zpi_android.domain.module.movement.PhaseMovementState
 import com.example.zpi_android.domain.module.movement.RepCountState
+import com.example.zpi_android.domain.module.movement.RestInterval
 import com.example.zpi_android.domain.module.movement.SideDynamicsModule
 import com.example.zpi_android.domain.module.movement.SideDynamicsState
-import com.example.zpi_android.domain.module.pauseModule
-import com.example.zpi_android.domain.module.repCounterModule
 import com.example.zpi_android.domain.module.velocityTrackerSettings
+import com.example.zpi_android.domain.module.modules.motion.IMotionModule
 import com.example.zpi_android.domain.module.modules.motion.MotionState
 import com.example.zpi_android.domain.module.modules.motion.MotionStatus
 import com.example.zpi_android.domain.module.modules.motion.velocity.VelocityAnalysis
 import com.example.zpi_android.domain.module.modules.motion.velocity.VelocityMotionModule
+import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.symmetry.ISymmetryModuleFactory
 import com.example.zpi_android.domain.module.symmetry.RepSymmetry
 import com.example.zpi_android.domain.module.symmetry.SymmetryState
@@ -61,6 +66,7 @@ import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -73,6 +79,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Etapy ekranu treningu. */
 enum class SessionPhase {
@@ -110,6 +117,8 @@ data class LiveSetUiState(
     val isPauseOverThreshold: Boolean = false,
     /** Najdłuższa pauza w serii (ms). */
     val longestPauseMs: Long = 0,
+    /** Który silnik liczy powtórzenia i pauzy; `null`, gdy seria ich nie liczy. */
+    val movementEngine: PhaseEngineStatus? = null,
     /** Stan połączenia z modułami serii: przerwy, odliczanie, czy pomiar trwa z pozostałych modułów. */
     val connection: LiveConnectionUi = LiveConnectionUi(),
     // --- tryb symetrii ---
@@ -281,7 +290,8 @@ sealed interface ExerciseSessionAction {
 /**
  * Przepływ danych w trakcie serii:
  *
- *   IBleSensorManager.imuDataFlow ──► ModuleService ──► RepCounterModule / DynamicsModule / PauseModule
+ *   IBleSensorManager.imuDataFlow ──► ModuleService ──► PhaseMovementModule (silnik faz HMM: powtórzenia + pauzy)
+ *                                           │            + DynamicsModule, VelocityMotionModule (prędkość)
  *                                           │            + w trybie symetrii: SideDynamicsModule, moduł symetrii
  *                                           └──► StateFlow-y stanów modułów ──► ten ViewModel ──► UI
  *
@@ -303,6 +313,8 @@ class ExerciseSessionViewModel @Inject constructor(
     /** Czy pokazywać instrukcję montażu (lokalne ustawienie telefonu). */
     private val guidePreferences: GuidePreferences,
     private val symmetryModules: ISymmetryModuleFactory,
+    /** Powtórzenia i pauzy z faz silnika Sławka – patrz di/PhaseEngineBinding.kt. */
+    private val phaseMovementModules: IPhaseMovementModuleFactory,
     private val recentResults: RecentExerciseResults,
     /** Zasięg aplikacji – sprzątanie modułów musi się wykonać także po zamknięciu ekranu. */
     private val applicationScope: CoroutineScope,
@@ -329,13 +341,13 @@ class ExerciseSessionViewModel @Inject constructor(
 
     /** Unikalne identyfikatory modułów tej sesji – ModuleService jest współdzielony z resztą aplikacji. */
     private val sessionKey = UUID.randomUUID().toString()
-    private val moduleReps = "session-$sessionKey-reps"
+    /** Powtórzenia i pauzy z silnika faz. */
+    private val moduleMovement = "session-$sessionKey-movement"
     private val moduleDynamics = "session-$sessionKey-dynamics"
-    private val modulePause = "session-$sessionKey-pause"
     private val moduleSides = "session-$sessionKey-sides"
     private val moduleSymmetry = "session-$sessionKey-symmetry"
     private val moduleVelocity = "session-$sessionKey-velocity"
-    private val allModules = listOf(moduleReps, moduleDynamics, modulePause, moduleSides, moduleSymmetry, moduleVelocity)
+    private val allModules = listOf(moduleMovement, moduleDynamics, moduleSides, moduleSymmetry, moduleVelocity)
 
     private var setJob: Job? = null
     /** Odliczanie i kalibracja przed serią. */
@@ -357,6 +369,9 @@ class ExerciseSessionViewModel @Inject constructor(
 
     // Ostatnie stany modułów bieżącej serii – z nich powstaje SetRecord po „Zakończ serię”.
     private var repsState: RepCountState? = null
+    /** Ostatni stan silnika faz – odcinki bezruchu do prędkości po serii, faza do zerowania prędkości na żywo. */
+    private var movementState: PhaseMovementState? = null
+    private var lastMovementPhase = MovementPhase.UNKNOWN
     private var dynamicsState: DynamicsState? = null
     private var pauseState: PauseState? = null
     private var sideState: SideDynamicsState? = null
@@ -661,6 +676,7 @@ class ExerciseSessionViewModel @Inject constructor(
                 }
                 SetPreparation.Event.CalibrationDone -> {
                     if (settings.preparationSounds) soundNotifier.playCalibrationDone()
+                    calibrateMovementEngine()
                     beginMeasuredSet()
                 }
             }
@@ -682,6 +698,57 @@ class ExerciseSessionViewModel @Inject constructor(
                     waitingForData = snapshot.waitingForData,
                 ),
             )
+        }
+    }
+
+    /**
+     * Koniec bezruchu przed serią: punkt odniesienia silnika faz (`calibrate()` z interfejsu Sławka).
+     * Gdy się nie uda, moduł zgłasza [PhaseEngineStatus.UNAVAILABLE], a ekran pokazuje, że powtórzenia nie są liczone.
+     */
+    private fun calibrateMovementEngine() {
+        viewModelScope.launch {
+            try {
+                if (moduleService.contains(moduleMovement)) {
+                    moduleService.modifyModule(moduleMovement, PhaseMovementState::class) { (it as? PhaseMovementModule)?.calibrate() }
+                }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                // Moduł wyrejestrowany w międzyczasie (rezygnacja z serii) – nic do zrobienia.
+            }
+        }
+    }
+
+    /**
+     * ZUPT z silnika Sławka: zerowanie prędkości, gdy silnik uzna bezruch (wejście w fazę REST).
+     * Raz na wejście – dalej działa wykrywanie bezruchu w samym trackerze, które koryguje dryf żyroskopu
+     * (ciągłe zerowanie by je blokowało).
+     */
+    private fun onMovementState(movement: PhaseMovementState, analyses: Set<MotionAnalysis>, settings: TrackingSettingsStep) {
+        movementState = movement
+        val enteredRest = movement.status == PhaseEngineStatus.ACTIVE &&
+            movement.phase == MovementPhase.REST && lastMovementPhase != MovementPhase.REST
+        lastMovementPhase = movement.phase
+        if (enteredRest && MotionAnalysis.DYNAMICS in analyses) {
+            viewModelScope.launch {
+                try {
+                    if (moduleService.contains(moduleVelocity)) {
+                        moduleService.modifyModule(moduleVelocity, MotionState::class) { (it as? IMotionModule)?.zeroVelocityUpdate() }
+                    }
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (error: Exception) {
+                    // Moduł prędkości wyrejestrowany (koniec serii) – nic do zrobienia.
+                }
+            }
+        }
+        if (MotionAnalysis.REPS in analyses) {
+            repsState = movement.reps
+            _uiState.update { it.copy(live = it.live.copy(repCount = movement.reps.count, isMoving = movement.reps.isMoving)) }
+        }
+        if (MotionAnalysis.PAUSES in analyses) onPauseState(movement.pause, settings)
+        if (_uiState.value.live.movementEngine != movement.status) {
+            _uiState.update { it.copy(live = it.live.copy(movementEngine = movement.status)) }
         }
     }
 
@@ -733,7 +800,7 @@ class ExerciseSessionViewModel @Inject constructor(
     private fun startSetModules(routes: Set<String>) {
         val state = _uiState.value
         val settings = state.settings
-        // Parametry analizy z szablonu (suwaki „ustawienia zaawansowane”) albo domyślne.
+        // Parametry z szablonu (ustawienia zaawansowane) albo domyślne – stroją tracker prędkości.
         val advanced = settings.effectiveAdvanced
         val analyses = settings.requiredAnalyses
         val sides = state.sideAssignment?.takeIf { settings.symmetryTracking }
@@ -744,6 +811,8 @@ class ExerciseSessionViewModel @Inject constructor(
         lastPauseCount = 0
         pauseAlertPlayed = false
         repsState = null
+        movementState = null
+        lastMovementPhase = MovementPhase.UNKNOWN
         dynamicsState = null
         pauseState = null
         sideState = null
@@ -761,14 +830,16 @@ class ExerciseSessionViewModel @Inject constructor(
 
             // 1. Rejestracja modułów wynikających z szablonu (także niewidocznych, gdy wymaga ich inna metryka).
             //    Rejestracja pod tym samym identyfikatorem podmienia moduł na nowy, więc każda seria startuje od zera.
-            val repsFlow = if (MotionAnalysis.REPS in analyses) {
-                moduleService.registerModule({ advanced.repCounterModule() }, routes, moduleReps, RepCountState::class)
+            // Powtórzenia i pauzy: silnik faz Sławka na jednym module (pomiarowym albo lewym przy symetrii).
+            // Wczytanie modelu ONNX trwa chwilę – poza wątkiem głównym.
+            val movementFlow = if (MotionAnalysis.REPS in analyses || MotionAnalysis.PAUSES in analyses) {
+                val phaseDevice = state.measuringDeviceId?.takeIf { it in routes } ?: sides?.leftDeviceId ?: routes.firstOrNull()
+                withContext(Dispatchers.Default) {
+                    moduleService.registerModule({ phaseMovementModules.create(phaseDevice) }, routes, moduleMovement, PhaseMovementState::class)
+                }
             } else null
             val dynamicsFlow = if (MotionAnalysis.DYNAMICS in analyses) {
                 moduleService.registerModule({ DynamicsModule() }, routes, moduleDynamics, DynamicsState::class)
-            } else null
-            val pauseFlow = if (MotionAnalysis.PAUSES in analyses) {
-                moduleService.registerModule({ advanced.pauseModule() }, routes, modulePause, PauseState::class)
             } else null
             // Prędkość pionowa na żywo (wskaźnik). Wynik serii liczy się po jej końcu z surowych próbek – VelocityAnalysis.
             val velocityFlow = if (MotionAnalysis.DYNAMICS in analyses) {
@@ -779,14 +850,7 @@ class ExerciseSessionViewModel @Inject constructor(
             sides?.let { startSymmetryModule(it, routes) }
 
             // 2. Zbieranie stanów modułów → UiState (i zapamiętanie do wyniku serii).
-            repsFlow?.let { flow ->
-                launch {
-                    flow.filterNotNull().collect { reps ->
-                        repsState = reps
-                        _uiState.update { it.copy(live = it.live.copy(repCount = reps.count, isMoving = reps.isMoving)) }
-                    }
-                }
-            }
+            movementFlow?.let { flow -> launch { flow.filterNotNull().collect { onMovementState(it, analyses, settings) } } }
             dynamicsFlow?.let { flow ->
                 launch {
                     flow.filterNotNull().collect { dynamics ->
@@ -797,7 +861,6 @@ class ExerciseSessionViewModel @Inject constructor(
                     }
                 }
             }
-            pauseFlow?.let { flow -> launch { flow.filterNotNull().collect { onPauseState(it, settings) } } }
             velocityFlow?.let { flow -> launch { flow.filterNotNull().collect { onMotionState(it) } } }
             sidesFlow?.let { flow ->
                 launch {
@@ -904,7 +967,11 @@ class ExerciseSessionViewModel @Inject constructor(
         val reps = repsState
         val peak = listOfNotNull(dynamicsState?.peakAcceleration, sideState?.peakLeft, sideState?.peakRight).maxOrNull()
         // Prędkość liczona z surowych próbek serii (bez filtra wygładzającego, z czasem modułu – zgodnym z czasami powtórzeń).
-        val velocitySeries = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) VelocityAnalysis.track(setSamples, settings.effectiveAdvanced.velocityTrackerSettings()) else null
+        // Zerowanie prędkości w odcinkach bezruchu z silnika faz – jak na żywo (tylko gdy silnik działał).
+        val restIntervals: List<RestInterval> = movementState?.takeIf { it.status == PhaseEngineStatus.ACTIVE }?.restIntervals.orEmpty()
+        val velocitySeries = if (MotionAnalysis.DYNAMICS in analyses && setSamples.isNotEmpty()) {
+            VelocityAnalysis.track(setSamples, settings.effectiveAdvanced.velocityTrackerSettings(), restIntervals)
+        } else null
         // Wykresy serii (uproszczone punkty) idą do DATA, nie do wyniku – wynik zostaje mały.
         charts = charts.withSet(
             SetChartsBuilder.build(

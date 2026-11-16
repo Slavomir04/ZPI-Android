@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.zpi_android.domain.module.movement.PhaseEngineStatus
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.PauseRecord
@@ -385,6 +386,20 @@ private val ConnectionRestored = Color(0xFF34D399)
 // Etap IN_SET – podgląd na żywo; widoczne kafelki zależą od ustawień szablonu
 // ---------------------------------------------------------------------------------------------
 
+/**
+ * Czy silnik faz liczy powtórzenia i pauzy. Gdy nie działa – czerwony napis, bo licznik stoi.
+ */
+@Composable
+private fun MovementEngineLabel(status: PhaseEngineStatus) {
+    when (status) {
+        PhaseEngineStatus.ACTIVE -> Text("Silnik faz ruchu (model martwego ciągu)", color = Slate500, fontSize = 11.sp)
+        PhaseEngineStatus.UNAVAILABLE ->
+            Text("Silnik faz niedostępny – powtórzenia i pauzy nie są liczone", color = Red400, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        // Kalibracja kończy się ułamek sekundy po starcie serii – bez napisu, żeby nie mignął.
+        PhaseEngineStatus.CALIBRATING -> Unit
+    }
+}
+
 @Composable
 private fun LiveContent(state: ExerciseSessionUiState, onEndSet: () -> Unit, onKeepWaiting: () -> Unit) {
     val live = state.live
@@ -403,6 +418,7 @@ private fun LiveContent(state: ExerciseSessionUiState, onEndSet: () -> Unit, onK
     if (settings.symmetryTracking && state.sideAssignment == null) {
         Text("Brak przypisania stron – pomiar symetrii w tej serii jest wyłączony.", color = Red400, fontSize = 12.sp)
     }
+    live.movementEngine?.let { MovementEngineLabel(it) }
 
     // Prędkość pionowa sztangi – główny wskaźnik (także w trybie symetrii, nad panelem stron).
     if (settings.movementDynamics) VelocityPanel(live)

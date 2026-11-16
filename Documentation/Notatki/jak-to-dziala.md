@@ -77,7 +77,18 @@ Po serii zapisuje wynik (serie, powtórzenia, prędkości, przerwy) i surowe dan
 - **W bezruchu ≈ 0, w ruchu > 0.** To jedna liczba „jak mocno się rusza”.
 - **Samokalibracja:** zamiast ufać zakresowi z firmware, sygnał uznaje za 1 g medianę długości wektora z ostatnich ~2 s. W bezruchu to grawitacja, a w powtórzeniach przyspieszenia w górę i w dół się znoszą.
 
-### 5.2 Powtórzenia (`RepCounterModule`)
+### 5.2 Powtórzenia i pauzy z faz silnika Sławka (`PhaseMovementModule`)
+Od 16.11 powtórzenia i pauzy w treningu wynikają z faz ruchu, które wystawia silnik Sławka przez interfejs
+`IPhaseDetectorModule`: bezruch (REST), ruch w górę (OUTBOUND), ruch w dół (RETURN).
+- **Kalibracja:** na koniec 5 s bezruchu przed serią aplikacja woła `calibrate()` z interfejsu.
+- **Powtórzenie = pełny cykl**, np. pauza (góra) → w dół → pauza (dół) → w górę → pauza (góra). Kierunek startu
+  nie ma znaczenia, więc działa i dla przysiadu (start w górze), i dla martwego ciągu (start na dole).
+- **Pauza = bezruch na dole ≥ 1 s** (REST po ruchu w dół). Zatrzymanie w górze i ustawianie się przed serią się nie liczą.
+- **Prędkość:** z przyspieszenia (tracker z 5.7), a ZUPT – zerowanie prędkości – przy wejściu silnika w REST,
+  na żywo i w analizie po serii.
+- Silnik zgłasza fazę z opóźnieniem kilku próbek (HMM patrzy w przód), więc licznik rośnie chwilę po końcu ruchu.
+
+### 5.3 Dawny licznik powtórzeń (`RepCounterModule`) – już nie w treningu
 To histereza z dwoma progami:
 1. Sygnał > **próg startu ruchu** (2,0 m/s²) → zaczyna się ruch.
 2. Sygnał < **tolerancja bezruchu** (0,6 m/s²) przez **0,25 s** → ruch się skończył.
@@ -85,19 +96,19 @@ To histereza z dwoma progami:
 
 Dwa różne progi zapobiegają „miganiu” licznika, gdy sygnał oscyluje koło jednej wartości.
 
-### 5.3 Pauzy (`PauseModule`)
+### 5.4 Dawny detektor pauz (`PauseModule`) – już nie w treningu
 - Po pierwszym ruchu: sygnał < tolerancji bezruchu przez **≥ 1 s** = pauza.
 - Przy dwóch modułach oba muszą stać.
 - Liczy czas bieżącej, ostatniej i najdłuższej pauzy oraz listę pauz.
 
-### 5.4 Dynamika (`DynamicsModule`, `SideDynamicsModule`)
+### 5.5 Dynamika (`DynamicsModule`, `SideDynamicsModule`)
 Bieżące i szczytowe przyspieszenie, przy symetrii osobno dla lewej i prawej strony.
 
-### 5.5 Symetria
+### 5.6 Symetria
 - Dziś **atrapa** (`TestSymmetryModule`, oznaczona „TEST”): stosunek szczytów przyspieszenia lewej i prawej strony w każdym powtórzeniu.
 - Docelowy algorytm robi Sławek, a kontraktem jest `ISymmetryModuleFactory`.
 
-### 5.6 Prędkość (`VelocityMotionModule`) – najtrudniejsza część
+### 5.7 Prędkość (`VelocityMotionModule`) – najtrudniejsza część
 **Idea:** prędkość = całka z przyspieszenia (suma „przyspieszenie × czas” po kolejnych próbkach). Problem w tym, że akcelerometr mierzy **przyspieszenie + grawitację**, w osiach samego modułu, który się obraca.
 
 **Kroki:**
@@ -120,7 +131,7 @@ Bieżące i szczytowe przyspieszenie, przy symetrii osobno dla lewej i prawej st
 
 **Czas:** zegar modułu z obsługą przekręcenia 32-bit. Restart modułu (zegar od zera) rozpoznajemy po czasie odbioru i traktujemy jak przerwę.
 
-### 5.7 Prędkość po serii (`VelocityAnalysis`)
+### 5.8 Prędkość po serii (`VelocityAnalysis`)
 Po zakończeniu serii liczymy prędkość jeszcze raz, z **surowych** próbek (bez filtra z ModuleService, czyli dokładniej). Dla każdego powtórzenia:
 - **szczyt prędkości w górę**;
 - **średnia prędkość koncentryczna (MCV)**, czyli średnia prędkość fazy w górę. To podstawowa metryka **treningu opartego na prędkości (VBT)**: przy tym samym ciężarze spadek MCV oznacza zmęczenie, a z MCV można szacować obciążenie względem maksymalnego.
@@ -158,7 +169,10 @@ Fazę w górę wyznaczamy wokół szczytu prędkości w oknie powtórzenia (spó
 - **Supabase** = Postgres + logowanie + **RLS** (polityki: użytkownik widzi i zapisuje tylko swoje wiersze). Odrzucony zapis potrafi zablokować kolejkę – patrz błąd 42501 w notatce dla zespołu.
 - **Zgodność wersji:** JSON czytamy ściśle (`ignoreUnknownKeys = false`), więc nowe pola zawsze z wartością domyślną, a stare zostają.
 
-## 8. Ustawienia zaawansowane i „Testuj ustawienia”
+## 8. Ustawienia zaawansowane (bez UI od przejścia na silnik faz)
+
+Ekranu „Testuj ustawienia” i panelu w edytorze już nie ma – powtórzenia i pauzy wynikają z faz silnika. Pole `advanced`
+w JSON-ie szablonu zostaje: zapisane wartości dalej stroją tracker prędkości. Opis z czasów suwaków:
 
 - 7 suwaków w szablonie:
   - tolerancja bezruchu, tolerancja obrotu w bezruchu, minimalny czas bezruchu;
