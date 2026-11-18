@@ -41,8 +41,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.zpi_android.ui.auth.LoginScreenRoute
 import com.example.zpi_android.ui.auth.RegisterScreenRoute
+import com.example.zpi_android.ui.deviceconnection.DeviceConnectionRoute
 import com.example.zpi_android.ui.exercise.ExerciseTemplatesRoute
 import com.example.zpi_android.ui.exercise.editor.TemplateEditorRoute
+import com.example.zpi_android.ui.exercise.mounting.MountingGuideRoute
 import com.example.zpi_android.ui.mainscreen.AccountInfo
 import com.example.zpi_android.ui.mainscreen.MainScreenActions
 import com.example.zpi_android.ui.mainscreen.MainScreenDestination
@@ -149,6 +151,12 @@ fun AppNavigation(
                 ),
             ) {
                 TemplateEditorRoute(onClose = { navController.popBackStack() })
+            }
+            composable(AppDestination.DEVICE_CONNECTION.route) {
+                DeviceConnectionRoute(onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) })
+            }
+            composable(AppDestination.MOUNTING_GUIDE.route) {
+                MountingGuideRoute(onBack = { navController.popBackStack() })
             }
         }
     }

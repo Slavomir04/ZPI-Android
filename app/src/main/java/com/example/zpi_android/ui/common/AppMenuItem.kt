@@ -11,6 +11,7 @@ enum class AppMenuItem(
 ) {
     START("Start", AppIcons.Home, MainScreenDestination.DASHBOARD.route),
     TEMPLATES("Szablony", AppIcons.FitnessCenter, AppDestination.EXERCISE_TEMPLATES.route),
+    DEVICES("Urządzenia", AppIcons.Bluetooth, AppDestination.DEVICE_CONNECTION.route),
     ;
 
     fun isSelected(currentRoute: String?): Boolean = currentRoute == route

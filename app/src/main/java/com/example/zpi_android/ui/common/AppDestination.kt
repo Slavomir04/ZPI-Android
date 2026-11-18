@@ -6,6 +6,8 @@ enum class AppDestination(val route: String) {
     MAINSCREEN("mainscreen"),
     EXERCISE_TEMPLATES("exercise_templates"),
     TEMPLATE_EDITOR("template_editor"),
+    DEVICE_CONNECTION("device_connection"),
+    MOUNTING_GUIDE("mounting_guide"),
 }
 
 object NavArgs {
