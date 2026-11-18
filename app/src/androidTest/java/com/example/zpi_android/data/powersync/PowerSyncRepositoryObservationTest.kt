@@ -16,11 +16,15 @@ import com.example.zpi_android.domain.exercise.ChartSettings
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
 import com.example.zpi_android.domain.exercise.ExerciseFilter
+import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
+import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
+import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
+import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.Stop
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
@@ -525,6 +529,101 @@ class PowerSyncRepositoryObservationTest {
     }
 
     @Test
+    fun shouldObserveHistoryOfRecordedAndFinishedExercisesWithoutLoadingData() = runBlocking {
+        val template = template("template", "first")
+        templates.upsert(template)
+        val recorded = exercise("recorded", template).copy(
+            status = Exercise.Status.IN_PROGRESS,
+            result = result(template, sets = 1),
+            data = ExerciseData(createdAt = timestamp),
+        )
+        val finished = exercise("finished", template).copy(
+            status = Exercise.Status.FINISHED,
+            createdAt = timestamp + 1.seconds,
+            updatedAt = timestamp + 1.seconds,
+        )
+        val finishedWithoutSets = finished.copy(id = "finished-without-sets", result = result(template, sets = 0))
+        val inProgressWithoutSets = recorded.copy(id = "in-progress-without-sets", result = null)
+        val created = recorded.copy(id = "created", status = Exercise.Status.CREATED)
+        val canceled = recorded.copy(id = "canceled", status = Exercise.Status.CANCELED)
+        listOf(recorded, finished, finishedWithoutSets, inProgressWithoutSets, created, canceled)
+            .forEach { exercises.upsert(it) }
+
+        val history = exercises.observeHistoryItems().produceIn(observerScope)
+        assertEquals(listOf(finished.historyItem(), recorded.historyItem()), history.next())
+
+        val withSet = finishedWithoutSets.copy(result = result(template, sets = 2))
+        exercises.upsert(withSet)
+        assertEquals(listOf(finished, withSet, recorded).map { it.historyItem() }, history.next())
+
+        exercises.deleteById(requireNotNull(recorded.id))
+        assertEquals(listOf(finished, withSet).map { it.historyItem() }, history.next())
+    }
+
+    @Test
+    fun shouldPageHistoryByNameIgnoringCaseAndPolishDiacritics() = runBlocking {
+        val template = template("template", "first")
+        templates.upsert(template)
+        val names = listOf("Przysiad ze sztangą", "Martwy ciąg", "Wyciskanie leżąc", "100%_ ŁAWKA")
+        val expected = names.mapIndexed { index, name ->
+            exercise("exercise-$index", template).copy(
+                name = name,
+                status = Exercise.Status.FINISHED,
+                createdAt = timestamp + index.seconds,
+                updatedAt = timestamp + index.seconds,
+            ).also { exercises.upsert(it) }.historyItem()
+        }.reversed()
+
+        val firstPage = exercises.observeHistoryPage(limit = 2).produceIn(observerScope)
+        assertEquals(ExerciseHistoryPage(expected.take(2), hasMore = true), firstPage.next())
+        val lastPage = exercises.observeHistoryPage(limit = 2, offset = 2).produceIn(observerScope)
+        assertEquals(ExerciseHistoryPage(expected.drop(2), hasMore = false), lastPage.next())
+
+        suspend fun matching(query: String) = exercises.observeHistoryPage(limit = 10, nameQuery = query)
+            .produceIn(observerScope).next().items.map { it.name }
+        assertEquals(listOf("Martwy ciąg"), matching("CIAG"))
+        assertEquals(listOf("Wyciskanie leżąc"), matching("  leżąc "))
+        assertEquals(listOf("Przysiad ze sztangą"), matching("sztanga"))
+        assertEquals(listOf("100%_ ŁAWKA"), matching("%_ ławka"))
+        assertEquals(names.reversed(), matching(""))
+        assertTrue(matching("%' OR 1=1 --").isEmpty())
+    }
+
+    @Test
+    fun shouldObserveHistoryCountsForCurrentUser() = runBlocking {
+        val template = template("template", "first")
+        templates.upsert(template)
+        val older = exercise("older", template).copy(status = Exercise.Status.FINISHED)
+        val thisWeek = older.copy(id = "this-week", createdAt = timestamp + 1.seconds, updatedAt = timestamp + 1.seconds)
+        val notStarted = thisWeek.copy(id = "not-started", status = Exercise.Status.CREATED)
+        listOf(older, thisWeek, notStarted).forEach { exercises.upsert(it) }
+
+        val counts = exercises.observeHistoryCounts(timestamp + 1.seconds).produceIn(observerScope)
+        assertEquals(ExerciseHistoryCounts(total = 2, thisWeek = 1), counts.next())
+
+        exercises.upsert(notStarted.copy(status = Exercise.Status.IN_PROGRESS, result = result(template, sets = 1)))
+        assertEquals(ExerciseHistoryCounts(total = 3, thisWeek = 2), counts.next())
+
+        auth.setUser(null)
+        assertEquals(ExerciseHistoryCounts(total = 0, thisWeek = 0), counts.next())
+        auth.setUser("first")
+        assertEquals(ExerciseHistoryCounts(total = 3, thisWeek = 2), counts.next())
+        auth.setUser("second")
+        assertEquals(ExerciseHistoryCounts(total = 0, thisWeek = 0), counts.next())
+        val history = exercises.observeHistoryItems().produceIn(observerScope)
+        assertEquals(emptyList<ExerciseHistoryItem>(), history.next())
+    }
+
+    @Test
+    fun shouldRejectInvalidHistoryPaginationEvenWhenSignedOut() {
+        auth.setUser(null)
+        listOf(0, -1).forEach { limit ->
+            assertThrows(IllegalArgumentException::class.java) { exercises.observeHistoryPage(limit = limit) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { exercises.observeHistoryPage(limit = 1, offset = -1) }
+    }
+
+    @Test
     fun shouldSearchDevicesWithCombinedFiltersAndPaginationMetadata() = runBlocking {
         val first = Device("a", "Alpha sensor", "1.0")
         val second = Device("b", "Beta sensor", "2.0")
@@ -786,6 +885,23 @@ class PowerSyncRepositoryObservationTest {
         exerciseTemplate = template,
         status = Exercise.Status.CREATED,
         createdAt = timestamp,
+    )
+
+    private fun result(template: ExerciseTemplate, sets: Int) = ExerciseResult(
+        template = TemplateSnapshot(template.id, template.name, TrackingSettingsStep(), emptyList()),
+        startedAtEpochMs = timestamp.toEpochMilliseconds(),
+        sets = List(sets) { index ->
+            SetRecord(setNumber = index + 1, startedAtEpochMs = timestamp.toEpochMilliseconds(), durationMs = 1_000)
+        },
+    )
+
+    private fun Exercise.historyItem() = ExerciseHistoryItem(
+        id = requireNotNull(id),
+        name = name,
+        templateId = exerciseTemplate.id,
+        startedAt = createdAt,
+        status = status,
+        result = result,
     )
 
     private class TestAuthRepository : IAuthRepository {

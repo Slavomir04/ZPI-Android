@@ -8,9 +8,13 @@ import com.example.zpi_android.data.powersync.entity.ExerciseTemplateDeviceEntit
 import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
 import com.example.zpi_android.data.powersync.exercise.joinedDevice
 import com.example.zpi_android.data.powersync.exercise.toDomain
+import com.example.zpi_android.data.powersync.exercise.toExerciseHistoryItem
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
+import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
+import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
+import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
 import com.example.zpi_android.domain.pagination.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
@@ -21,6 +25,7 @@ import com.powersync.db.getStringOptional
 import com.powersync.db.internal.ConnectionContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import java.text.Normalizer
 
 internal object ExerciseQueries {
     fun findEntityById(context: ConnectionContext, id: String): ExerciseEntity? = context.getOptional(
@@ -79,7 +84,7 @@ internal object ExerciseQueries {
         val parameters = mutableListOf<Any?>(userId)
         filter.nameContains?.let { name ->
             conditions += "exercise.name_snapshot LIKE ? ESCAPE '\\'"
-            parameters += "%${name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+            parameters += "%${name.escapeLikePattern()}%"
         }
         if (filter.statuses.isNotEmpty()) {
             conditions += "exercise.status IN (${filter.statuses.joinToString { "?" }})"
@@ -124,6 +129,60 @@ internal object ExerciseQueries {
     }
 
     private data class SearchQuery(val sql: String, val parameters: List<Any?>)
+
+    fun observeHistory(queries: Queries, userId: String): Flow<List<ExerciseHistoryItem>> = queries.watch(
+        "$SELECT_HISTORY WHERE $ACCESSIBLE AND $IN_HISTORY ORDER BY exercise.started_at DESC, exercise.id",
+        listOf(userId),
+        mapper = { it.toExerciseHistoryItem() },
+    )
+
+    fun observeHistoryPage(
+        queries: Queries,
+        userId: String,
+        limit: Int,
+        offset: Int,
+        nameQuery: String,
+    ): Flow<ExerciseHistoryPage> {
+        val query = historyPageQuery(userId, limit, offset, nameQuery)
+        return queries.watch(query.sql, query.parameters, mapper = { it.toExerciseHistoryItem() }).map { rows ->
+            ExerciseHistoryPage(
+                items = rows.take(limit),
+                hasMore = rows.size > limit,
+            )
+        }
+    }
+
+    fun observeHistoryCounts(
+        queries: Queries,
+        userId: String,
+        weekStartedAtEpochMs: Long,
+    ): Flow<ExerciseHistoryCounts> = queries.watch(
+        SELECT_HISTORY_COUNTS,
+        listOf(weekStartedAtEpochMs, userId),
+        mapper = { cursor ->
+            ExerciseHistoryCounts(
+                total = cursor.getLong("total_items").toInt(),
+                thisWeek = cursor.getLong("this_week_items").toInt(),
+            )
+        },
+    ).map { rows -> rows.single() }
+
+    private fun historyPageQuery(userId: String, limit: Int, offset: Int, nameQuery: String): SearchQuery {
+        val conditions = mutableListOf(ACCESSIBLE, IN_HISTORY)
+        val parameters = mutableListOf<Any?>(userId)
+        val normalizedName = nameQuery.normalizedForHistorySearch()
+        if (normalizedName.isNotEmpty()) {
+            conditions += "$NORMALIZED_HISTORY_NAME LIKE ? ESCAPE '\\'"
+            parameters += "%${normalizedName.escapeLikePattern()}%"
+        }
+        parameters += limit + 1
+        parameters += offset
+        return SearchQuery(
+            sql = "$SELECT_HISTORY WHERE ${conditions.joinToString(" AND ")} " +
+                "ORDER BY exercise.started_at DESC, exercise.id LIMIT ? OFFSET ?",
+            parameters = parameters,
+        )
+    }
 
     private data class SearchRow(val exercise: ExerciseRow?, val totalItems: Long)
 
@@ -240,4 +299,44 @@ internal object ExerciseQueries {
     private val SELECT_BY_ID = "$SELECT_EXERCISES WHERE exercise.id = ? AND $ACCESSIBLE ORDER BY device.id"
     private val SELECT_ALL =
         "$SELECT_EXERCISES WHERE $ACCESSIBLE ORDER BY exercise.started_at DESC, exercise.id, device.id"
+
+    private const val IN_HISTORY = """
+        exercise.status IN ('FINISHED', 'IN_PROGRESS')
+        AND (
+            (exercise.result IS NULL AND exercise.status = 'FINISHED')
+            OR COALESCE(json_array_length(exercise.result, '$.sets'), 0) > 0
+        )
+    """
+
+    private val SELECT_HISTORY = """
+        SELECT exercise.id, exercise.name_snapshot, exercise.template_id, exercise.started_at,
+            exercise.status, exercise.result
+        FROM ${ExerciseEntity.tableName} AS exercise
+        INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
+    """.trimIndent()
+
+    private val SELECT_HISTORY_COUNTS = """
+        SELECT COUNT(*) AS total_items,
+            COALESCE(SUM(CASE WHEN exercise.started_at >= ? THEN 1 ELSE 0 END), 0) AS this_week_items
+        FROM ${ExerciseEntity.tableName} AS exercise
+        INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
+        WHERE $ACCESSIBLE AND $IN_HISTORY
+    """.trimIndent()
+
+    private val NORMALIZED_HISTORY_NAME = listOf(
+        "ą" to "a", "Ą" to "a", "ć" to "c", "Ć" to "c", "ę" to "e", "Ę" to "e",
+        "ł" to "l", "Ł" to "l", "ń" to "n", "Ń" to "n", "ó" to "o", "Ó" to "o",
+        "ś" to "s", "Ś" to "s", "ź" to "z", "Ź" to "z", "ż" to "z", "Ż" to "z",
+    ).fold("exercise.name_snapshot") { expression, (source, target) ->
+        "replace($expression, '$source', '$target')"
+    }.let { "lower($it)" }
+
+    private fun String.normalizedForHistorySearch(): String =
+        Normalizer.normalize(trim().lowercase(), Normalizer.Form.NFD)
+            .replace(Regex("\\p{Mn}+"), "")
+            .replace('ł', 'l')
+            .replace(Regex("\\s+"), " ")
+
+    private fun String.escapeLikePattern(): String =
+        replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 }

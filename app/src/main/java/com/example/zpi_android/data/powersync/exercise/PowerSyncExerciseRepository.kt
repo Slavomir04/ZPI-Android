@@ -8,6 +8,9 @@ import com.example.zpi_android.data.powersync.exercise.queries.ExerciseTemplateQ
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
+import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
+import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
+import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.pagination.Page
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 import kotlin.time.Clock
+import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PowerSyncExerciseRepository(
@@ -156,6 +160,45 @@ class PowerSyncExerciseRepository(
             .distinctUntilChanged()
             .withDomainErrors()
     }
+
+    override fun observeHistoryItems(): Flow<List<ExerciseHistoryItem>> = auth.user
+        .map { it?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { userId ->
+            if (userId == null) flowOf(emptyList()) else ExerciseQueries.observeHistory(database, userId)
+        }
+        .distinctUntilChanged()
+        .withDomainErrors()
+
+    override fun observeHistoryPage(limit: Int, offset: Int, nameQuery: String): Flow<ExerciseHistoryPage> {
+        require(limit > 0) { "History page limit must be positive" }
+        require(offset >= 0) { "History page offset must not be negative" }
+        return auth.user
+            .map { it?.id }
+            .distinctUntilChanged()
+            .flatMapLatest { userId ->
+                if (userId == null) {
+                    flowOf(ExerciseHistoryPage(emptyList(), hasMore = false))
+                } else {
+                    ExerciseQueries.observeHistoryPage(database, userId, limit, offset, nameQuery)
+                }
+            }
+            .distinctUntilChanged()
+            .withDomainErrors()
+    }
+
+    override fun observeHistoryCounts(weekStartedAt: Instant): Flow<ExerciseHistoryCounts> = auth.user
+        .map { it?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { userId ->
+            if (userId == null) {
+                flowOf(ExerciseHistoryCounts(total = 0, thisWeek = 0))
+            } else {
+                ExerciseQueries.observeHistoryCounts(database, userId, weekStartedAt.toEpochMilliseconds())
+            }
+        }
+        .distinctUntilChanged()
+        .withDomainErrors()
 
     override suspend fun deleteById(id: String) {
         val userId = auth.user.value?.id

@@ -2,6 +2,7 @@ package com.example.zpi_android.domain.exercise
 
 import com.example.zpi_android.domain.pagination.Page
 import kotlinx.coroutines.flow.Flow
+import kotlin.time.Instant
 
 interface IExerciseRepository {
 
@@ -75,6 +76,36 @@ interface IExerciseRepository {
         limit: Int = 20,
         offset: Int = 0,
     ): Flow<Page<List<Exercise>>>
+
+    /**
+     * Emits the signed-in user's history and subsequent changes, newest first.
+     * History holds finished and in-progress exercises with at least one recorded set,
+     * and finished exercises without a result.
+     * Reads only exercise rows: template steps, devices and DATA records are not loaded.
+     * Emits an empty list when signed out.
+     */
+    fun observeHistoryItems(): Flow<List<ExerciseHistoryItem>>
+
+    /**
+     * Emits a page of history items whose name contains [nameQuery], and subsequent changes.
+     * Name matching ignores letter case and Polish diacritics; a blank query accepts every item.
+     * Orders by start time descending, then exercise id ascending.
+     * @param limit maximum number of items per emission; must be positive
+     * @param offset number of matching items to skip; must be non-negative
+     * @return items and whether more items match after them; an empty page when signed out
+     * @throws IllegalArgumentException immediately if pagination is invalid
+     */
+    fun observeHistoryPage(
+        limit: Int,
+        offset: Int = 0,
+        nameQuery: String = "",
+    ): Flow<ExerciseHistoryPage>
+
+    /**
+     * Emits the number of all history items and of those started at or after [weekStartedAt].
+     * Emits zero counts when signed out.
+     */
+    fun observeHistoryCounts(weekStartedAt: Instant): Flow<ExerciseHistoryCounts>
 
     /**
      * Deletes an exercise by its id.

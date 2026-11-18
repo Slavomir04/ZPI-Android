@@ -8,8 +8,10 @@ import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.powersync.db.SqlCursor
+import com.powersync.db.getLong
 import com.powersync.db.getString
 import com.powersync.db.getStringOptional
 import kotlin.time.Instant
@@ -47,6 +49,15 @@ internal fun ExerciseEntity.toDomain(template: ExerciseTemplate, data: ExerciseD
     status = Exercise.Status.valueOf(status),
     createdAt = Instant.fromEpochMilliseconds(createdAt),
     updatedAt = Instant.fromEpochMilliseconds(updatedAt),
+)
+
+internal fun SqlCursor.toExerciseHistoryItem(): ExerciseHistoryItem = ExerciseHistoryItem(
+    id = getString("id"),
+    name = getString("name_snapshot"),
+    templateId = getString("template_id"),
+    startedAt = Instant.fromEpochMilliseconds(getLong("started_at")),
+    status = Exercise.Status.valueOf(getString("status")),
+    result = dataCodec.jsonToExerciseResult(getStringOptional("result")),
 )
 
 internal fun SqlCursor.joinedDevice(): Device? = getStringOptional("device_id")?.let { deviceId ->
