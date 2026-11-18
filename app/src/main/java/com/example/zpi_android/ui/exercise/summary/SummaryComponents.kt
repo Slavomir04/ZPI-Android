@@ -39,10 +39,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTotals
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
+import com.example.zpi_android.ui.common.charts.ChartColors
+import com.example.zpi_android.ui.common.charts.ChartLegend
+import com.example.zpi_android.ui.common.charts.ChartSeries
+import com.example.zpi_android.ui.common.charts.GimuBarChart
+import com.example.zpi_android.ui.common.charts.GimuLineChart
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.exercise.formatAcceleration
@@ -114,6 +120,7 @@ fun SetSummaryContent(
         }
     }
     SetStatistics(record, settings)
+    SetChartPanels(record, settings)
     if (editable) SetCorrectionPanel(record, onCorrect)
 }
 
@@ -163,6 +170,65 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
     }
     StatGrid(tiles)
+}
+
+@Composable
+private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep) {
+    val showsDynamics = settings.movementDynamics || settings.symmetryTracking
+    record.trace?.let { trace ->
+        val series = buildList {
+            trace.left?.let { add(ChartSeries("Lewe", it.map(Float::toDouble), ChartColors.Left)) }
+            trace.right?.let { add(ChartSeries("Prawe", it.map(Float::toDouble), ChartColors.Right)) }
+            trace.combined?.let { add(ChartSeries("Przyspieszenie", it.map(Float::toDouble), ChartColors.Primary)) }
+        }
+        val length = series.minOfOrNull { it.values.size } ?: 0
+        if (length >= MIN_TRACE_POINTS && showsDynamics) {
+            val trimmed = series.map { it.copy(values = it.values.take(length)) }
+            AppPanel {
+                val durationSeconds = length * trace.intervalMs / 1000.0
+                val zoomHint = if (durationSeconds > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
+                PanelTitle("Przebieg przyspieszenia", "Maksimum w kolejnych ${trace.intervalMs} ms, bez grawitacji$zoomHint")
+                GimuLineChart(
+                    x = List(length) { it * trace.intervalMs / 1000.0 },
+                    series = trimmed,
+                    yUnit = "m/s²",
+                    xUnit = "s",
+                    minVisibleX = TRACE_MIN_VISIBLE_SECONDS,
+                )
+                if (trimmed.size > 1) ChartLegend(trimmed)
+            }
+        }
+    }
+    if (showsDynamics && record.reps.size >= 2) {
+        AppPanel {
+            PanelTitle("Szczytowe przyspieszenie powtórzeń", "Spadek pod koniec serii pokazuje zmęczenie")
+            GimuBarChart(series = listOf(ChartSeries("Szczyt", record.reps.map { it.peakAccelerationMs2.toDouble() }, ChartColors.Primary)), yUnit = "m/s²")
+        }
+    }
+    record.symmetry?.takeIf { it.reps.isNotEmpty() }?.let { symmetry ->
+        // Jeden słupek na powtórzenie, w kolorze strony przeważającej.
+        val left = symmetry.reps.map { if (it.dominantSide == BodySide.LEFT) it.symmetryPercent.toDouble() else 0.0 }
+        val right = symmetry.reps.map { if (it.dominantSide == BodySide.RIGHT) it.symmetryPercent.toDouble() else 0.0 }
+        val even = symmetry.reps.map { if (it.dominantSide == null) it.symmetryPercent.toDouble() else 0.0 }
+        val series = listOf(
+            ChartSeries("Przewaga lewej", left, ChartColors.Left),
+            ChartSeries("Przewaga prawej", right, ChartColors.Right),
+            ChartSeries("Pełna symetria", even, ChartColors.Secondary),
+        )
+        AppPanel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Symetria powtórzeń", color = Slate200, fontWeight = FontWeight.Bold)
+                if (symmetry.isTestResult) TestBadge("WYNIK TESTOWY")
+            }
+            Text(
+                "Średnia ${symmetry.meanPercent?.let(::formatPercent) ?: "—"} · 100 % = identycznie po obu stronach",
+                color = Slate500,
+                fontSize = 12.sp,
+            )
+            GimuBarChart(series = series, yUnit = "%", stacked = true, maxY = 100.0)
+            ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        }
+    }
 }
 
 // Trzy wybory: liczba z planu, wykryta albo inna. Bez wyboru do wyników trafia liczba wykryta.
@@ -320,6 +386,34 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
         }
     }
     StatGrid(tiles)
+    ExerciseCharts(result)
+}
+
+@Composable
+private fun ExerciseCharts(result: ExerciseResult) {
+    val sets = result.sets
+    if (sets.size < 2) return
+    if (sets.any { it.effectiveReps != null }) {
+        AppPanel {
+            PanelTitle("Powtórzenia w seriach", "Z uwzględnieniem korekt")
+            GimuBarChart(series = listOf(ChartSeries("Powtórzenia", sets.map { it.effectiveReps?.toDouble() ?: 0.0 }, ChartColors.Primary)), yUnit = "")
+        }
+    }
+    if (sets.any { it.volumeKg != null }) {
+        AppPanel {
+            PanelTitle("Podniesiony ciężar w seriach", "Powtórzenia × ciężar")
+            GimuBarChart(series = listOf(ChartSeries("Ciężar", sets.map { it.volumeKg ?: 0.0 }, ChartColors.Secondary)), yUnit = "kg")
+        }
+    }
+    if (sets.any { it.symmetry?.meanPercent != null }) {
+        AppPanel {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Średnia symetria w seriach", color = Slate200, fontWeight = FontWeight.Bold)
+                if (sets.any { it.symmetry?.isTestResult == true }) TestBadge("WYNIK TESTOWY")
+            }
+            GimuBarChart(series = listOf(ChartSeries("Symetria", sets.map { it.symmetry?.meanPercent ?: 0.0 }, ChartColors.Right)), yUnit = "%", maxY = 100.0)
+        }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -357,5 +451,7 @@ fun SetListRow(record: SetRecord, settings: TrackingSettingsStep, onClick: () ->
     }
 }
 
+private const val MIN_TRACE_POINTS = 5
+private const val TRACE_MIN_VISIBLE_SECONDS = 5.0
 private const val MAX_REPS_INPUT = 999
 private const val MAX_WEIGHT_INPUT = 999.0
