@@ -33,12 +33,16 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
 import com.example.zpi_android.ui.auth.LoginScreenRoute
 import com.example.zpi_android.ui.auth.RegisterScreenRoute
+import com.example.zpi_android.ui.exercise.ExerciseTemplatesRoute
+import com.example.zpi_android.ui.exercise.editor.TemplateEditorRoute
 import com.example.zpi_android.ui.mainscreen.AccountInfo
 import com.example.zpi_android.ui.mainscreen.MainScreenActions
 import com.example.zpi_android.ui.mainscreen.MainScreenDestination
@@ -122,6 +126,30 @@ fun AppNavigation(
                 account = AccountInfo(email = signedIn?.user?.email, isSigningOut = signedIn?.isSigningOut == true),
                 actions = MainScreenActions(onLogout = sessionViewModel::signOut),
             )
+            composable(AppDestination.EXERCISE_TEMPLATES.route) {
+                ExerciseTemplatesRoute(
+                    onAddTemplate = { navController.navigate(AppRoutes.templateEditor()) },
+                    onEditTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id)) },
+                    onCopyTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id, copy = true)) },
+                    onStartExercise = { _, _ -> },
+                )
+            }
+            composable(
+                route = AppRoutes.templateEditorPattern,
+                arguments = listOf(
+                    navArgument(NavArgs.TEMPLATE_ID) {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    },
+                    navArgument(NavArgs.COPY) {
+                        type = NavType.BoolType
+                        defaultValue = false
+                    },
+                ),
+            ) {
+                TemplateEditorRoute(onClose = { navController.popBackStack() })
+            }
         }
     }
 

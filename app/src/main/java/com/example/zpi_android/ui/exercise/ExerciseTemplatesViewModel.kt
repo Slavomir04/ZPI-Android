@@ -1,0 +1,114 @@
+package com.example.zpi_android.ui.exercise
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.zpi_android.domain.auth.IAuthRepository
+import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.IExerciseRepository
+import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
+import com.example.zpi_android.domain.exercise.TrainingPlan
+import com.example.zpi_android.domain.exercise.trainingPlan
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class TemplateListItem(
+    val template: ExerciseTemplate,
+    val plan: TrainingPlan,
+    val isOwned: Boolean,
+    val usage: TemplateUsage? = null,
+) {
+    val requiresSetup: Boolean get() = plan.settings.symmetryTracking
+}
+
+data class ExerciseTemplatesUiState(
+    val isLoading: Boolean = true,
+    val items: List<TemplateListItem> = emptyList(),
+    val totalCount: Int = 0,
+    val query: String = "",
+    val isSignedIn: Boolean = false,
+    val errorMessage: String? = null,
+)
+
+@HiltViewModel
+class ExerciseTemplatesViewModel @Inject constructor(
+    private val templateRepository: IExerciseTemplateRepository,
+    exerciseRepository: IExerciseRepository,
+    authRepository: IAuthRepository,
+) : ViewModel() {
+
+    private val query = MutableStateFlow("")
+    private val errorMessage = MutableStateFlow<String?>(null)
+
+    private val templates: Flow<List<ExerciseTemplate>?> = templateRepository.observeAvailable()
+        .map<List<ExerciseTemplate>, List<ExerciseTemplate>?> { it }
+        .onStart { emit(null) }
+        .catch { error ->
+            errorMessage.value = "Nie udało się wczytać szablonów (${error.message})"
+            emit(emptyList())
+        }
+
+    // Historia służy tylko do sortowania, więc jej błąd nie blokuje listy.
+    private val usage: Flow<Map<String, TemplateUsage>> = exerciseRepository.observeAll()
+        .map(::templateUsage)
+        .onStart { emit(emptyMap()) }
+        .catch { emit(emptyMap()) }
+
+    val uiState: StateFlow<ExerciseTemplatesUiState> =
+        combine(templates, usage, authRepository.user, query, errorMessage) { templates, usage, user, query, error ->
+            val all = templates.orEmpty().map { template ->
+                TemplateListItem(
+                    template = template,
+                    plan = template.trainingPlan(),
+                    isOwned = user != null && template.userId == user.id,
+                    usage = usage[template.id],
+                )
+            }
+            ExerciseTemplatesUiState(
+                isLoading = templates == null,
+                items = orderTemplates(all, query),
+                totalCount = all.size,
+                query = query,
+                isSignedIn = user != null,
+                errorMessage = error,
+            )
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = ExerciseTemplatesUiState(),
+        )
+
+    fun onQueryChange(value: String) {
+        query.value = value.take(MAX_QUERY_LENGTH)
+    }
+
+    fun deleteTemplate(id: String) {
+        viewModelScope.launch {
+            try {
+                templateRepository.deleteById(id)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                errorMessage.value = "Nie udało się usunąć szablonu (${error.message})"
+            }
+        }
+    }
+
+    fun dismissError() {
+        errorMessage.value = null
+    }
+
+    private companion object {
+        const val MAX_QUERY_LENGTH = 60
+    }
+}
