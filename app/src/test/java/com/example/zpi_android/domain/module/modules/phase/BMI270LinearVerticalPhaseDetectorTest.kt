@@ -159,6 +159,19 @@ class BMI270LinearVerticalPhaseDetectorTest {
     }
 
     @Test
+    fun timestampsPhaseWithControllerTimeOfTheSampleWhereItStarted() {
+        val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(Thresholds(outboundDurationMs = 20))
+
+        module.update(listOf(imuSample(controllerTimestampUs = 5_000_000, receptionTimestampUs = 0, accelZ = 24_576)))
+        val outbound = module.update(listOf(
+            imuSample(controllerTimestampUs = 5_030_000, receptionTimestampUs = 30_000, accelZ = 24_576),
+        ))
+
+        assertEquals(MovementPhase.OUTBOUND, outbound.phase)
+        assertEquals(5_000L, outbound.timestamp)
+    }
+
+    @Test
     fun changesPhaseAtEachConfiguredTimeBoundaryUsingReceptionTime() {
         val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
             Thresholds(

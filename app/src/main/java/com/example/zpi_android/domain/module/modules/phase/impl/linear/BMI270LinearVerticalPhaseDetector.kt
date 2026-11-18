@@ -39,6 +39,7 @@ class BMI270LinearVerticalPhaseDetector(
     private var lastTimestampUs = Long.MIN_VALUE
     private var pendingPhase = MovementPhase.UNKNOWN
     private var pendingSinceUs: Long? = null
+    private var pendingSinceControllerUs = 0L
 
     override fun update(data: List<ImuData>): PhaseDetectorState {
         val ordered = data.sortedWith(
@@ -60,7 +61,7 @@ class BMI270LinearVerticalPhaseDetector(
                 linearAcceleration < -thresholds.returnAccelerationG -> MovementPhase.RETURN
                 else -> state.phase
             }
-            updatePhase(phase, sample.receptionTimestampUs)
+            updatePhase(phase, sample.receptionTimestampUs, sample.controllerTimestampUs)
         }
         return state
     }
@@ -85,7 +86,7 @@ class BMI270LinearVerticalPhaseDetector(
         return state
     }
 
-    private fun updatePhase(phase: MovementPhase, timestampUs: Long) {
+    private fun updatePhase(phase: MovementPhase, timestampUs: Long, controllerTimestampUs: Long) {
         if (phase == state.phase) {
             pendingSinceUs = null
             return
@@ -93,6 +94,7 @@ class BMI270LinearVerticalPhaseDetector(
         if (phase != pendingPhase || pendingSinceUs == null) {
             pendingPhase = phase
             pendingSinceUs = timestampUs
+            pendingSinceControllerUs = controllerTimestampUs
         }
         val durationMs = when (phase) {
             MovementPhase.OUTBOUND -> thresholds.outboundDurationMs
@@ -101,7 +103,7 @@ class BMI270LinearVerticalPhaseDetector(
             MovementPhase.UNKNOWN -> return
         }
         if ((timestampUs - requireNotNull(pendingSinceUs)) / 1000 >= durationMs) {
-            state = PhaseDetectorState(phase = phase)
+            state = PhaseDetectorState(phase = phase, timestamp = pendingSinceControllerUs / 1_000)
             pendingSinceUs = null
         }
     }

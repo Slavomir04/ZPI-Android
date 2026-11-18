@@ -72,9 +72,14 @@ class BMI270HmmPhaseDetectorTest {
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         assertEquals(reference.modelSha256, hash)
         withDetector { detector ->
+            var previousState = detector.getState()
             for ((index, sample) in samples.withIndex()) {
                 val state = detector.update(listOf(sample))
                 assertEquals("sample $index", reference.phases[index].phase(), state.phase)
+                if (state !== previousState) {
+                    assertEquals("phase start $index", requireNotNull(detector.latestPrediction).sampleTimestampUs / 1_000, state.timestamp)
+                }
+                previousState = state
                 assertEquals("realtime $index", reference.realtimePhases[index].phase(), detector.getRealtimeState().phase)
                 assertSame(state, detector.update(emptyList()))
                 if (index < detector.lag) {

@@ -19,6 +19,14 @@ internal class InertialTracker(private val configuration: InertialConfiguration)
         private set
     var status = MotionStatus.INITIALIZING
         private set
+
+    /** Component of [linearAcceleration] along gravity, upwards positive; 0 before calibration. */
+    val verticalAcceleration: Double
+        get() {
+            val magnitude = gravity.magnitude
+            if (magnitude == 0.0) return 0.0
+            return (linearAcceleration.x * gravity.x + linearAcceleration.y * gravity.y + linearAcceleration.z * gravity.z) / magnitude
+        }
     private var positionUncertaintyMeters = 0.0
 
     private var previous: ImuData? = null

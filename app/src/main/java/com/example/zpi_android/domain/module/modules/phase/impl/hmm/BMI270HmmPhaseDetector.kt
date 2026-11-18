@@ -97,11 +97,12 @@ class BMI270HmmPhaseDetector internal constructor(
             val decoder = checkNotNull(decoder)
             val label = decoder.push(probabilities)
             pendingTimestamps.addLast(currentTimestamp)
-            realtimeState = updateState(realtimeState, decoder.filtered().toMovementPhase())
+            realtimeState = updateState(realtimeState, decoder.filtered().toMovementPhase(), currentTimestamp)
             if (label != null) {
                 val phase = label.toMovementPhase()
-                state = updateState(state, phase)
-                latestPrediction = Prediction(phase, pendingTimestamps.removeFirst(), currentTimestamp)
+                val sampleTimestamp = pendingTimestamps.removeFirst()
+                state = updateState(state, phase, sampleTimestamp)
+                latestPrediction = Prediction(phase, sampleTimestamp, currentTimestamp)
             }
             deviceId = sample.deviceId
             lastSample = sample
@@ -175,8 +176,8 @@ class BMI270HmmPhaseDetector internal constructor(
         }
     }
 
-    private fun updateState(previous: PhaseDetectorState, phase: MovementPhase): PhaseDetectorState =
-        if (previous.phase == phase) previous else PhaseDetectorState(phase)
+    private fun updateState(previous: PhaseDetectorState, phase: MovementPhase, sampleTimestampUs: Long): PhaseDetectorState =
+        if (previous.phase == phase) previous else PhaseDetectorState(phase, sampleTimestampUs / 1_000)
 
     companion object {
         const val MODEL_ASSET = "deadlift_histgb_hmm.onnx"
