@@ -11,6 +11,7 @@ import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
 import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
 import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
+import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.pagination.Page
@@ -110,6 +111,26 @@ class PowerSyncExerciseRepository(
             }
         }
         return id
+    }
+
+    override suspend fun updateResult(exerciseId: String, result: ExerciseResult?) {
+        val userId = auth.user.value?.id
+        val json = codec.exerciseResultToJson(result)
+        withDomainErrors {
+            database.writeTransaction { transaction ->
+                val existing = requireNotNull(ExerciseQueries.findEntityById(transaction, exerciseId)) {
+                    "Exercise does not exist"
+                }
+                require(existing.userId == userId) { "Only the owner can change an exercise" }
+                require(existing.deletedAt == null) { "Exercise has been deleted" }
+                val template = requireNotNull(ExerciseTemplateQueries.findEntityForExercise(transaction, exerciseId)) {
+                    "Exercise template does not exist"
+                }.toDomain()
+                requireOwner(template, userId)
+                val updatedAt = maxOf(Clock.System.now().toEpochMilliseconds(), existing.updatedAt)
+                ExerciseQueries.updateResult(transaction, exerciseId, json, updatedAt)
+            }
+        }
     }
 
     override suspend fun getById(id: String): Exercise? = withDomainErrors {

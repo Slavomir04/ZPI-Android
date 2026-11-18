@@ -227,6 +227,13 @@ internal object ExerciseQueries {
         )
     }
 
+    fun updateResult(context: ConnectionContext, id: String, result: String?, updatedAt: Long) {
+        context.execute(
+            "UPDATE ${ExerciseEntity.tableName} SET result = ?, updated_at = ? WHERE id = ?",
+            listOf(result, updatedAt, id),
+        )
+    }
+
     fun deleteById(context: ConnectionContext, id: String) {
         context.execute("DELETE FROM ${ExerciseEntity.tableName} WHERE id = ?", listOf(id))
     }
