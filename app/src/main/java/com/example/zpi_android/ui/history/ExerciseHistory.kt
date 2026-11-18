@@ -61,6 +61,9 @@ class ExerciseHistory @Inject constructor(
         }
     }
 
+    fun observeAll(): Flow<List<HistoryEntry>> =
+        exercises.observeAll().map { all -> all.mapNotNull { it.toEntry() }.filter { it.isVisibleInHistory() } }
+
     fun observe(exerciseId: String): Flow<HistoryEntry?> =
         exercises.observeById(exerciseId).map { it?.toEntry() }
 

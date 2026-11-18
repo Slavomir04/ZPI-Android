@@ -48,6 +48,7 @@ import com.example.zpi_android.ui.exercise.mounting.MountingGuideRoute
 import com.example.zpi_android.ui.exercise.summary.ExerciseSummaryRoute
 import com.example.zpi_android.ui.exercise.summary.SetSummaryRoute
 import com.example.zpi_android.ui.history.HistoryRoute
+import com.example.zpi_android.ui.statistics.StatisticsRoute
 import com.example.zpi_android.ui.mainscreen.AccountInfo
 import com.example.zpi_android.ui.mainscreen.MainScreenActions
 import com.example.zpi_android.ui.mainscreen.MainScreenDestination
@@ -127,9 +128,18 @@ fun AppNavigation(
                 RegisterScreenRoute(onNavigateToLogin = { navController.popBackStack() })
             }
             mainScreenNavigation(
+                navController = navController,
                 userName = displayName,
                 account = AccountInfo(email = signedIn?.user?.email, isSigningOut = signedIn?.isSigningOut == true),
-                actions = MainScreenActions(onLogout = sessionViewModel::signOut),
+                actions = MainScreenActions(
+                    onLogout = sessionViewModel::signOut,
+                    onOpenTemplates = { navigateTo(AppMenuItem.TEMPLATES) },
+                    onOpenDevices = { navigateTo(AppMenuItem.DEVICES) },
+                    onOpenHistory = { navigateTo(AppMenuItem.HISTORY) },
+                    onOpenStatistics = { navigateTo(AppMenuItem.STATISTICS) },
+                    onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) },
+                    onStartExercise = { _, _ -> },
+                ),
             )
             composable(AppDestination.EXERCISE_TEMPLATES.route) {
                 ExerciseTemplatesRoute(
@@ -160,6 +170,9 @@ fun AppNavigation(
             }
             composable(AppDestination.MOUNTING_GUIDE.route) {
                 MountingGuideRoute(onBack = { navController.popBackStack() })
+            }
+            composable(AppDestination.STATISTICS.route) {
+                StatisticsRoute()
             }
             composable(AppDestination.HISTORY.route) {
                 HistoryRoute(onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) })

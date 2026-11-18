@@ -9,6 +9,7 @@ enum class AppDestination(val route: String) {
     DEVICE_CONNECTION("device_connection"),
     MOUNTING_GUIDE("mounting_guide"),
     HISTORY("history"),
+    STATISTICS("statistics"),
     EXERCISE_SUMMARY("exercise_summary"),
 }
 
