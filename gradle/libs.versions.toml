@@ -18,8 +18,10 @@ kotlinxSerialization = "1.11.0"
 powersync = "1.13.0"
 supabase = "3.6.0"
 ktor = "3.5.0"
+vico = "3.1.0"
 
 [libraries]
+vico-compose = { group = "com.patrykandpatrick.vico", name = "compose", version.ref = "vico" }
 onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 powersync-core = { group = "com.powersync", name = "core", version.ref = "powersync" }
 supabase-bom = { group = "io.github.jan-tennert.supabase", name = "bom", version.ref = "supabase" }
