@@ -8,11 +8,15 @@ enum class AppDestination(val route: String) {
     TEMPLATE_EDITOR("template_editor"),
     DEVICE_CONNECTION("device_connection"),
     MOUNTING_GUIDE("mounting_guide"),
+    HISTORY("history"),
+    EXERCISE_SUMMARY("exercise_summary"),
 }
 
 object NavArgs {
     const val TEMPLATE_ID = "templateId"
     const val COPY = "copy"
+    const val EXERCISE_ID = "exerciseId"
+    const val SET_NUMBER = "setNumber"
 }
 
 object AppRoutes {
@@ -24,4 +28,12 @@ object AppRoutes {
         copy -> "${AppDestination.TEMPLATE_EDITOR.route}?${NavArgs.TEMPLATE_ID}=$templateId&${NavArgs.COPY}=true"
         else -> "${AppDestination.TEMPLATE_EDITOR.route}?${NavArgs.TEMPLATE_ID}=$templateId"
     }
+
+    val exerciseSummaryPattern = "${AppDestination.EXERCISE_SUMMARY.route}/{${NavArgs.EXERCISE_ID}}"
+
+    val setSummaryPattern = "${AppDestination.EXERCISE_SUMMARY.route}/{${NavArgs.EXERCISE_ID}}/set/{${NavArgs.SET_NUMBER}}"
+
+    fun exerciseSummary(exerciseId: String): String = "${AppDestination.EXERCISE_SUMMARY.route}/$exerciseId"
+
+    fun setSummary(exerciseId: String, setNumber: Int): String = "${AppDestination.EXERCISE_SUMMARY.route}/$exerciseId/set/$setNumber"
 }

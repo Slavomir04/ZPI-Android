@@ -45,6 +45,9 @@ import com.example.zpi_android.ui.deviceconnection.DeviceConnectionRoute
 import com.example.zpi_android.ui.exercise.ExerciseTemplatesRoute
 import com.example.zpi_android.ui.exercise.editor.TemplateEditorRoute
 import com.example.zpi_android.ui.exercise.mounting.MountingGuideRoute
+import com.example.zpi_android.ui.exercise.summary.ExerciseSummaryRoute
+import com.example.zpi_android.ui.exercise.summary.SetSummaryRoute
+import com.example.zpi_android.ui.history.HistoryRoute
 import com.example.zpi_android.ui.mainscreen.AccountInfo
 import com.example.zpi_android.ui.mainscreen.MainScreenActions
 import com.example.zpi_android.ui.mainscreen.MainScreenDestination
@@ -157,6 +160,27 @@ fun AppNavigation(
             }
             composable(AppDestination.MOUNTING_GUIDE.route) {
                 MountingGuideRoute(onBack = { navController.popBackStack() })
+            }
+            composable(AppDestination.HISTORY.route) {
+                HistoryRoute(onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) })
+            }
+            composable(
+                route = AppRoutes.exerciseSummaryPattern,
+                arguments = listOf(navArgument(NavArgs.EXERCISE_ID) { type = NavType.StringType }),
+            ) {
+                ExerciseSummaryRoute(
+                    onBack = { navController.popBackStack() },
+                    onOpenSet = { exerciseId, setNumber -> navController.navigate(AppRoutes.setSummary(exerciseId, setNumber)) },
+                )
+            }
+            composable(
+                route = AppRoutes.setSummaryPattern,
+                arguments = listOf(
+                    navArgument(NavArgs.EXERCISE_ID) { type = NavType.StringType },
+                    navArgument(NavArgs.SET_NUMBER) { type = NavType.IntType },
+                ),
+            ) {
+                SetSummaryRoute(onBack = { navController.popBackStack() })
             }
         }
     }

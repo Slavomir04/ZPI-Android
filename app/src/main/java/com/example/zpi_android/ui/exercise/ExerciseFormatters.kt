@@ -54,6 +54,25 @@ fun formatLastRun(lastRun: Instant, now: Instant, zone: ZoneId = ZoneId.systemDe
     }
 }
 
+fun formatClock(millis: Long): String {
+    val totalSeconds = millis / 1000
+    return "%02d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+fun formatPause(millis: Long): String =
+    if (millis < 60_000) "%.1f s".format(millis / 1000.0) else formatClock(millis)
+
+fun formatAcceleration(metersPerSecondSquared: Float): String = "%.1f".format(metersPerSecondSquared)
+
+fun formatVolume(kg: Double): String = "${formatWeight(kg)} kg"
+
+fun formatPercent(value: Double): String = "%.0f %%".format(value)
+
+fun formatDateTime(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
+    java.time.Instant.ofEpochMilli(epochMs).atZone(zone).format(DATE_TIME_FORMAT)
+
 fun timesLabel(count: Int): String = if (count == 1) "1 raz" else "$count razy"
 
 private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+
+private val DATE_TIME_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy, HH:mm")
