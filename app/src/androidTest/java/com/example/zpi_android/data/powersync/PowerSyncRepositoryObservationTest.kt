@@ -1,7 +1,6 @@
 package com.example.zpi_android.data.powersync
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseTemplateRepository
@@ -12,8 +11,12 @@ import com.example.zpi_android.domain.auth.SignUpOutcome
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.device.DeviceFilter
 import com.example.zpi_android.domain.device.IDeviceRepository
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.ChartSettings
+import com.example.zpi_android.domain.exercise.ChartValues
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseData
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
@@ -21,6 +24,7 @@ import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.Stop
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
@@ -190,20 +194,10 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(initial, selected.next())
 
         val updated = initial.copy(data = ExerciseData(
-            imuSamples = listOf(ImuData(
-                deviceId = "device",
-                controllerTimestampUs = 1,
-                receptionTimestampUs = 2,
-                refreshHz = 60,
-                accelRangeRaw = 1,
-                gyroRangeRaw = 2,
-                accelX = 0,
-                accelY = 0,
-                accelZ = 0,
-                gyroX = 0,
-                gyroY = 0,
-                gyroZ = 0,
-            )),
+            charts = ExerciseCharts(sets = listOf(SetCharts(
+                setNumber = 1,
+                acceleration = ChartData(listOf(0, 20), listOf(ChartValues(ChartKeys.COMBINED, listOf(0f, 1f)))),
+            ))),
             chartSettings = ChartSettings("Time", "Acceleration"),
             createdAt = timestamp,
         ))

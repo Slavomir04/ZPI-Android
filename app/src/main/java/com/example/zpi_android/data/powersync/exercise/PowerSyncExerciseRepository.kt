@@ -40,7 +40,7 @@ class PowerSyncExerciseRepository(
         require(data == null || data.createdAt <= data.updatedAt) {
             "Exercise data updatedAt must not precede createdAt"
         }
-        val samples = data?.let { codec.imuSamplesToJson(it.imuSamples) }
+        val charts = data?.let { codec.chartsToJson(it.charts) }
         val settings = codec.chartSettingsToJson(data?.chartSettings)
         val result = codec.exerciseResultToJson(exercise.result)
 
@@ -93,7 +93,7 @@ class PowerSyncExerciseRepository(
                     val dataEntity = DataEntity(
                         id = existingData?.id ?: UUID.randomUUID().toString(),
                         exerciseId = id,
-                        imuSamples = requireNotNull(samples),
+                        imuSamples = requireNotNull(charts),
                         chartSettings = settings,
                         createdAt = data.createdAt.toEpochMilliseconds(),
                         updatedAt = data.updatedAt.toEpochMilliseconds(),
