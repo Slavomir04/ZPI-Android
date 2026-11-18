@@ -10,6 +10,7 @@ enum class AppMenuItem(
     val route: String,
 ) {
     START("Start", AppIcons.Home, MainScreenDestination.DASHBOARD.route),
+    TEMPLATES("Szablony", AppIcons.FitnessCenter, AppDestination.EXERCISE_TEMPLATES.route),
     ;
 
     fun isSelected(currentRoute: String?): Boolean = currentRoute == route
