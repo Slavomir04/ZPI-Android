@@ -20,6 +20,14 @@ interface IExerciseRepository {
     suspend fun upsert(exercise: Exercise): String
 
     /**
+     * Replaces only the result of the signed-in user's exercise and refreshes its update time.
+     * Other exercise fields and its DATA record are left unchanged.
+     * @throws IllegalArgumentException if the exercise does not exist or belongs to another user
+     * @throws IllegalArgumentException if the exercise or its template is deleted
+     */
+    suspend fun updateResult(exerciseId: String, result: ExerciseResult?)
+
+    /**
      * Gets a snapshot of an exercise owned by the signed-in user by its id.
      * @return null if the exercise does not exist
      */
