@@ -27,11 +27,12 @@ class BackendTestApi(private val endpoint: String, private val testKey: String) 
     suspend fun createUser(
         email: String = "integration-${UUID.randomUUID()}@example.com",
         password: String = LocalBackendIntegrationTest.PASSWORD,
+        emailConfirmed: Boolean = true,
     ): AuthUser {
         val user = request("POST", "/auth/v1/admin/users", buildJsonObject {
             put("email", email)
             put("password", password)
-            put("email_confirm", true)
+            put("email_confirm", emailConfirmed)
         }).jsonObject
         return AuthUser(user.getValue("id").jsonPrimitive.content, user.getValue("email").jsonPrimitive.content)
     }

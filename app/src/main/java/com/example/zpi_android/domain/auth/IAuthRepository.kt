@@ -18,6 +18,10 @@ interface IAuthRepository {
     /**
      * Signs in the user with the given email and password.
      * @throws [AuthException.InvalidCredentials] if the credentials are invalid.
+     * @throws [AuthException.EmailNotConfirmed] if the email address has not been confirmed yet
+     * @throws [AuthException.RateLimitExceeded] if the server rejects the request because of too many attempts
+     * @throws [AuthException.ServiceUnavailable] if the authentication service returns any other error
+     * @throws [AuthException.NetworkUnavailable] if the server cannot be reached
      */
     suspend fun signIn(email: String, password: String)
 
@@ -25,6 +29,8 @@ interface IAuthRepository {
      * Signs up a new user.
      * @throws [AuthException.EmailAlreadyRegistered] if the email already exists
      * @throws [AuthException.WeakPassword] if the password is too weak
+     * @throws [AuthException.RateLimitExceeded] if the server rejects the request because of too many attempts
+     * @throws [AuthException.ServiceUnavailable] if the authentication service returns any other error
      * @return [SignUpOutcome.SignedIn] if the user is signed in after signing up or [SignUpOutcome.EmailConfirmationRequired] if the user needs to confirm their email.
      */
     suspend fun signUp(
@@ -41,6 +47,7 @@ interface IAuthRepository {
 
     /**
      * Sends a password reset email to the given email.
+     * @throws [AuthException.RateLimitExceeded] if the server rejects the request because of too many attempts
      */
     suspend fun sendPasswordReset(email: String)
 
