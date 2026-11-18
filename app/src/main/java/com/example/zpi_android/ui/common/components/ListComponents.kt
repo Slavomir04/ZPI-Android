@@ -1,7 +1,12 @@
 package com.example.zpi_android.ui.common.components
 
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -56,5 +61,24 @@ fun ErrorBanner(message: String, onDismiss: () -> Unit) {
     AppPanel(borderColor = Red400, contentSpacing = 4.dp) {
         Text(message, color = Red400, fontSize = 13.sp)
         TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("OK", color = Slate300) }
+    }
+}
+
+@Composable
+fun <T> ChoiceChips(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { option ->
+            FilterChip(
+                selected = option == selected,
+                onClick = { onSelect(option) },
+                label = { Text(label(option), modifier = Modifier.padding(vertical = 2.dp)) },
+                colors = FilterChipDefaults.filterChipColors(
+                    containerColor = Slate900,
+                    labelColor = Slate400,
+                    selectedContainerColor = Cyan400.copy(alpha = 0.15f),
+                    selectedLabelColor = Cyan400,
+                ),
+            )
+        }
     }
 }

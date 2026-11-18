@@ -3,10 +3,12 @@ package com.example.zpi_android.ui.history
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.totals
 import com.example.zpi_android.ui.exercise.summary.repsMismatch
+import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
 data class HistoryDay(val date: LocalDate, val label: String, val entries: List<HistoryEntry>)
@@ -52,6 +54,8 @@ fun HistoryEntry.rowSummary(): HistoryRowSummary {
 }
 
 fun localDate(epochMs: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(epochMs).atZone(zone).toLocalDate()
+
+fun weekStart(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
 private val POLISH = Locale.forLanguageTag("pl-PL")
 private val DAY_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("EEEE, d MMMM", POLISH)

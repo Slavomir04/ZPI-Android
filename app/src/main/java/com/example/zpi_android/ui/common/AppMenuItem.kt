@@ -12,6 +12,7 @@ enum class AppMenuItem(
     START("Start", AppIcons.Home, MainScreenDestination.DASHBOARD.route),
     TEMPLATES("Szablony", AppIcons.FitnessCenter, AppDestination.EXERCISE_TEMPLATES.route),
     HISTORY("Historia", AppIcons.History, AppDestination.HISTORY.route),
+    STATISTICS("Statystyki", AppIcons.BarChart, AppDestination.STATISTICS.route),
     DEVICES("Urządzenia", AppIcons.Bluetooth, AppDestination.DEVICE_CONNECTION.route),
     ;
 
