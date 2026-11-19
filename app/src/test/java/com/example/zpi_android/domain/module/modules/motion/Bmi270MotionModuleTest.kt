@@ -1,267 +1,328 @@
 package com.example.zpi_android.domain.module.modules.motion
 
 import com.example.zpi_android.domain.module.imuSample
-import com.example.zpi_android.domain.module.modules.motion.impl.Bmi270MotionConfiguration
-import com.example.zpi_android.domain.module.modules.motion.impl.Bmi270MotionModuleModule
-import com.example.zpi_android.domain.module.modules.motion.impl.InertialConfiguration
+import com.example.zpi_android.domain.module.modules.motion.impl.Bmi270MotionModule
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class Bmi270MotionModuleTest {
     @Test
-    fun zeroVelocityUpdateKeepsCalibrationAndAccelerationForEveryDevice() {
-        val module: IMotionModule = Bmi270MotionModuleModule.create()
-        module.update(listOf(0L, 500_000L).flatMap { timestamp ->
-            listOf(imuSample("left", timestamp), imuSample("right", timestamp))
-        })
-        val moving = module.update(listOf(
-            imuSample("left", 600_000, accelX = 8_192),
-            imuSample("right", 600_000, accelX = -8_192),
-        )).devices
-        assertTrue(moving.getValue("left").velX > 0.0)
-        assertTrue(moving.getValue("right").velX < 0.0)
-
-        module.zeroVelocityUpdate()
-
-        val zeroed = module.getState()
-        assertEquals(setOf("left", "right"), zeroed.updatedDeviceIds)
-        moving.forEach { (deviceId, reading) ->
-            assertEquals(reading.copy(velX = 0.0, velY = 0.0, velZ = 0.0), zeroed.devices.getValue(deviceId))
-        }
-        val continued = module.update(listOf(
-            imuSample("left", 700_000, accelX = 8_192),
-            imuSample("right", 700_000, accelX = -8_192),
-        ))
-        moving.forEach { (deviceId, reading) ->
-            assertEquals(reading.accX * 0.1, continued.devices.getValue(deviceId).velX, 1e-9)
-            assertEquals(MotionStatus.TRACKING, continued.devices.getValue(deviceId).estimationStatus)
-        }
-    }
-
-    @Test
-    fun calibrationRestartsStationaryReferenceWithoutRemovingDeviceState() {
-        val module: IMotionModule = Bmi270MotionModuleModule.create()
-        module.calibrate()
-        assertEquals(MotionState(), module.getState())
-        module.update(listOf(
-            imuSample(controllerTimestampUs = 0),
-            imuSample(controllerTimestampUs = 500_000),
-            imuSample(controllerTimestampUs = 600_000, accelRangeRaw = 4),
-        ))
-        assertEquals(MotionStatus.INTERRUPTED, module.getState().devices.getValue("sensor").estimationStatus)
-
-        module.calibrate()
-
-        val recalibrating = module.getState().devices.getValue("sensor")
-        assertEquals(MotionStatus.INITIALIZING, recalibrating.estimationStatus)
-        assertEquals(0.0, recalibrating.speedMetersPerSecond, 0.0)
-        val stationary = module.update(listOf(
-            imuSample(controllerTimestampUs = 700_000, accelX = 16_384, accelZ = 0),
-            imuSample(controllerTimestampUs = 1_200_000, accelX = 16_384, accelZ = 0),
-        )).devices.getValue("sensor")
-        assertEquals(MotionStatus.STATIONARY, stationary.estimationStatus)
-        val moving = module.update(listOf(
-            imuSample(controllerTimestampUs = 1_300_000, accelX = 16_384, accelZ = 8_192),
-        )).devices.getValue("sensor")
-        assertEquals(0.0, moving.accX, 1e-9)
-        assertEquals(9.80665 / 2, moving.accZ, 1e-9)
-    }
-
-    @Test
-    fun startsWithoutDeviceReadings() {
-        val module: IMotionModule = Bmi270MotionModuleModule()
-
+    fun requiresExplicitCalibrationAndKeepsEmptyUpdatesUnchanged() {
+        val module = module()
         assertEquals(MotionState(), module.getState())
         assertEquals(MotionState(), module.update(emptyList()))
+        assertEquals(MotionState(), module.update(listOf(imuSample(controllerTimestampUs = 0))))
+        module.zeroVelocityUpdate()
+        assertEquals(MotionStatus.UNRELIABLE, module.getState().estimationStatus)
+        module.calibrate()
+        assertEquals(MotionStatus.TRACKING, module.getState().estimationStatus)
     }
 
     @Test
-    fun keepsIndependentDeviceReadingsAndReportsUpdatedDevices() {
-        val module: IMotionModule = Bmi270MotionModuleModule()
-        val first = module.update(listOf(
-            imuSample("left"),
-            imuSample("right", gyroX = 6_000),
-        ))
-
-        assertEquals(setOf("left", "right"), first.updatedDeviceIds)
-        assertEquals(MotionStatus.INITIALIZING, first.devices.getValue("left").estimationStatus)
-        assertEquals(MotionStatus.INITIALIZING, first.devices.getValue("right").estimationStatus)
-
-        val updated = module.update(listOf(imuSample("left", controllerTimestampUs = 501_000)))
-
-        assertEquals(setOf("left"), updated.updatedDeviceIds)
-        assertEquals(MotionStatus.STATIONARY, updated.devices.getValue("left").estimationStatus)
-        assertEquals(first.devices.getValue("right"), updated.devices.getValue("right"))
-        assertEquals("left", updated.devices.getValue("left").deviceId)
-        assertEquals(updated, module.getState())
-        assertEquals(updated.copy(updatedDeviceIds = emptySet()), module.update(emptyList()))
+    fun calibrationRequiresANonZeroGravitySample() {
+        val module = module()
+        assertThrows(IllegalStateException::class.java) { module.calibrate() }
+        module.update(listOf(imuSample(accelZ = 0)))
+        assertThrows(IllegalStateException::class.java) { module.calibrate() }
+        assertEquals(MotionState(), module.getState())
     }
 
     @Test
-    fun sortsBatchBeforeProcessingAndIgnoresRepeatedOrOlderReadings() {
-        val module: IMotionModule = Bmi270MotionModuleModule()
-        val oldest = imuSample(controllerTimestampUs = 0)
-        val newest = imuSample(controllerTimestampUs = 500_000)
-
-        val state = module.update(listOf(newest, oldest))
-
-        assertEquals(MotionStatus.STATIONARY, state.devices.getValue("sensor").estimationStatus)
-        assertEquals(state.copy(updatedDeviceIds = emptySet()), module.update(listOf(oldest, newest)))
+    fun staysAtZeroAfterStationaryCalibration() {
+        val module = calibratedModule()
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 200_000)))
+        assertEquals(MotionState(estimationStatus = MotionStatus.TRACKING), state)
     }
 
     @Test
-    fun exposesStationaryStateAfterInitialization() {
-        val module: IMotionModule = Bmi270MotionModuleModule.create()
-        val initial = module.update(listOf(imuSample(controllerTimestampUs = 0)))
-
-        assertEquals(MotionStatus.INITIALIZING, initial.devices.getValue("sensor").estimationStatus)
-
-        val state = module.update(listOf(imuSample(controllerTimestampUs = 500_000)))
-            .devices.getValue("sensor")
-
-        assertEquals(MotionStatus.STATIONARY, state.estimationStatus)
-        assertEquals(0.0, state.velX, 0.0)
-        assertEquals(0.0, state.velY, 0.0)
-        assertEquals(0.0, state.velZ, 0.0)
-        assertEquals(0.0, state.accX, 0.0)
-        assertEquals(0.0, state.accY, 0.0)
-        assertEquals(0.0, state.accZ, 0.0)
-        assertEquals(0.0, state.speedMetersPerSecond, 0.0)
-    }
-
-    @Test
-    fun exposesPhysicalUnitsForEveryAccelerometerRangeAndDirection() {
+    fun convertsEveryAccelerometerRangeAndIntegratesAllThreeAxes() {
         for (range in 0..3) {
             for (direction in listOf(-1, 1)) {
-                val module: IMotionModule = Bmi270MotionModuleModule()
+                val module = module()
                 val oneG = 16_384 shr range
-                module.update(listOf(
-                    imuSample(controllerTimestampUs = 0, accelRangeRaw = range, accelZ = oneG),
-                    imuSample(controllerTimestampUs = 500_000, accelRangeRaw = range, accelZ = oneG),
-                ))
-
-                val state = module.update(listOf(imuSample(
-                    controllerTimestampUs = 600_000,
+                module.update(listOf(0L, 100_000L).map {
+                    imuSample(controllerTimestampUs = it, accelRangeRaw = range, accelZ = oneG)
+                })
+                module.calibrate()
+                val accelerating = imuSample(
+                    controllerTimestampUs = 200_000,
                     accelRangeRaw = range,
                     accelX = direction * oneG / 2,
-                    accelZ = oneG,
-                ))).devices.getValue("sensor")
-
-                val expectedAcceleration = direction * 9.80665 / 2.0
-                val expectedVelocity = expectedAcceleration * 0.1 / 2.0
-                assertEquals(MotionStatus.TRACKING, state.estimationStatus)
-                assertEquals(expectedAcceleration, state.accX, 1e-9)
-                assertEquals(0.0, state.accY, 1e-9)
-                assertEquals(0.0, state.accZ, 1e-9)
-                assertEquals(expectedVelocity, state.velX, 1e-9)
-                assertEquals(0.0, state.velY, 1e-9)
-                assertEquals(0.0, state.velZ, 1e-9)
-                assertEquals(kotlin.math.abs(expectedVelocity), state.speedMetersPerSecond, 1e-9)
+                    accelY = direction * oneG / 4,
+                    accelZ = oneG + direction * oneG / 4,
+                )
+                val first = module.update(listOf(accelerating))
+                val ax = direction * GRAVITY / 2
+                val ay = direction * GRAVITY / 4
+                val az = -direction * GRAVITY / 4
+                assertMotion(first, ax, ay, az, 0.05)
+                val continued = module.update(listOf(accelerating.copy(controllerTimestampUs = 400_000,
+                    receptionTimestampUs = 400_000)))
+                assertMotion(continued, ax, ay, az, 0.25)
             }
         }
     }
 
     @Test
-    fun appliesPerAxisBiasAndScaleBeforePublishingScalarState() {
-        val accelerationUnit = 9.80665 / 16_384
-        val angularVelocityUnit = 1.0 / 32.768
-        val module: IMotionModule = Bmi270MotionModuleModule(Bmi270MotionConfiguration(
-            inertial = InertialConfiguration(
-                accelerationBiasX = 1_000 * accelerationUnit,
-                accelerationBiasY = -500 * accelerationUnit,
-                accelerationBiasZ = 400 * accelerationUnit,
-                angularVelocityBiasX = 500 * angularVelocityUnit,
-                angularVelocityBiasY = -300 * angularVelocityUnit,
-                angularVelocityBiasZ = 100 * angularVelocityUnit,
-                accelerationScaleX = 2.0,
-                accelerationScaleY = 3.0,
-                accelerationScaleZ = 4.0,
-                angularVelocityScaleX = 2.0,
-                angularVelocityScaleY = 3.0,
-                angularVelocityScaleZ = 4.0,
-            ),
-        ))
-        module.update(listOf(0L, 500_000L).map { timestamp ->
-            imuSample(
-                controllerTimestampUs = timestamp,
-                accelX = 1_000, accelY = -500, accelZ = 4_496,
-                gyroX = 500, gyroY = -300, gyroZ = 100,
-            )
-        })
-
-        val state = module.update(listOf(imuSample(
-            controllerTimestampUs = 600_000,
-            accelX = 3_048, accelY = -1_524, accelZ = 6_544,
-            gyroX = 500, gyroY = -300, gyroZ = 100,
-        ))).devices.getValue("sensor")
-
-        assertEquals(MotionStatus.TRACKING, state.estimationStatus)
-        assertEquals(9.80665 / 4, state.accX, 1e-9)
-        assertEquals(-3 * 9.80665 / 16, state.accY, 1e-9)
-        assertEquals(9.80665 / 2, state.accZ, 1e-9)
-        assertEquals(9.80665 / 80, state.velX, 1e-9)
-        assertEquals(-3 * 9.80665 / 320, state.velY, 1e-9)
-        assertEquals(9.80665 / 40, state.velZ, 1e-9)
+    fun alignsYWithGravityForEverySensorAxisAndSign() {
+        for (axis in 0..2) {
+            for (sign in listOf(-1, 1)) {
+                val gravity = IntArray(3).also { it[axis] = sign * 16_384 }
+                val module = module()
+                module.update(listOf(imuSample(controllerTimestampUs = 0,
+                    accelX = gravity[0], accelY = gravity[1], accelZ = gravity[2])))
+                module.calibrate()
+                val state = module.update(listOf(imuSample(controllerTimestampUs = 100_000,
+                    accelX = gravity[0] * 3 / 2, accelY = gravity[1] * 3 / 2, accelZ = gravity[2] * 3 / 2)))
+                assertMotion(state, 0.0, GRAVITY / 2, 0.0, 0.05)
+            }
+        }
     }
 
     @Test
-    fun reportsInvalidMeasurementsAsInterruptedUntilReset() {
-        val module: IMotionModule = Bmi270MotionModuleModule()
-        module.update(listOf(imuSample(controllerTimestampUs = 0)))
-
-        val invalid = module.update(listOf(imuSample(controllerTimestampUs = 1_000, accelRangeRaw = 4)))
-            .devices.getValue("sensor")
-        assertEquals(MotionStatus.INTERRUPTED, invalid.estimationStatus)
-        assertEquals(0.0, invalid.velX, 0.0)
-        assertEquals(0.0, invalid.velY, 0.0)
-        assertEquals(0.0, invalid.velZ, 0.0)
-        assertEquals(MotionStatus.INTERRUPTED, module.update(listOf(
-            imuSample(controllerTimestampUs = 2_000),
-        )).devices.getValue("sensor").estimationStatus)
-
-        assertEquals(MotionState(), module.reset())
-        assertEquals(MotionStatus.INITIALIZING, module.update(listOf(
-            imuSample(controllerTimestampUs = 0),
-        )).devices.getValue("sensor").estimationStatus)
+    fun alignsYWithAnArbitraryGravityDirection() {
+        val module = module()
+        module.update(listOf(imuSample(controllerTimestampUs = 0,
+            accelX = 6_144, accelY = 8_192, accelZ = 12_288)))
+        module.calibrate()
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 100_000,
+            accelX = 9_216, accelY = 12_288, accelZ = 18_432)))
+        val expected = GRAVITY * sqrt(6_144.0 * 6_144 + 8_192.0 * 8_192 + 12_288.0 * 12_288) / 32_768
+        assertMotion(state, 0.0, expected, 0.0, 0.05)
     }
 
     @Test
-    fun reportsSamplingGapAsInterrupted() {
-        val module: IMotionModule = Bmi270MotionModuleModule()
+    fun calibratesOnlyFromSamplesWithinTheLatestWindow() {
+        val module = module(calibrationWindowSeconds = 0.2)
         module.update(listOf(
-            imuSample(controllerTimestampUs = 0),
-            imuSample(controllerTimestampUs = 500_000),
+            imuSample(controllerTimestampUs = 0, accelX = 16_384, accelZ = 0),
+            imuSample(controllerTimestampUs = 1_000_000),
+            imuSample(controllerTimestampUs = 1_100_000),
         ))
-
-        val state = module.update(listOf(imuSample(controllerTimestampUs = 1_000_001)))
-            .devices.getValue("sensor")
-
-        assertEquals(MotionStatus.INTERRUPTED, state.estimationStatus)
-        assertEquals(0.0, state.velX, 0.0)
-        assertEquals(0.0, state.velY, 0.0)
-        assertEquals(0.0, state.velZ, 0.0)
+        module.calibrate()
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 1_200_000, accelX = 8_192)))
+        assertMotion(state, GRAVITY / 2, 0.0, 0.0, 0.05)
     }
 
     @Test
-    fun reportsUnreliableEstimateWhenDriftBudgetIsExceeded() {
-        val module: IMotionModule = Bmi270MotionModuleModule(Bmi270MotionConfiguration(
-            inertial = InertialConfiguration(maximumPositionUncertaintyMeters = 0.000001),
-        ))
+    fun averagesCalibrationSamplesAndRemovesGyroscopeBias() {
+        val module = module()
         module.update(listOf(
-            imuSample(controllerTimestampUs = 0),
-            imuSample(controllerTimestampUs = 500_000),
+            imuSample(controllerTimestampUs = 0, accelX = -100, gyroX = 200, gyroY = -300, gyroZ = 100),
+            imuSample(controllerTimestampUs = 100_000, accelX = 100, gyroX = 200, gyroY = -300, gyroZ = 100),
         ))
+        module.calibrate()
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 1_000_000,
+            gyroX = 200, gyroY = -300, gyroZ = 100)))
+        assertEquals(MotionState(estimationStatus = MotionStatus.TRACKING), state)
+    }
 
-        val state = module.update(listOf(imuSample(controllerTimestampUs = 600_000, accelX = 8_192)))
-            .devices.getValue("sensor")
+    @Test
+    fun removesTheMeasuredRestingGravityMagnitude() {
+        val module = module()
+        module.update(listOf(imuSample(controllerTimestampUs = 0, accelZ = 16_500)))
+        module.calibrate()
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 100_000, accelZ = 16_500)))
+        assertEquals(MotionState(estimationStatus = MotionStatus.TRACKING), state)
+    }
 
+    @Test
+    fun compensatesRotationAndUsesEveryGyroscopeRange() {
+        val sensitivities = listOf(16.384, 32.768, 65.536, 131.072, 262.144)
+        for ((range, sensitivity) in sensitivities.withIndex()) {
+            val module = module()
+            module.update(listOf(imuSample(controllerTimestampUs = 0).copy(gyroRangeRaw = range)))
+            module.calibrate()
+            val gyroRaw = (90 * sensitivity).roundToInt()
+            val rate = gyroRaw / sensitivity * PI / 180
+            for (step in 1..100) {
+                val angle = rate * (step - 0.5) * 0.01
+                val sample = imuSample(controllerTimestampUs = step * 10_000L,
+                    accelY = (16_384 * sin(angle)).roundToInt(),
+                    accelZ = (16_384 * cos(angle)).roundToInt(), gyroX = gyroRaw)
+                    .copy(gyroRangeRaw = range)
+                val state = module.update(listOf(sample))
+                assertEquals(0.0, state.accX, 0.001)
+                assertEquals(0.0, state.accY, 0.001)
+                assertEquals(0.0, state.accZ, 0.001)
+            }
+            assertEquals(0.0, module.getState().speedMetersPerSecond, 0.001)
+        }
+    }
+
+    @Test
+    fun keepsTheCalibratedFrameWhileAcceleratingAndRotatingAroundGravity() {
+        for (direction in listOf(-1, 1)) {
+            val module = calibratedModule()
+            val rate = direction * 2_949 / 32.768 * PI / 180
+            for (step in 1..100) {
+                val angle = rate * (step - 0.5) * 0.01
+                val sample = imuSample(
+                    controllerTimestampUs = 100_000 + step * 10_000L,
+                    accelX = (8_192 * cos(angle) + 4_096 * sin(angle)).roundToInt(),
+                    accelY = (-8_192 * sin(angle) + 4_096 * cos(angle)).roundToInt(),
+                    gyroZ = direction * 2_949,
+                )
+                val state = module.update(listOf(sample))
+                assertEquals(GRAVITY / 2, state.accX, 0.001)
+                assertEquals(0.0, state.accY, 0.001)
+                assertEquals(-GRAVITY / 4, state.accZ, 0.001)
+            }
+            val state = module.getState()
+            assertEquals(GRAVITY / 2 * 0.995, state.velX, 0.001)
+            assertEquals(0.0, state.velY, 0.001)
+            assertEquals(-GRAVITY / 4 * 0.995, state.velZ, 0.001)
+        }
+    }
+
+    @Test
+    fun keepsVelocityWhenAccelerationReturnsToZero() {
+        val module = calibratedModule()
+        module.update(listOf(imuSample(controllerTimestampUs = 200_000, accelX = 8_192)))
+        val coasting = module.update(listOf(imuSample(controllerTimestampUs = 300_000)))
+        val later = module.update(listOf(imuSample(controllerTimestampUs = 1_300_000)))
+        assertTrue(coasting.velX > 0.0)
+        assertEquals(coasting.velX, later.velX, 1e-9)
+        assertEquals(MotionStatus.TRACKING, later.estimationStatus)
+    }
+
+    @Test
+    fun zeroVelocityUpdateKeepsAccelerationAndCalibration() {
+        val module = calibratedModule()
+        val moving = module.update(listOf(imuSample(controllerTimestampUs = 200_000, accelX = 8_192)))
+        module.zeroVelocityUpdate()
+        assertEquals(moving.copy(velX = 0.0, velY = 0.0, velZ = 0.0), module.getState())
+        val continued = module.update(listOf(imuSample(controllerTimestampUs = 300_000, accelX = 8_192)))
+        assertEquals(moving.accX * 0.1, continued.velX, 1e-9)
+    }
+
+    @Test
+    fun toleranceLimitsAccumulatedErrorRatherThanSpeed() {
+        val module = calibratedModule(maximumVelocityTolerance = 0.06)
+        val tracking = module.update(listOf(imuSample(controllerTimestampUs = 200_000, accelX = 8_192)))
+        assertTrue(tracking.speedMetersPerSecond > 0.06)
+        assertEquals(MotionStatus.TRACKING, tracking.estimationStatus)
+        val unreliable = module.update(listOf(imuSample(controllerTimestampUs = 300_000, accelX = 8_192)))
+        assertEquals(MotionStatus.UNRELIABLE, unreliable.estimationStatus)
+        assertTrue(unreliable.velX > tracking.velX)
+        module.zeroVelocityUpdate()
+        val reference = module.getState()
+        assertEquals(MotionStatus.TRACKING, reference.estimationStatus)
+        assertEquals(0.0, reference.speedMetersPerSecond, 0.0)
+        assertEquals(unreliable.accX, reference.accX, 0.0)
+        val resumed = module.update(listOf(imuSample(controllerTimestampUs = 350_000, accelX = 8_192)))
+        assertEquals(MotionStatus.TRACKING, resumed.estimationStatus)
+        assertEquals(GRAVITY / 2 * 0.05, resumed.velX, 1e-9)
+    }
+
+    @Test
+    fun accumulatesUncertaintyEvenForStationaryMeasurements() {
+        val module = calibratedModule(maximumVelocityTolerance = 0.06)
+        assertEquals(MotionStatus.TRACKING,
+            module.update(listOf(imuSample(controllerTimestampUs = 200_000))).estimationStatus)
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 300_000)))
         assertEquals(MotionStatus.UNRELIABLE, state.estimationStatus)
-        assertEquals(0.0, state.velX, 0.0)
-        assertEquals(0.0, state.velY, 0.0)
-        assertEquals(0.0, state.velZ, 0.0)
-        assertEquals(0.0, state.accX, 0.0)
-        assertEquals(0.0, state.accY, 0.0)
-        assertEquals(0.0, state.accZ, 0.0)
+        assertEquals(0.0, state.speedMetersPerSecond, 0.0)
+    }
+
+    @Test
+    fun sortsBatchesAndIgnoresDuplicateAndOlderSamples() {
+        val module = calibratedModule()
+        val first = imuSample(controllerTimestampUs = 200_000, accelX = 8_192)
+        val second = imuSample(controllerTimestampUs = 300_000, accelX = 8_192)
+        val state = module.update(listOf(second, first))
+        assertEquals(GRAVITY / 2 * 0.15, state.velX, 1e-9)
+        assertEquals(state, module.update(listOf(first, second)))
+        assertEquals(state, module.update(emptyList()))
+        assertEquals(state, module.update(listOf(imuSample(controllerTimestampUs = 50_000))))
+        assertEquals(state, module.getState())
+    }
+
+    @Test
+    fun integratesControllerTimeRegardlessOfReceptionDelays() {
+        val module = calibratedModule()
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 200_000,
+            receptionTimestampUs = 50_000_000, accelX = 8_192)))
+        assertEquals(GRAVITY / 2 * 0.05, state.velX, 1e-9)
+    }
+
+    @Test
+    fun handlesControllerTimestampWrapWithinABatch() {
+        val module = module()
+        val first = imuSample(controllerTimestampUs = 0xFFFF_0000L, receptionTimestampUs = 0)
+        val last = imuSample(controllerTimestampUs = 34_464, receptionTimestampUs = 0)
+        module.update(listOf(last, first))
+        module.calibrate()
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 134_464,
+            receptionTimestampUs = 100_000, accelX = 8_192)))
+        assertMotion(state, GRAVITY / 2, 0.0, 0.0, 0.05)
+    }
+
+    @Test
+    fun recalibrationChangesTheReferenceAndResetsVelocity() {
+        val module = calibratedModule()
+        module.update(listOf(imuSample(controllerTimestampUs = 200_000, accelX = 8_192)))
+        module.update(listOf(
+            imuSample(controllerTimestampUs = 1_000_000, accelX = 16_384, accelZ = 0),
+            imuSample(controllerTimestampUs = 1_100_000, accelX = 16_384, accelZ = 0),
+        ))
+        module.calibrate()
+        assertEquals(MotionState(estimationStatus = MotionStatus.TRACKING), module.getState())
+        val state = module.update(listOf(imuSample(controllerTimestampUs = 1_200_000,
+            accelX = 16_384, accelZ = 8_192)))
+        assertMotion(state, GRAVITY / 2, 0.0, 0.0, 0.05)
+    }
+
+    @Test
+    fun resetClearsCalibrationHistoryAndTimestamps() {
+        val module = calibratedModule()
+        module.update(listOf(imuSample(controllerTimestampUs = 200_000, accelX = 8_192)))
+        assertEquals(MotionState(), module.reset())
+        assertThrows(IllegalStateException::class.java) { module.calibrate() }
+        assertEquals(MotionState(), module.update(listOf(imuSample(controllerTimestampUs = 0))))
+        module.calibrate()
+        assertEquals(MotionStatus.TRACKING, module.getState().estimationStatus)
+    }
+
+    @Test
+    fun rejectsInvalidConfiguration() {
+        for (tolerance in listOf(-1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) { module(maximumVelocityTolerance = tolerance) }
+        }
+        for (window in listOf(0.0, -1.0, Double.NaN, Double.POSITIVE_INFINITY)) {
+            assertThrows(IllegalArgumentException::class.java) { module(calibrationWindowSeconds = window) }
+        }
+    }
+
+    private fun module(
+        maximumVelocityTolerance: Double = 100.0,
+        calibrationWindowSeconds: Double = 0.2,
+    ) = Bmi270MotionModule(maximumVelocityTolerance, calibrationWindowSeconds)
+
+    private fun calibratedModule(maximumVelocityTolerance: Double = 100.0): Bmi270MotionModule =
+        module(maximumVelocityTolerance).also {
+            it.update(listOf(imuSample(controllerTimestampUs = 0), imuSample(controllerTimestampUs = 100_000)))
+            it.calibrate()
+        }
+
+    private fun assertMotion(state: MotionState, ax: Double, ay: Double, az: Double, integratedSeconds: Double) {
+        assertEquals(MotionStatus.TRACKING, state.estimationStatus)
+        assertEquals(ax, state.accX, 1e-9)
+        assertEquals(ay, state.accY, 1e-9)
+        assertEquals(az, state.accZ, 1e-9)
+        assertEquals(ax * integratedSeconds, state.velX, 1e-9)
+        assertEquals(ay * integratedSeconds, state.velY, 1e-9)
+        assertEquals(az * integratedSeconds, state.velZ, 1e-9)
+    }
+
+    private companion object {
+        const val GRAVITY = 9.80665
     }
 }

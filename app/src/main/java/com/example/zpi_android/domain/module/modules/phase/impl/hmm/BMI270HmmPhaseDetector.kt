@@ -1,15 +1,20 @@
 package com.example.zpi_android.domain.module.modules.phase.impl.hmm
 
 import android.content.res.AssetManager
+import android.os.SystemClock
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
 import java.util.ArrayDeque
+import kotlin.math.roundToInt
+import kotlin.time.Clock
 
 class BMI270HmmPhaseDetector internal constructor(
     private val classifierFactory: () -> PhaseClassifier,
     calibrationOffsets: DoubleArray,
+    private val currentTimeMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val elapsedRealtimeUs: () -> Long = { SystemClock.elapsedRealtimeNanos() / 1_000L },
 ) : IPhaseDetectorModule {
     constructor(
         assets: AssetManager,
@@ -51,6 +56,11 @@ class BMI270HmmPhaseDetector internal constructor(
     private var deviceId: String? = null
     private var lastSample: ImuData? = null
     private var timestampUs: Long? = null
+    private var nextSampleTimestampUs: Long? = null
+    private var receptionToEpochOffsetUs: Long? = null
+    private var controllerToEpochOffsetUs: Long? = null
+    private var phaseEntryTimestampUs: Long? = null
+    private var realtimePhaseEntryTimestampUs: Long? = null
     private val pendingTimestamps = ArrayDeque<Long>()
     private var finished = false
 
@@ -81,8 +91,15 @@ class BMI270HmmPhaseDetector internal constructor(
         if (data.isEmpty()) return state
         check(!finished) { "Call reset() before processing a new recording" }
         val config = checkNotNull(config)
+        val orderingTimestampUs = lastSample?.controllerTimestampUs ?: data.first().controllerTimestampUs
         val ordered = data.sortedWith(
-            compareBy<ImuData> { it.receptionTimestampUs }.thenBy { it.controllerTimestampUs },
+            compareBy<ImuData> { it.receptionTimestampUs }.thenBy { sample ->
+                val delta = sample.controllerTimestampUs - orderingTimestampUs
+                // Signed offsets preserve order within a batch spanning the 32-bit controller wrap.
+                if (sample.controllerTimestampUs in 0..0xFFFF_FFFFL && orderingTimestampUs in 0..0xFFFF_FFFFL) {
+                    delta.toInt().toLong()
+                } else delta
+            },
         )
         for (sample in ordered) {
             if (deviceId != null && sample.deviceId != deviceId) continue
@@ -92,16 +109,23 @@ class BMI270HmmPhaseDetector internal constructor(
             val deltaUs = if (previous == null) 0L else sample.controllerDeltaUs(previous)
             if (sample.controllerTimestampUs < 0 || (previous != null && deltaUs <= 0)) continue
             val currentTimestamp = timestampUs?.plus(deltaUs) ?: sample.controllerTimestampUs
-            val prepared = checkNotNull(preprocessor).update(sample, currentTimestamp)
-            val probabilities = classifier.predict(checkNotNull(features).push(prepared))
-            val decoder = checkNotNull(decoder)
-            val label = decoder.push(probabilities)
-            pendingTimestamps.addLast(currentTimestamp)
-            realtimeState = updateState(realtimeState, decoder.filtered().toMovementPhase())
-            if (label != null) {
-                val phase = label.toMovementPhase()
-                state = updateState(state, phase)
-                latestPrediction = Prediction(phase, pendingTimestamps.removeFirst(), currentTimestamp)
+            updateClockReference(sample, currentTimestamp)
+            for (resampled in resampleToFixedHzRate(sample, currentTimestamp)) {
+                val prepared = checkNotNull(preprocessor).update(resampled, resampled.controllerTimestampUs)
+                val probabilities = classifier.predict(checkNotNull(features).push(prepared))
+                val decoder = checkNotNull(decoder)
+                val label = decoder.push(probabilities)
+                pendingTimestamps.addLast(resampled.controllerTimestampUs)
+                val realtimePhase = decoder.filtered().toMovementPhase()
+                if (realtimePhase != realtimeState.phase) realtimePhaseEntryTimestampUs = resampled.controllerTimestampUs
+                realtimeState = updateState(realtimeState, realtimePhase, resampled.controllerTimestampUs)
+                if (label != null) {
+                    val phase = label.toMovementPhase()
+                    val sampleTimestampUs = pendingTimestamps.removeFirst()
+                    if (phase != state.phase) phaseEntryTimestampUs = sampleTimestampUs
+                    state = updateState(state, phase, sampleTimestampUs)
+                    latestPrediction = Prediction(phase, sampleTimestampUs, currentTimestamp)
+                }
             }
             deviceId = sample.deviceId
             lastSample = sample
@@ -132,6 +156,11 @@ class BMI270HmmPhaseDetector internal constructor(
         pendingTimestamps.clear()
         lastSample = null
         timestampUs = null
+        nextSampleTimestampUs = null
+        receptionToEpochOffsetUs = null
+        controllerToEpochOffsetUs = null
+        phaseEntryTimestampUs = null
+        realtimePhaseEntryTimestampUs = null
         latestPrediction = null
         deviceId = calibrationDevice
         finished = false
@@ -175,11 +204,71 @@ class BMI270HmmPhaseDetector internal constructor(
         }
     }
 
-    private fun updateState(previous: PhaseDetectorState, phase: MovementPhase): PhaseDetectorState =
-        if (previous.phase == phase) previous else PhaseDetectorState(phase)
+    /** Interpolates at SAMPLE_RATE_HZ using controller time, preserving the grid between batches. */
+    private fun resampleToFixedHzRate(sample: ImuData, currentTimestampUs: Long): List<ImuData> {
+        val previous = lastSample
+        if (previous == null) {
+            nextSampleTimestampUs = currentTimestampUs + SAMPLE_PERIOD_US
+            return listOf(sample.copy(controllerTimestampUs = currentTimestampUs, refreshHz = SAMPLE_RATE_HZ))
+        }
+        val previousTimestampUs = checkNotNull(timestampUs)
+        var nextTimestampUs = checkNotNull(nextSampleTimestampUs)
+        val result = mutableListOf<ImuData>()
+        while (nextTimestampUs <= currentTimestampUs) {
+            val fraction = (nextTimestampUs - previousTimestampUs).toDouble() /
+                (currentTimestampUs - previousTimestampUs)
+            fun interpolate(from: Short, to: Short): Short =
+                (from + (to - from) * fraction).roundToInt().toShort()
+
+            result.add(sample.copy(
+                controllerTimestampUs = nextTimestampUs,
+                refreshHz = SAMPLE_RATE_HZ,
+                accelX = interpolate(previous.accelX, sample.accelX),
+                accelY = interpolate(previous.accelY, sample.accelY),
+                accelZ = interpolate(previous.accelZ, sample.accelZ),
+                gyroX = interpolate(previous.gyroX, sample.gyroX),
+                gyroY = interpolate(previous.gyroY, sample.gyroY),
+                gyroZ = interpolate(previous.gyroZ, sample.gyroZ),
+            ))
+            nextTimestampUs += SAMPLE_PERIOD_US
+        }
+        nextSampleTimestampUs = nextTimestampUs
+        return result
+    }
+
+    private fun updateClockReference(sample: ImuData, sampleTimestampUs: Long) {
+        val receptionOffsetUs = receptionToEpochOffsetUs ?: (currentTimeMillis() * 1_000L - elapsedRealtimeUs())
+            .also { receptionToEpochOffsetUs = it }
+        val offsetUs = receptionOffsetUs + sample.receptionTimestampUs - sampleTimestampUs
+        val previousOffsetUs = controllerToEpochOffsetUs
+        if (previousOffsetUs != null && offsetUs >= previousOffsetUs) return
+
+        // The least delayed reception gives the closest available clock alignment,
+        // including when a BLE frame is processed one sample at a time.
+        controllerToEpochOffsetUs = offsetUs
+        state = refineTimestamp(state, phaseEntryTimestampUs)
+        realtimeState = refineTimestamp(realtimeState, realtimePhaseEntryTimestampUs)
+    }
+
+    private fun refineTimestamp(previous: PhaseDetectorState, sampleTimestampUs: Long?): PhaseDetectorState {
+        if (sampleTimestampUs == null) return previous
+        val timestamp = toEpochMillis(sampleTimestampUs)
+        return if (timestamp == previous.timestamp) previous else previous.copy(timestamp = timestamp)
+    }
+
+    private fun toEpochMillis(sampleTimestampUs: Long): Long =
+        (checkNotNull(controllerToEpochOffsetUs) + sampleTimestampUs) / 1_000L
+
+    private fun updateState(previous: PhaseDetectorState, phase: MovementPhase, sampleTimestampUs: Long): PhaseDetectorState =
+        if (previous.phase == phase) previous else PhaseDetectorState(
+            phase = phase,
+            timestamp = toEpochMillis(sampleTimestampUs),
+        )
 
     companion object {
         const val MODEL_ASSET = "deadlift_histgb_hmm.onnx"
+        private const val SAMPLE_RATE_HZ = 10
+        private const val SAMPLE_PERIOD_US = 1_000_000L / SAMPLE_RATE_HZ
 
         fun create(
             assets: AssetManager,

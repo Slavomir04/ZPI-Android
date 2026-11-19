@@ -15,6 +15,8 @@ enum class MovementPhase { OUTBOUND, RETURN, REST, UNKNOWN }
 
 data class PhaseDetectorState(
     val phase: MovementPhase = MovementPhase.UNKNOWN,
-    /** time in milliseconds when the detector entered this phase. */
+    /**
+     * Estimated phase-entry time in ms
+     */
     val timestamp: Long = Clock.System.now().toEpochMilliseconds(),
 )
