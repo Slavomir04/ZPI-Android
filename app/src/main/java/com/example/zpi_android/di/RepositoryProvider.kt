@@ -1,10 +1,12 @@
 package com.example.zpi_android.di
 
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
+import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseDataRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseTemplateRepository
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.device.IDeviceRepository
+import com.example.zpi_android.domain.exercise.IExerciseDataRepository
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.powersync.PowerSyncDatabase
@@ -28,6 +30,14 @@ class RepositoryProvider {
         auth: IAuthRepository,
     ): IExerciseRepository {
         return PowerSyncExerciseRepository(database, auth)
+    }
+
+    @Provides
+    fun bindExerciseDataRepository(
+        database: PowerSyncDatabase,
+        auth: IAuthRepository,
+    ): IExerciseDataRepository {
+        return PowerSyncExerciseDataRepository(database, auth)
     }
 
     @Provides

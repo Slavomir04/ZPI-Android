@@ -7,6 +7,7 @@ import com.example.zpi_android.data.powersync.ZpiSchema
 import com.example.zpi_android.data.powersync.ZpiSupabaseConnector
 import com.example.zpi_android.data.powersync.auth.SupabaseAuthRepository
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
+import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseDataRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseTemplateRepository
 import com.example.zpi_android.data.powersync.sync.PowerSyncRepository
@@ -15,6 +16,7 @@ import com.example.zpi_android.domain.auth.AuthUser
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.auth.SignUpOutcome
 import com.example.zpi_android.domain.device.IDeviceRepository
+import com.example.zpi_android.domain.exercise.IExerciseDataRepository
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.domain.sync.ISyncRepository
@@ -146,6 +148,7 @@ class RepositoryTestClient(supabaseUrl: String, anonKey: String, powerSyncUrl: S
     val auth: IAuthRepository = SupabaseAuthRepository(supabase, session, scope)
     val templates: IExerciseTemplateRepository = PowerSyncExerciseTemplateRepository(database, auth)
     val exercises: IExerciseRepository = PowerSyncExerciseRepository(database, auth)
+    val exerciseData: IExerciseDataRepository = PowerSyncExerciseDataRepository(database, auth)
     val devices: IDeviceRepository = PowerSyncDeviceRepository(database)
     val sync: ISyncRepository = PowerSyncRepository(database, scope)
 

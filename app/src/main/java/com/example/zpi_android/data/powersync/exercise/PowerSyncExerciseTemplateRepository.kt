@@ -5,7 +5,8 @@ import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
-import com.example.zpi_android.domain.pagination.Page
+import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import com.powersync.PowerSyncDatabase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -36,8 +37,8 @@ class PowerSyncExerciseTemplateRepository(
                 val existing = ExerciseTemplateQueries.findEntityById(transaction, entity.id)?.toDomain()
                 existing?.let { requireOwner(it, userId) }
                 if (requiredDeviceIds.isNotEmpty()) {
-                    val availableDeviceIds = ExerciseTemplateQueries.findActiveDeviceIds(transaction, requiredDeviceIds)
-                    require(availableDeviceIds == requiredDeviceIds) { "All required devices must exist and be active" }
+                    val existingDeviceIds = ExerciseTemplateQueries.findExistingDeviceIds(transaction, requiredDeviceIds)
+                    require(existingDeviceIds == requiredDeviceIds) { "All required devices must exist" }
                 }
                 val existingLinks = ExerciseTemplateQueries.findDeviceLinks(transaction, entity.id)
                 if (existing == null) {
@@ -62,15 +63,22 @@ class PowerSyncExerciseTemplateRepository(
         ExerciseTemplateQueries.findById(database, id, auth.user.value?.id)
     }
 
+    override suspend fun get(ids: List<String>): List<ExerciseTemplate> = withDomainErrors {
+        val userId = auth.user.value?.id
+        val templates = ExerciseTemplateQueries.findByIds(database, ids, userId)
+        require(auth.user.value?.id == userId) { "The signed-in user changed while loading templates" }
+        templates
+    }
+
     override suspend fun getAvailable(): List<ExerciseTemplate> = withDomainErrors {
         ExerciseTemplateQueries.findAvailable(database, auth.user.value?.id)
     }
 
-    override suspend fun search(filter: ExerciseTemplateFilter, limit: Int, offset: Int): Page<List<ExerciseTemplate>> {
-        validateSearch(limit, offset)
-        return withDomainErrors {
-            ExerciseTemplateQueries.search(database, auth.user.value?.id, filter, limit, offset)
-        }
+    override suspend fun search(
+        filter: ExerciseTemplateFilter,
+        pageRequest: PageRequest,
+    ): Page<ExerciseTemplate> = withDomainErrors {
+        ExerciseTemplateQueries.search(database, auth.user.value?.id, filter, pageRequest)
     }
 
     override fun observeById(id: String): Flow<ExerciseTemplate?> = auth.user
@@ -89,17 +97,13 @@ class PowerSyncExerciseTemplateRepository(
 
     override fun observeSearch(
         filter: ExerciseTemplateFilter,
-        limit: Int,
-        offset: Int,
-    ): Flow<Page<List<ExerciseTemplate>>> {
-        validateSearch(limit, offset)
-        return auth.user
-            .map { it?.id }
-            .distinctUntilChanged()
-            .flatMapLatest { userId -> ExerciseTemplateQueries.observeSearch(database, userId, filter, limit, offset) }
-            .distinctUntilChanged()
-            .withDomainErrors()
-    }
+        pageRequest: PageRequest,
+    ): Flow<Page<ExerciseTemplate>> = auth.user
+        .map { it?.id }
+        .distinctUntilChanged()
+        .flatMapLatest { userId -> ExerciseTemplateQueries.observeSearch(database, userId, filter, pageRequest) }
+        .distinctUntilChanged()
+        .withDomainErrors()
 
     override suspend fun deleteById(id: String) {
         val userId = auth.user.value?.id
@@ -118,10 +122,5 @@ class PowerSyncExerciseTemplateRepository(
         require(userId != null && template.userId == userId && template.deletedAt == null) {
             "Only the owner can change an active exercise template"
         }
-    }
-
-    private fun validateSearch(limit: Int, offset: Int) {
-        require(limit > 0) { "Exercise template search limit must be positive" }
-        require(offset >= 0) { "Exercise template search offset must not be negative" }
     }
 }

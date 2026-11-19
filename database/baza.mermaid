@@ -45,6 +45,7 @@ erDiagram
         TEXT name_snapshot "NOT NULL"
         TEXT description "NULL"
         JSON result "NULL"
+        INTEGER counted_sets "NOT NULL; DEFAULT 0; >= 0"
         BIGINT started_at "NOT NULL; epoch ms UTC"
         BIGINT ended_at "NULL; >= started_at; epoch ms UTC"
         TEXT status "NOT NULL"

@@ -6,7 +6,9 @@ import com.example.zpi_android.domain.exercise.trainingPlan
 import com.example.zpi_android.ui.exercise.TemplateListItem
 import com.example.zpi_android.ui.exercise.TemplateUsage
 import com.example.zpi_android.ui.exercise.orderTemplates
-import com.example.zpi_android.ui.history.HistoryEntry
+import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.ui.history.isSimulated
+import com.example.zpi_android.ui.history.startedAtEpochMs
 import com.example.zpi_android.ui.history.localDate
 import com.example.zpi_android.ui.history.weekStart
 import java.time.ZoneId
@@ -20,7 +22,7 @@ data class WeekSummary(
     val includesSimulated: Boolean,
 )
 
-fun weekSummary(entries: List<HistoryEntry>, nowEpochMs: Long, zone: ZoneId): WeekSummary {
+fun weekSummary(entries: List<Exercise>, nowEpochMs: Long, zone: ZoneId): WeekSummary {
     val week = weekStart(localDate(nowEpochMs, zone))
     val thisWeek = entries.filter { !localDate(it.startedAtEpochMs, zone).isBefore(week) && !it.result?.sets.isNullOrEmpty() }
     val totals = thisWeek.mapNotNull { it.result?.totals() }
@@ -37,7 +39,7 @@ fun weekSummary(entries: List<HistoryEntry>, nowEpochMs: Long, zone: ZoneId): We
 @OptIn(ExperimentalTime::class)
 fun quickStartTemplates(
     templates: List<ExerciseTemplate>,
-    entries: List<HistoryEntry>,
+    entries: List<Exercise>,
     userId: String?,
     limit: Int = QUICK_START_LIMIT,
 ): List<TemplateListItem> {

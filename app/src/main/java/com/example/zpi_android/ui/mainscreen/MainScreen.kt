@@ -63,7 +63,9 @@ import com.example.zpi_android.ui.exercise.formatPercent
 import com.example.zpi_android.ui.exercise.formatVolume
 import com.example.zpi_android.ui.exercise.setsCountLabel
 import com.example.zpi_android.ui.exercise.summary.TestBadge
-import com.example.zpi_android.ui.history.HistoryEntry
+import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.ui.history.isSimulated
+import com.example.zpi_android.ui.history.startedAtEpochMs
 import com.example.zpi_android.ui.history.rowSummary
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Red400
@@ -232,7 +234,7 @@ private fun QuickStartRow(item: TemplateListItem, now: kotlin.time.Instant, onSt
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun LastTrainingCard(entry: HistoryEntry?, actions: MainScreenActions) {
+private fun LastTrainingCard(entry: Exercise?, actions: MainScreenActions) {
     AppCard {
         SectionTitle("Ostatni trening", entry?.let { formatDateTime(it.startedAtEpochMs) } ?: "Najnowsza zapisana sesja")
         if (entry == null) {
@@ -241,7 +243,7 @@ private fun LastTrainingCard(entry: HistoryEntry?, actions: MainScreenActions) {
         }
         val summary = entry.rowSummary()
         Column(
-            Modifier.fillMaxWidth().clickable { actions.onOpenExercise(entry.exerciseId) },
+            Modifier.fillMaxWidth().clickable { actions.onOpenExercise(requireNotNull(entry.id)) },
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -1,92 +1,74 @@
 package com.example.zpi_android.ui.history
 
+import com.example.zpi_android.domain.common.FilterExpression
+import com.example.zpi_android.domain.common.FilterExpression.And
+import com.example.zpi_android.domain.common.FilterExpression.Or
+import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import javax.inject.Inject
-import kotlin.time.Clock
-import kotlin.time.ExperimentalTime
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
-data class HistoryEntry(
-    val exerciseId: String,
-    val name: String,
-    val templateId: String,
-    val startedAtEpochMs: Long,
-    val status: Exercise.Status,
-    val templateDeleted: Boolean = false,
-    val result: ExerciseResult?,
-) {
-    val isSimulated: Boolean get() = result?.simulated == true
-}
-
-data class HistoryEntriesPage(
-    val entries: List<HistoryEntry>,
-    val hasMore: Boolean,
-)
-
 data class ExerciseHistoryCounts(val total: Int, val thisWeek: Int)
 
-fun HistoryEntry.isVisibleInHistory(): Boolean {
-    val result = result ?: return status == Exercise.Status.FINISHED
-    return result.sets.isNotEmpty()
-}
+val Exercise.startedAtEpochMs: Long get() = startedAt.toEpochMilliseconds()
+val Exercise.isSimulated: Boolean get() = result?.simulated == true
 
-// Historia na IExerciseRepository z main: strony z observeSearch, liczniki z totalItems.
-@OptIn(ExperimentalTime::class)
+fun Exercise.isVisibleInHistory(): Boolean = countedSets > 0
+
 class ExerciseHistory @Inject constructor(
     private val exercises: IExerciseRepository,
 ) {
 
-    fun observePage(limit: Int, offset: Int = 0, nameQuery: String): Flow<HistoryEntriesPage> =
-        exercises.observeSearch(historyFilter(nameQuery), limit, offset).map { page ->
-            HistoryEntriesPage(
-                entries = page.items.mapNotNull { it.toEntry() }.filter { it.isVisibleInHistory() },
-                hasMore = page.hasNext,
-            )
-        }
+    fun observePage(limit: Int, offset: Int = 0, nameQuery: String): Flow<Page<Exercise>> =
+        exercises.observeSearch(historyFilter(nameQuery), PageRequest(limit = limit, offset = offset))
 
     fun observeCounts(weekStartedAtEpochMs: Long): Flow<ExerciseHistoryCounts> {
         val all = historyFilter(nameQuery = "")
-        val thisWeek = all.copy(createdFrom = Instant.fromEpochMilliseconds(weekStartedAtEpochMs))
+        val thisWeek = all.copy(
+            where = And(
+                all.where,
+                ExerciseFilter.StartedAt(from = Instant.fromEpochMilliseconds(weekStartedAtEpochMs)),
+            ),
+        )
+        val firstItem = PageRequest(limit = 1)
         return combine(
-            exercises.observeSearch(all, limit = 1),
-            exercises.observeSearch(thisWeek, limit = 1),
+            exercises.observeSearch(all, firstItem),
+            exercises.observeSearch(thisWeek, firstItem),
         ) { allPage, weekPage ->
             ExerciseHistoryCounts(total = allPage.totalItems.toInt(), thisWeek = weekPage.totalItems.toInt())
         }
     }
 
-    fun observeAll(): Flow<List<HistoryEntry>> =
-        exercises.observeAll().map { all -> all.mapNotNull { it.toEntry() }.filter { it.isVisibleInHistory() } }
+    fun observeAll(): Flow<List<Exercise>> =
+        exercises.observeAll().map { all -> all.filter { it.isVisibleInHistory() } }
 
-    fun observe(exerciseId: String): Flow<HistoryEntry?> =
-        exercises.observeById(exerciseId).map { it?.toEntry() }
+    fun observe(exerciseId: String): Flow<Exercise?> = exercises.observeById(exerciseId)
 
     suspend fun updateResult(exerciseId: String, result: ExerciseResult) {
-        val exercise = requireNotNull(exercises.getById(exerciseId)) { "Ćwiczenie nie istnieje" }
-        exercises.upsert(exercise.copy(result = result, updatedAt = Clock.System.now()))
+        exercises.updateResult(exerciseId, result)
     }
 
-    private fun historyFilter(nameQuery: String) = ExerciseFilter(
-        nameContains = nameQuery.trim().ifEmpty { null },
-        statuses = setOf(Exercise.Status.FINISHED, Exercise.Status.IN_PROGRESS),
-    )
-
-    private fun Exercise.toEntry(): HistoryEntry? {
-        val id = id ?: return null
-        return HistoryEntry(
-            exerciseId = id,
-            name = name,
-            templateId = exerciseTemplate.id,
-            startedAtEpochMs = result?.startedAtEpochMs ?: createdAt.toEpochMilliseconds(),
-            status = status,
-            templateDeleted = exerciseTemplate.deletedAt != null,
-            result = result,
-        )
+    private fun historyFilter(nameQuery: String): ExerciseFilter {
+        val conditions = buildList<FilterExpression<ExerciseFilter.Condition>> {
+            add(
+                Or(
+                    ExerciseFilter.Status(Exercise.Status.FINISHED),
+                    And(ExerciseFilter.Status(Exercise.Status.IN_PROGRESS), ExerciseFilter.CountedSets(min = 1)),
+                ),
+            )
+            val name = nameQuery.trim()
+            if (name.isNotEmpty()) {
+                val pattern = "%${name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+                add(ExerciseFilter.NameLike(pattern))
+            }
+        }
+        return ExerciseFilter(where = And(conditions))
     }
 }
