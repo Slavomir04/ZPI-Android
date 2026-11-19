@@ -88,6 +88,19 @@ class SupabaseAuthRepositoryIntegrationTest : LocalBackendIntegrationTest() {
     }
 
     @Test
+    fun shouldRejectSigningInWithUnconfirmedEmail() = runBlocking {
+        val user = admin.createUser(emailConfirmed = false)
+        val client = newClient()
+
+        expectFailure<AuthException.EmailNotConfirmed> {
+            client.auth.signIn(checkNotNull(user.email), PASSWORD)
+        }
+
+        assertNull(client.auth.user.value)
+        assertTrue(client.auth.state.value is AuthState.NotAuthenticated)
+    }
+
+    @Test
     fun shouldRejectSigningInUnknownUser() = runBlocking {
         val client = newClient()
 
