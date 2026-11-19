@@ -10,13 +10,14 @@ interface IBleSensorManager
     val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>>
     val scanStateFlow: StateFlow<BleScanState>
     val imuDataFlow: SharedFlow<ImuData>
+    val receivedReadsPerFrameFlow: StateFlow<HashMap<String, Int>>
 
     fun startScanning()
     fun stopScanning()
     fun connect(deviceId: String)
     fun disconnect(deviceId: String)
     fun disconnectAll()
-    fun setRefreshRate(deviceId: String, hz: Byte)
+    fun setReadsPerFrame(deviceId: String, readsPerFrame: Byte)
 }
 
 enum class DeviceConnectionState

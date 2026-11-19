@@ -21,6 +21,8 @@ import android.os.SystemClock
 import com.example.zpi_android.data.ImuData
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -41,7 +43,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
 {
     val SERVICE_UUID:   UUID =  UUID.fromString("7A200000-2A1B-4C3D-8E5F-123456789ABC");
     val DATA_UUID:      UUID =  UUID.fromString("7A200001-2A1B-4C3D-8E5F-123456789ABC");
-    val RATE_UUID:      UUID =  UUID.fromString("7A200002-2A1B-4C3D-8E5F-123456789ABC");
+    val READS_PER_FRAME_UUID:      UUID =  UUID.fromString("7A200002-2A1B-4C3D-8E5F-123456789ABC");
     val CCCD_UUID:      UUID =  UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
     private var bluetoothManager: BluetoothManager =
@@ -63,6 +65,9 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 64)
     override val imuDataFlow: SharedFlow<ImuData> = _imuDataFlow.asSharedFlow()
 
+    private val _receivedReadsPerFrameFlow = MutableStateFlow<HashMap<String, Int>>(hashMapOf())
+    override val receivedReadsPerFrameFlow: StateFlow<HashMap<String, Int>> = _receivedReadsPerFrameFlow.asStateFlow()
+
     private val _scanState = MutableStateFlow(BleScanState())
     override val scanStateFlow = _scanState.asStateFlow()
 
@@ -79,13 +84,10 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         val adapter = checkNotNull(bluetoothAdapter) { "Bluetooth unavailable" }
         check(adapter.isEnabled) { "Bluetooth disabled" }
         var device: BluetoothDevice = adapter.getRemoteDevice(deviceId)
-        
+
         this.connectionsStatesMap.put(deviceId, DeviceConnectionState.DEVICE_STATE_CONNECTING)
         this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
 
-        /*NOTE(bartek):
-         * podajemy nasz gattCallback czyli ten obiekt w ktorym nadpisujemy onConnectionStateChanged
-         * i inne. */
         try {
             val gatt = checkNotNull(device.connectGatt(context, false, this.gattCallback))
             this.activeConnections[deviceId] = gatt
@@ -95,9 +97,9 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
             throw error
         }
-        /**/
 
-        this.setRefreshRate(deviceId,100)
+        // Firmware ustawia poczatkowo readsPerFrame = 1.
+        // Konfiguracja wiekszej ramki dopiero po odkryciu uslug i negocjacji MTU.
     }
 
     override fun disconnect(deviceId: String)
@@ -111,9 +113,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         }
     }
 
-    /*NOTE(bartek):
-     * gdy to wywolamy to tez dostaniemy callback onConnectionStateChanged z informacja
-     * ze sie rozlaczylo, dlatego poza gatt.disconnect() nie musimy robic nic innego */
     override fun disconnectAll()
     {
         for((address, gatt) in this.activeConnections)
@@ -128,20 +127,26 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
     }
 
-    override fun setRefreshRate(deviceId: String, hz: Byte)
+    override fun setReadsPerFrame(deviceId: String, readsPerFrame: Byte)
     {
+        // Przy logicznym MTU 247 firmware dopuszcza maksymalnie 19 probek.
+        if(readsPerFrame.toInt() !in 1..19)
+        {
+            return
+        }
+
         var gatt: BluetoothGatt? = this.activeConnections.get(deviceId)
         if(gatt != null)
         {
             var service: BluetoothGattService? = gatt.getService(SERVICE_UUID)
             if(service != null)
             {
-                var rateCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(RATE_UUID)
-                if(rateCharacteristic != null)
+                var readsPerFrameCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(READS_PER_FRAME_UUID)
+                if(readsPerFrameCharacteristic != null)
                 {
-                    var packet: ByteArray = byteArrayOf(hz)
-                    rateCharacteristic.value = packet
-                    gatt.writeCharacteristic(rateCharacteristic)
+                    var packet: ByteArray = byteArrayOf(readsPerFrame)
+                    readsPerFrameCharacteristic.value = packet
+                    gatt.writeCharacteristic(readsPerFrameCharacteristic)
                 }
             }
         }
@@ -149,10 +154,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
 
     private var gattCallback: BluetoothGattCallback = object : BluetoothGattCallback()
     {
-        /*NOTE(bartek):
-         * ten callback zostanie wywolany po uzyciu BluetoothDevice.connectGatt().
-         * Dostajemy tu informacje, czy udalo sie polaczyc z urzadzeniem ktore podalismy
-         * w connectGatt() */
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int)
         {
             var address: String = gatt.device.address
@@ -169,16 +170,16 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 gatt.close()
                 this@BleSensorManager.activeConnections.remove(address)
                 this@BleSensorManager.deviceCount = this@BleSensorManager.activeConnections.size
-                
+                this@BleSensorManager._receivedReadsPerFrameFlow.update { current ->
+                    HashMap(current).apply { remove(address) }
+                }
+
                 this@BleSensorManager.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_DISCONNECTED)
                 this@BleSensorManager._connectionStatesFlow.value = HashMap(this@BleSensorManager.connectionsStatesMap)
             }
             return
         }
 
-        /*NOTE(bartek):
-         * ten callback zostanie wywolany po uzyciu BluetoothGatt.discoverServices().
-         * Dostajemy w nim informacje o np characteristicach zadeklarowanych przez czujniki */
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int)
         {
             if(status == BluetoothGatt.GATT_SUCCESS)
@@ -187,20 +188,16 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 if(service != null)
                 {
                     var dataCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(DATA_UUID)
-                    var rateCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(RATE_UUID)
+                    var readsPerFrameCharacteristic: BluetoothGattCharacteristic? = service.getCharacteristic(READS_PER_FRAME_UUID)
 
                     if(dataCharacteristic != null)
                     {
-                        /*NOTE(bartek): odpalamy nasluchiwanie po stronie telefonu */
                         gatt.setCharacteristicNotification(dataCharacteristic, true)
-                        /**/
                         var descriptor: BluetoothGattDescriptor? = dataCharacteristic.getDescriptor(CCCD_UUID)
                         if(descriptor != null)
                         {
-                            /*NOTE(bartek): informujemy czujniki ze od teraz nasluchujemy */
                             descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                             gatt.writeDescriptor(descriptor)
-                            /**/
                         }
                     }
                 }
@@ -208,12 +205,24 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             return
         }
 
-        /*WARNING(bartek):
-         * mamy dwie wersje onCharacteristicChanged dlatego ze w starszych wersjach api
-         * sygnatura tej funkcji miala dwa argumenty, a w nowszej ma juz trzy. Roznica jest
-         * taka ze w nowszym value przychodzi osobno a w starszym value bylo w obiekcie characteristic.
-         * Tutaj robimy to tak ze w callbacku na stare api po prostu pakujemy odpowiednio argumenty
-         * i wywolujemy ten nowy callback zeby miec jeden punkt z ktorego wychodzi przetwarzanie danych*/
+        // Najpierw konczymy zapis CCCD, dopiero potem negocjujemy MTU.
+        // Android nie powinien miec dwoch operacji GATT jednoczesnie.
+        override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int)
+        {
+            if(descriptor.uuid == CCCD_UUID && status == BluetoothGatt.GATT_SUCCESS)
+            {
+                gatt.requestMtu(247)
+            }
+        }
+
+        override fun onMtuChanged(gatt: BluetoothGatt, mtu: Int, status: Int)
+        {
+            if(status == BluetoothGatt.GATT_SUCCESS)
+            {
+                Log.d("BLE_MTU", "${gatt.device.address}: wynegocjowane MTU=$mtu")
+            }
+        }
+
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(
             gatt: BluetoothGatt,
@@ -228,62 +237,103 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray)
         {
-            if(characteristic.uuid == DATA_UUID && value.size == 18)
+            if(characteristic.uuid == DATA_UUID && value.size >= 6)
             {
+                // Naglowek main.c: u32 timestampUs, u8 readsPerFrame, u8 sensorRanges.
+                var readsPerFrame: Int = value[4].toInt() and 0xFF
+                if(readsPerFrame == 0 || value.size != 6 + readsPerFrame * 12)
+                {
+                    Log.w("BLE_IMU", "Niepoprawna ramka: ${value.size} B, readsPerFrame=$readsPerFrame")
+                    return
+                }
+
+                this@BleSensorManager._receivedReadsPerFrameFlow.update { current ->
+                    HashMap(current).apply { put(gatt.device.address, readsPerFrame) }
+                }
+
                 var buffer: ByteBuffer = ByteBuffer.wrap(value).order(ByteOrder.LITTLE_ENDIAN)
 
                 var controllerTimestampUs: Long = buffer.int.toLong() and 0xFFFFFFFFL
                 var receptionTimestampUs: Long = SystemClock.elapsedRealtimeNanos() / 1000L
-                var refreshHz: Int = buffer.get().toInt() and 0xFF
+                buffer.get() // readsPerFrame, juz odczytane z naglowka
 
-                var sensorRangesRaw: Int = buffer.get().toInt()
+                var sensorRangesRaw: Int = buffer.get().toInt() and 0xFF
                 var accelRangeRaw: Int = (sensorRangesRaw ushr 4) and 0x0f
                 var gyroRangeRaw: Int = sensorRangesRaw and 0x0f
-                var accelX: Short = buffer.short
-                var accelY: Short = buffer.short
-                var accelZ: Short = buffer.short
-                var gyroX: Short = buffer.short
-                var gyroY: Short = buffer.short
-                var gyroZ: Short = buffer.short
 
-                var parsedData: ImuData = ImuData(
-                    deviceId = gatt.device.address,
-                    controllerTimestampUs = controllerTimestampUs,
-                    receptionTimestampUs = receptionTimestampUs,
-                    refreshHz = refreshHz,
-                    accelRangeRaw = accelRangeRaw,
-                    gyroRangeRaw = gyroRangeRaw,
-                    accelX = accelX,
-                    accelY = accelY,
-                    accelZ = accelZ,
-                    gyroX = gyroX,
-                    gyroY = gyroY,
-                    gyroZ = gyroZ
-                )
+                // Pole refreshHz zostaje dla zgodnosci z istniejacym ImuData.
+                // Jest to przyblizona czestotliwosc wysylania ramek BLE (15 ms), a nie ODR BMI270.
+                val refreshHz: Int = 66
 
-                /*NOTE(bartek):
-                 * kod testujacy: */
-                val rawHex = value.joinToString(" ") {
-                    "%02X".format(it.toInt() and 0xFF)
+                // ODR wyznaczany tak samo jak w plex_SetODR() w firmware (okres BLE = 15000 us).
+                val requiredHz = (readsPerFrame.toLong() * 1_000_000L + 14_999L) / 15_000L
+                val odrHz: Long = when {
+                    requiredHz <= 25L -> 25L
+                    requiredHz <= 50L -> 50L
+                    requiredHz <= 100L -> 100L
+                    requiredHz <= 200L -> 200L
+                    requiredHz <= 400L -> 400L
+                    requiredHz <= 800L -> 800L
+                    else -> 1600L
                 }
+                val sampleIntervalUs = 1_000_000L / odrHz
 
-                Log.d(
-                    "BLE_IMU",
-                    "Device: ${parsedData.deviceId}\n" +
-                    "controllerTimestampUs: ${parsedData.controllerTimestampUs} us\n" +
-                    "receptionTimestampUs: ${parsedData.receptionTimestampUs} us\n" +
-                    "Refresh rate: ${parsedData.refreshHz} Hz\n" +
-                    "Accel: X=${parsedData.accelX}, Y=${parsedData.accelY}, Z=${parsedData.accelZ}\n" +
-                    "Gyro:  X=${parsedData.gyroX}, Y=${parsedData.gyroY}, Z=${parsedData.gyroZ}\n" +
-                    "RAW: $rawHex"
-                )
-                /**/
+                for(readIdx in 0 until readsPerFrame)
+                {
+                    // Kolejnosc w FIFO BMI270/main.c: gyroX,Y,Z, potem accelX,Y,Z.
+                    var gyroX: Short = buffer.short
+                    var gyroY: Short = buffer.short
+                    var gyroZ: Short = buffer.short
+                    var accelX: Short = buffer.short
+                    var accelY: Short = buffer.short
+                    var accelZ: Short = buffer.short
 
-                this@BleSensorManager._imuDataFlow.tryEmit(parsedData)
+                    // Timestamp w naglowku jest przyblizonym punktem odniesienia dla ostatniej
+                    // probki. Starsze probki cofamy o rowne odstepy wynikajace z ODR BMI270.
+                    // Maska zachowuje 32-bitowe zawijanie micros() po stronie mikrokontrolera.
+                    val sampleOffsetUs = (readsPerFrame - 1 - readIdx).toLong() * sampleIntervalUs
+                    val sampleControllerTimestampUs =
+                        (controllerTimestampUs - sampleOffsetUs) and 0xFFFFFFFFL
+
+                    var parsedData: ImuData = ImuData(
+                        deviceId = gatt.device.address,
+                        controllerTimestampUs = sampleControllerTimestampUs,
+                        receptionTimestampUs = receptionTimestampUs,
+                        refreshHz = refreshHz,
+                        accelRangeRaw = accelRangeRaw,
+                        gyroRangeRaw = gyroRangeRaw,
+                        accelX = accelX,
+                        accelY = accelY,
+                        accelZ = accelZ,
+                        gyroX = gyroX,
+                        gyroY = gyroY,
+                        gyroZ = gyroZ
+                    )
+
+                    if(readIdx == 0)
+                    {
+                        val rawHex = value.joinToString(" ") {
+                            "%02X".format(it.toInt() and 0xFF)
+                        }
+
+                        Log.d(
+                            "BLE_IMU",
+                            "Device: ${parsedData.deviceId}\n" +
+                                    "controllerTimestampUs: ${parsedData.controllerTimestampUs} us (czas odczytu FIFO)\n" +
+                                    "receptionTimestampUs: ${parsedData.receptionTimestampUs} us\n" +
+                                    "readsPerFrame: $readsPerFrame\n" +
+                                    "BLE refreshHz (stala): ${parsedData.refreshHz} Hz\n" +
+                                    "Accel: X=${parsedData.accelX}, Y=${parsedData.accelY}, Z=${parsedData.accelZ}\n" +
+                                    "Gyro:  X=${parsedData.gyroX}, Y=${parsedData.gyroY}, Z=${parsedData.gyroZ}\n" +
+                                    "RAW: $rawHex"
+                        )
+                    }
+
+                    this@BleSensorManager._imuDataFlow.tryEmit(parsedData)
+                }
             }
             return
         }
-        /**/
     }
 
     private var scanCallback: ScanCallback = object : ScanCallback()
@@ -316,12 +366,10 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         this.availableDevicesMap.clear()
         this._availableDevicesFlow.value = HashMap(this.availableDevicesMap)
 
-        /*NOTE(bartek): filtrujemy wyniki skanowania tylko na takie ktore maja nasze serviceUUID */
         var serviceParcelUUID: ParcelUuid = ParcelUuid(SERVICE_UUID)
         var filter: ScanFilter = ScanFilter.Builder()
             .setServiceUuid(serviceParcelUUID)
             .build()
-        /**/
 
         var filters: ArrayList<ScanFilter> = ArrayList()
         filters.add(filter)
