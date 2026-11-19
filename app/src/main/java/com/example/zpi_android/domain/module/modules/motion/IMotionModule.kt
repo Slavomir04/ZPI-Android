@@ -17,16 +17,6 @@ interface IMotionModule : IModule<ImuData, MotionState>{
 }
 
 data class MotionState(
-    /** Last available motion estimate for each routed device; absent before its first sample. */
-    val devices: Map<String, DeviceMotionState> = emptyMap(),
-    val updatedDeviceIds: Set<String> = emptySet(),
-)
-
-enum class MotionStatus { INITIALIZING, TRACKING, STATIONARY, UNRELIABLE, INTERRUPTED }
-
-data class DeviceMotionState(
-    val deviceId: String,
-
     val velX: Double = 0.0,
     val velY: Double = 0.0,
     val velZ: Double = 0.0,
@@ -35,7 +25,7 @@ data class DeviceMotionState(
     val accY: Double = 0.0,
     val accZ: Double = 0.0,
 
-    val estimationStatus: MotionStatus = MotionStatus.INITIALIZING,
+    val estimationStatus: MotionStatus = MotionStatus.UNRELIABLE,
 ) {
     init {
         require(velX.isFinite() && velY.isFinite() && velZ.isFinite()) {
@@ -47,4 +37,16 @@ data class DeviceMotionState(
     }
 
     val speedMetersPerSecond: Double get() = sqrt(velX * velX + velY * velY + velZ * velZ)
+}
+
+enum class MotionStatus {
+    /**
+     * state when output data is reliable
+     */
+    TRACKING,
+
+    /**
+     * state when output data is unreliable. Require new reference point
+     */
+    UNRELIABLE,
 }
