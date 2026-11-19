@@ -19,6 +19,10 @@ data class TrackingSettingsStep(
     val pauseThresholdMillis: Int = DEFAULT_PAUSE_THRESHOLD_MILLIS,
     val pauseSoundAlert: Boolean = true,
     val symmetryTracking: Boolean = false,
+    /** Countdown before each set's calibration, in seconds; 0 starts calibration immediately. */
+    val prepCountdownSeconds: Int = 0,
+    /** Beeps during the countdown and at the start and end of calibration. */
+    val preparationSounds: Boolean = true,
 ) : ExerciseStep {
 
     val hasAnyMeasurement: Boolean
@@ -48,6 +52,7 @@ data class TrackingSettingsStep(
         const val DEFAULT_PAUSE_THRESHOLD_MILLIS = 5_000
         val PAUSE_THRESHOLD_SECONDS_RANGE = 1..600
         const val SYMMETRY_DEVICE_COUNT = 2
+        val PREP_COUNTDOWN_SECONDS_RANGE = 0..15
     }
 }
 

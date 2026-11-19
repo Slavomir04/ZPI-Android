@@ -5,9 +5,12 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.exercise.ChartSettings
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
+import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.Movement
 import com.example.zpi_android.domain.exercise.Stop
+import com.example.zpi_android.domain.exercise.TemplateSnapshot
+import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -121,6 +124,51 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         reader.auth.signIn(requireNotNull(user.email), PASSWORD)
         reader.awaitSync()
         eventually { assertEquals(updated, reader.exercises.getById(requireNotNull(updated.id))) }
+    }
+
+    @Test
+    fun shouldUpdateOnlyResultAndKeepData() = runBlocking<Unit> {
+        val writer = newClient()
+        val user = writer.signUp()
+        val template = template(user.id)
+        writer.templates.upsert(template)
+        val saved = exercise(template).copy(data = sampleData())
+        writer.exercises.upsert(saved)
+        writer.awaitSync()
+        val dataBefore = admin.rows("DATA", mapOf("exercise_id" to "eq.${saved.id}")).single()
+        val result = ExerciseResult(
+            template = TemplateSnapshot(template.id, template.name, TrackingSettingsStep(), emptyList()),
+            startedAtEpochMs = saved.createdAt.toEpochMilliseconds(),
+        )
+
+        writer.exercises.updateResult(requireNotNull(saved.id), result)
+        writer.awaitSync()
+
+        eventually {
+            val reloaded = requireNotNull(writer.exercises.getById(requireNotNull(saved.id)))
+            assertEquals(result, reloaded.result)
+            assertEquals(saved.name, reloaded.name)
+            assertEquals(saved.data, reloaded.data)
+            assertEquals(dataBefore, admin.rows("DATA", mapOf("exercise_id" to "eq.${saved.id}")).single())
+            val row = admin.rows("EXERCISE", mapOf("id" to "eq.${saved.id}")).single()
+            assertEquals(Json.encodeToJsonElement(result), row["result"])
+        }
+    }
+
+    @Test
+    fun shouldRejectUpdatingResultOfMissingOrForeignExercise() = runBlocking<Unit> {
+        val owner = newClient()
+        val user = owner.signUp()
+        val template = template(user.id)
+        owner.templates.upsert(template)
+        val saved = exercise(template)
+        owner.exercises.upsert(saved)
+        owner.awaitSync()
+        val stranger = newClient()
+        stranger.signUp()
+
+        expectFailure<IllegalArgumentException> { owner.exercises.updateResult(uniqueId(), null) }
+        expectFailure<IllegalArgumentException> { stranger.exercises.updateResult(requireNotNull(saved.id), null) }
     }
 
     @Test

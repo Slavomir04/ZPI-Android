@@ -8,7 +8,7 @@ import kotlinx.serialization.json.Json
 
 internal class PowerSyncDataCodec {
     private val json = Json {
-        ignoreUnknownKeys = false
+        ignoreUnknownKeys = true
         isLenient = false
         coerceInputValues = false
         allowSpecialFloatingPointValues = false

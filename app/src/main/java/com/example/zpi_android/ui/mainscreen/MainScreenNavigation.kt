@@ -8,37 +8,24 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.navigation
 import com.example.zpi_android.ui.common.AppDestination
 
-fun NavGraphBuilder.mainScreenNavigation(navController: NavHostController) {
+fun NavGraphBuilder.mainScreenNavigation(
+    navController: NavHostController,
+    userName: String,
+    account: AccountInfo,
+    actions: MainScreenActions,
+) {
     navigation(
         route = AppDestination.MAINSCREEN.route,
-        startDestination = MainScreenDestination.HOME.route,
+        startDestination = MainScreenDestination.DASHBOARD.route,
     ) {
-        MainScreenDestination.entries.forEach { destination ->
-            composable(destination.route) { backStackEntry ->
-                val parentEntry = remember(backStackEntry) {
-                    navController.getBackStackEntry(AppDestination.MAINSCREEN.route)
-                }
-                val viewModel: MainScreenViewModel = hiltViewModel(parentEntry)
-
-                MainScreenRoute(
-                    currentDestination = destination,
-                    onNavigate = { target ->
-                        navController.navigate(target.route) {
-                            popUpTo(MainScreenDestination.HOME.route) {
-                                saveState = true
-                            }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
-                    },
-                    onOpenExercise = { exercise ->
-                        navController.navigate(exercise.route) {
-                            launchSingleTop = true
-                        }
-                    },
-                    viewModel = viewModel,
-                )
-            }
+        composable(MainScreenDestination.DASHBOARD.route) { entry ->
+            val parent = remember(entry) { navController.getBackStackEntry(AppDestination.MAINSCREEN.route) }
+            MainScreenRoute(
+                userName = userName,
+                account = account,
+                actions = actions,
+                viewModel = hiltViewModel(parent),
+            )
         }
     }
 }

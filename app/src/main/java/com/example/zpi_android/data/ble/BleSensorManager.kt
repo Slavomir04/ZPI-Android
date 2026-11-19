@@ -65,7 +65,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 64)
     override val imuDataFlow: SharedFlow<ImuData> = _imuDataFlow.asSharedFlow()
 
-    // Liczba probek w ostatniej odebranej ramce BLE dla kazdego urzadzenia.
     private val _receivedReadsPerFrameFlow = MutableStateFlow<HashMap<String, Int>>(hashMapOf())
     override val receivedReadsPerFrameFlow: StateFlow<HashMap<String, Int>> = _receivedReadsPerFrameFlow.asStateFlow()
 
@@ -89,9 +88,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         this.connectionsStatesMap.put(deviceId, DeviceConnectionState.DEVICE_STATE_CONNECTING)
         this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
 
-        /*NOTE(bartek):
-         * podajemy nasz gattCallback czyli ten obiekt w ktorym nadpisujemy onConnectionStateChanged
-         * i inne. */
         try {
             val gatt = checkNotNull(device.connectGatt(context, false, this.gattCallback))
             this.activeConnections[deviceId] = gatt
@@ -101,7 +97,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             this._connectionStatesFlow.value = HashMap(this.connectionsStatesMap)
             throw error
         }
-        /**/
 
         // Firmware ustawia poczatkowo readsPerFrame = 1.
         // Konfiguracja wiekszej ramki dopiero po odkryciu uslug i negocjacji MTU.
@@ -118,9 +113,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         }
     }
 
-    /*NOTE(bartek):
-     * gdy to wywolamy to tez dostaniemy callback onConnectionStateChanged z informacja
-     * ze sie rozlaczylo, dlatego poza gatt.disconnect() nie musimy robic nic innego */
     override fun disconnectAll()
     {
         for((address, gatt) in this.activeConnections)
@@ -137,7 +129,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
 
     override fun setReadsPerFrame(deviceId: String, readsPerFrame: Byte)
     {
-        // READS_PER_FRAME_UUID przyjmuje liczbe probek w jednej ramce, nie czestotliwosc w Hz.
         // Przy logicznym MTU 247 firmware dopuszcza maksymalnie 19 probek.
         if(readsPerFrame.toInt() !in 1..19)
         {
@@ -163,10 +154,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
 
     private var gattCallback: BluetoothGattCallback = object : BluetoothGattCallback()
     {
-        /*NOTE(bartek):
-         * ten callback zostanie wywolany po uzyciu BluetoothDevice.connectGatt().
-         * Dostajemy tu informacje, czy udalo sie polaczyc z urzadzeniem ktore podalismy
-         * w connectGatt() */
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int)
         {
             var address: String = gatt.device.address
@@ -193,9 +180,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             return
         }
 
-        /*NOTE(bartek):
-         * ten callback zostanie wywolany po uzyciu BluetoothGatt.discoverServices().
-         * Dostajemy w nim informacje o np characteristicach zadeklarowanych przez czujniki */
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int)
         {
             if(status == BluetoothGatt.GATT_SUCCESS)
@@ -208,16 +192,12 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
 
                     if(dataCharacteristic != null)
                     {
-                        /*NOTE(bartek): odpalamy nasluchiwanie po stronie telefonu */
                         gatt.setCharacteristicNotification(dataCharacteristic, true)
-                        /**/
                         var descriptor: BluetoothGattDescriptor? = dataCharacteristic.getDescriptor(CCCD_UUID)
                         if(descriptor != null)
                         {
-                            /*NOTE(bartek): informujemy czujniki ze od teraz nasluchujemy */
                             descriptor.value = BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE
                             gatt.writeDescriptor(descriptor)
-                            /**/
                         }
                     }
                 }
@@ -243,12 +223,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             }
         }
 
-        /*WARNING(bartek):
-         * mamy dwie wersje onCharacteristicChanged dlatego ze w starszych wersjach api
-         * sygnatura tej funkcji miala dwa argumenty, a w nowszej ma juz trzy. Roznica jest
-         * taka ze w nowszym value przychodzi osobno a w starszym value bylo w obiekcie characteristic.
-         * Tutaj robimy to tak ze w callbacku na stare api po prostu pakujemy odpowiednio argumenty
-         * i wywolujemy ten nowy callback zeby miec jeden punkt z ktorego wychodzi przetwarzanie danych*/
         @Deprecated("Deprecated in API 33")
         override fun onCharacteristicChanged(
             gatt: BluetoothGatt,
@@ -304,7 +278,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 }
                 val sampleIntervalUs = 1_000_000L / odrHz
 
-                // Jedna notyfikacja BLE zawiera readsPerFrame odrebnych probek.
                 for(readIdx in 0 until readsPerFrame)
                 {
                     // Kolejnosc w FIFO BMI270/main.c: gyroX,Y,Z, potem accelX,Y,Z.
@@ -337,9 +310,6 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                         gyroZ = gyroZ
                     )
 
-                    /*NOTE(bartek):
-                     * kod testujacy: logujemy tylko pierwsza probke z ramki,
-                     * zeby nie generowac setek logow na sekunde. */
                     if(readIdx == 0)
                     {
                         val rawHex = value.joinToString(" ") {
@@ -358,16 +328,12 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                                     "RAW: $rawHex"
                         )
                     }
-                    /**/
 
-                    // Timestamp MCU jest interpolowany osobno dla kazdej probki;
-                    // receptionTimestampUs pozostaje rzeczywistym czasem odbioru notyfikacji.
                     this@BleSensorManager._imuDataFlow.tryEmit(parsedData)
                 }
             }
             return
         }
-        /**/
     }
 
     private var scanCallback: ScanCallback = object : ScanCallback()
@@ -400,12 +366,10 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         this.availableDevicesMap.clear()
         this._availableDevicesFlow.value = HashMap(this.availableDevicesMap)
 
-        /*NOTE(bartek): filtrujemy wyniki skanowania tylko na takie ktore maja nasze serviceUUID */
         var serviceParcelUUID: ParcelUuid = ParcelUuid(SERVICE_UUID)
         var filter: ScanFilter = ScanFilter.Builder()
             .setServiceUuid(serviceParcelUUID)
             .build()
-        /**/
 
         var filters: ArrayList<ScanFilter> = ArrayList()
         filters.add(filter)
