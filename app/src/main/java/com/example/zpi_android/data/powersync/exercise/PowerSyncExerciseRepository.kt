@@ -1,6 +1,5 @@
 package com.example.zpi_android.data.powersync.exercise
 
-import com.example.zpi_android.data.powersync.entity.DataEntity
 import com.example.zpi_android.data.powersync.entity.ExerciseEntity
 import com.example.zpi_android.data.powersync.exercise.queries.ExerciseDataQueries
 import com.example.zpi_android.data.powersync.exercise.queries.ExerciseQueries
@@ -8,13 +7,10 @@ import com.example.zpi_android.data.powersync.exercise.queries.ExerciseTemplateQ
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
-import com.example.zpi_android.domain.exercise.ExerciseHistoryCounts
-import com.example.zpi_android.domain.exercise.ExerciseHistoryItem
-import com.example.zpi_android.domain.exercise.ExerciseHistoryPage
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
-import com.example.zpi_android.domain.pagination.Page
+import com.example.zpi_android.domain.common.Page
 import com.powersync.PowerSyncDatabase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -24,7 +20,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import java.util.UUID
 import kotlin.time.Clock
-import kotlin.time.Instant
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class PowerSyncExerciseRepository(
@@ -37,15 +32,13 @@ class PowerSyncExerciseRepository(
         require(exercise.createdAt <= exercise.updatedAt) {
             "Exercise updatedAt must not precede createdAt"
         }
-        val userId = requireNotNull(auth.user.value?.id) { "Sign in before saving an exercise" }
-        val templateId = exercise.exerciseTemplate.id
-        val id = exercise.id ?: UUID.randomUUID().toString()
-        val data = exercise.data
-        require(data == null || data.createdAt <= data.updatedAt) {
-            "Exercise data updatedAt must not precede createdAt"
+        require(exercise.endedAt == null || exercise.endedAt >= exercise.startedAt) {
+            "Exercise endedAt must not precede startedAt"
         }
-        val samples = data?.let { codec.imuSamplesToJson(it.imuSamples) }
-        val settings = codec.chartSettingsToJson(data?.chartSettings)
+        require(exercise.countedSets >= 0) { "Exercise countedSets must not be negative" }
+        val userId = requireNotNull(auth.user.value?.id) { "Sign in before saving an exercise" }
+        val templateId = exercise.templateId
+        val id = exercise.id ?: UUID.randomUUID().toString()
         val result = codec.exerciseResultToJson(exercise.result)
 
         withDomainErrors {
@@ -73,12 +66,9 @@ class PowerSyncExerciseRepository(
                     nameSnapshot = exercise.name,
                     description = exercise.description,
                     result = result,
-                    startedAt = existing?.startedAt ?: exercise.createdAt.toEpochMilliseconds(),
-                    endedAt = existing?.endedAt ?: if (exercise.status == Exercise.Status.FINISHED) {
-                        Clock.System.now().toEpochMilliseconds()
-                    } else {
-                        null
-                    },
+                    countedSets = exercise.result?.sets?.size ?: 0,
+                    startedAt = exercise.startedAt.toEpochMilliseconds(),
+                    endedAt = exercise.endedAt?.toEpochMilliseconds(),
                     status = exercise.status.name,
                     createdAt = exercise.createdAt.toEpochMilliseconds(),
                     updatedAt = exercise.updatedAt.toEpochMilliseconds(),
@@ -90,24 +80,6 @@ class PowerSyncExerciseRepository(
                     ExerciseQueries.update(transaction, entity)
                 }
 
-                if (data == null) {
-                    ExerciseDataQueries.deleteByExerciseId(transaction, id)
-                } else {
-                    val existingData = ExerciseDataQueries.findByExerciseId(transaction, id)
-                    val dataEntity = DataEntity(
-                        id = existingData?.id ?: UUID.randomUUID().toString(),
-                        exerciseId = id,
-                        imuSamples = requireNotNull(samples),
-                        chartSettings = settings,
-                        createdAt = data.createdAt.toEpochMilliseconds(),
-                        updatedAt = data.updatedAt.toEpochMilliseconds(),
-                    )
-                    if (existingData == null) {
-                        ExerciseDataQueries.insert(transaction, dataEntity)
-                    } else {
-                        ExerciseDataQueries.update(transaction, dataEntity)
-                    }
-                }
             }
         }
         return id
@@ -128,13 +100,23 @@ class PowerSyncExerciseRepository(
                 }.toDomain()
                 requireOwner(template, userId)
                 val updatedAt = maxOf(Clock.System.now().toEpochMilliseconds(), existing.updatedAt)
-                ExerciseQueries.updateResult(transaction, exerciseId, json, updatedAt)
+                ExerciseQueries.updateResult(transaction, exerciseId, json, result?.sets?.size ?: 0, updatedAt)
             }
         }
     }
 
-    override suspend fun getById(id: String): Exercise? = withDomainErrors {
-        ExerciseQueries.findById(database, id, auth.user.value?.id)
+    override suspend fun getById(id: String): Exercise? {
+        val userId = auth.user.value?.id ?: return null
+        return withDomainErrors { ExerciseQueries.findById(database, id, userId) }
+    }
+
+    override suspend fun get(ids: List<String>): List<Exercise> {
+        val userId = auth.user.value?.id ?: return emptyList()
+        return withDomainErrors {
+            val exercises = ExerciseQueries.findByIds(database, ids, userId)
+            require(auth.user.value?.id == userId) { "The signed-in user changed while loading exercises" }
+            exercises
+        }
     }
 
     override suspend fun getAll(): List<Exercise> {
@@ -142,7 +124,7 @@ class PowerSyncExerciseRepository(
         return withDomainErrors { ExerciseQueries.findAll(database, userId) }
     }
 
-    override suspend fun search(filter: ExerciseFilter, limit: Int, offset: Int): Page<List<Exercise>> {
+    override suspend fun search(filter: ExerciseFilter, limit: Int, offset: Int): Page<Exercise> {
         validateSearch(filter, limit, offset)
         val userId = auth.user.value?.id ?: return Page(emptyList(), limit, offset, totalItems = 0)
         return withDomainErrors { ExerciseQueries.search(database, userId, filter, limit, offset) }
@@ -166,7 +148,7 @@ class PowerSyncExerciseRepository(
         .distinctUntilChanged()
         .withDomainErrors()
 
-    override fun observeSearch(filter: ExerciseFilter, limit: Int, offset: Int): Flow<Page<List<Exercise>>> {
+    override fun observeSearch(filter: ExerciseFilter, limit: Int, offset: Int): Flow<Page<Exercise>> {
         validateSearch(filter, limit, offset)
         return auth.user
             .map { it?.id }
@@ -181,45 +163,6 @@ class PowerSyncExerciseRepository(
             .distinctUntilChanged()
             .withDomainErrors()
     }
-
-    override fun observeHistoryItems(): Flow<List<ExerciseHistoryItem>> = auth.user
-        .map { it?.id }
-        .distinctUntilChanged()
-        .flatMapLatest { userId ->
-            if (userId == null) flowOf(emptyList()) else ExerciseQueries.observeHistory(database, userId)
-        }
-        .distinctUntilChanged()
-        .withDomainErrors()
-
-    override fun observeHistoryPage(limit: Int, offset: Int, nameQuery: String): Flow<ExerciseHistoryPage> {
-        require(limit > 0) { "History page limit must be positive" }
-        require(offset >= 0) { "History page offset must not be negative" }
-        return auth.user
-            .map { it?.id }
-            .distinctUntilChanged()
-            .flatMapLatest { userId ->
-                if (userId == null) {
-                    flowOf(ExerciseHistoryPage(emptyList(), hasMore = false))
-                } else {
-                    ExerciseQueries.observeHistoryPage(database, userId, limit, offset, nameQuery)
-                }
-            }
-            .distinctUntilChanged()
-            .withDomainErrors()
-    }
-
-    override fun observeHistoryCounts(weekStartedAt: Instant): Flow<ExerciseHistoryCounts> = auth.user
-        .map { it?.id }
-        .distinctUntilChanged()
-        .flatMapLatest { userId ->
-            if (userId == null) {
-                flowOf(ExerciseHistoryCounts(total = 0, thisWeek = 0))
-            } else {
-                ExerciseQueries.observeHistoryCounts(database, userId, weekStartedAt.toEpochMilliseconds())
-            }
-        }
-        .distinctUntilChanged()
-        .withDomainErrors()
 
     override suspend fun deleteById(id: String) {
         val userId = auth.user.value?.id
@@ -248,8 +191,23 @@ class PowerSyncExerciseRepository(
     private fun validateSearch(filter: ExerciseFilter, limit: Int, offset: Int) {
         require(limit > 0) { "Exercise search limit must be positive" }
         require(offset >= 0) { "Exercise search offset must not be negative" }
+        require(filter.minCountedSets == null || filter.minCountedSets >= 0) {
+            "Exercise search minCountedSets must not be negative"
+        }
+        require(filter.maxCountedSets == null || filter.maxCountedSets >= 0) {
+            "Exercise search maxCountedSets must not be negative"
+        }
+        require(filter.minCountedSets == null || filter.maxCountedSets == null || filter.minCountedSets <= filter.maxCountedSets) {
+            "Exercise search minCountedSets must not be greater than maxCountedSets"
+        }
         require(filter.createdFrom == null || filter.createdBefore == null || filter.createdFrom <= filter.createdBefore) {
             "Exercise search createdFrom must not be later than createdBefore"
+        }
+        require(filter.startedFrom == null || filter.startedBefore == null || filter.startedFrom <= filter.startedBefore) {
+            "Exercise search startedFrom must not be later than startedBefore"
+        }
+        require(filter.endedFrom == null || filter.endedBefore == null || filter.endedFrom <= filter.endedBefore) {
+            "Exercise search endedFrom must not be later than endedBefore"
         }
     }
 }

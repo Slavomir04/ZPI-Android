@@ -1,13 +1,16 @@
-package com.example.zpi_android.domain.pagination
+package com.example.zpi_android.domain.common
 
 /**
- * A result window and metadata for all items matching the same search.
- * [offset] counts skipped items; use multiples of [limit] for numbered pages.
- * [pageNumber] is one-based, including for empty pages; [totalPages] is zero for an empty search.
- * Remaining counts describe results after this window, excluding skipped and returned items.
+ * Represents a paginated search result with pagination metadata.
+ *
+ * @param T Type of returned items.
+ * @property items Items returned for the current page.
+ * @property limit Maximum number of items per page.
+ * @property offset Number of matching items skipped.
+ * @property totalItems Total number of matching items across all pages.
  */
-data class Page<out T : List<*>>(
-    val items: T,
+data class Page<out T>(
+    val items: List<T>,
     val limit: Int,
     val offset: Int,
     val totalItems: Long,

@@ -2,7 +2,9 @@ package com.example.zpi_android.ui.statistics
 
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.totals
-import com.example.zpi_android.ui.history.HistoryEntry
+import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.ui.history.isSimulated
+import com.example.zpi_android.ui.history.startedAtEpochMs
 import com.example.zpi_android.ui.history.localDate
 import com.example.zpi_android.ui.history.weekStart
 import java.time.LocalDate
@@ -55,14 +57,14 @@ data class TemplateProgress(
 
 object StatisticsCalculator {
 
-    fun inRange(entries: List<HistoryEntry>, range: StatsRange, nowEpochMs: Long, zone: ZoneId): List<HistoryEntry> {
+    fun inRange(entries: List<Exercise>, range: StatsRange, nowEpochMs: Long, zone: ZoneId): List<Exercise> {
         val withSets = entries.filter { !it.result?.sets.isNullOrEmpty() }
         val days = range.days ?: return withSets
         val firstDay = localDate(nowEpochMs, zone).minusDays(days - 1)
         return withSets.filter { !localDate(it.startedAtEpochMs, zone).isBefore(firstDay) }
     }
 
-    fun overview(entries: List<HistoryEntry>, range: StatsRange, nowEpochMs: Long, zone: ZoneId): StatsOverview {
+    fun overview(entries: List<Exercise>, range: StatsRange, nowEpochMs: Long, zone: ZoneId): StatsOverview {
         val today = localDate(nowEpochMs, zone)
         val firstDay = when (val days = range.days) {
             null -> entries.minOfOrNull { localDate(it.startedAtEpochMs, zone) } ?: today
@@ -89,20 +91,20 @@ object StatisticsCalculator {
         )
     }
 
-    fun templateOptions(entries: List<HistoryEntry>): List<TemplateOption> =
+    fun templateOptions(entries: List<Exercise>): List<TemplateOption> =
         entries.groupBy { it.templateId }.map { (templateId, runs) ->
             val latest = runs.maxBy { it.startedAtEpochMs }
             TemplateOption(templateId, latest.name, runs.size, latest.startedAtEpochMs)
         }.sortedByDescending { it.lastAtEpochMs }
 
-    fun progress(entries: List<HistoryEntry>, templateId: String): TemplateProgress? {
+    fun progress(entries: List<Exercise>, templateId: String): TemplateProgress? {
         val runs = entries.filter { it.templateId == templateId && it.result != null }.sortedBy { it.startedAtEpochMs }
         if (runs.isEmpty()) return null
         val points = runs.map { entry ->
             val result = entry.result!!
             val totals = result.totals()
             ProgressPoint(
-                exerciseId = entry.exerciseId,
+                exerciseId = requireNotNull(entry.id),
                 startedAtEpochMs = entry.startedAtEpochMs,
                 maxWeightKg = result.sets.mapNotNull { it.effectiveWeightKg }.maxOrNull(),
                 volumeKg = totals.totalVolumeKg,

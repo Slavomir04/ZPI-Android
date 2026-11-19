@@ -10,7 +10,7 @@ data class TemplateUsage(val lastRunAt: Instant, val runCount: Int)
 
 @OptIn(ExperimentalTime::class)
 fun templateUsage(exercises: List<Exercise>): Map<String, TemplateUsage> =
-    exercises.groupBy { it.exerciseTemplate.id }.mapValues { (_, runs) ->
+    exercises.groupBy { it.templateId }.mapValues { (_, runs) ->
         TemplateUsage(lastRunAt = runs.maxOf { it.createdAt }, runCount = runs.size)
     }
 

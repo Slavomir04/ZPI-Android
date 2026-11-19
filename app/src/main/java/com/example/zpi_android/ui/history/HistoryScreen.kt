@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.AppSearchField
 import com.example.zpi_android.ui.common.components.EmptyState
@@ -146,8 +147,12 @@ fun HistoryScreen(
                     item(key = "day-${day.date}") {
                         Text(day.label.replaceFirstChar { it.uppercase() }, color = Slate400, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    items(day.entries, key = { it.exerciseId }) { entry ->
-                        HistoryRow(entry, onClick = { onOpenExercise(entry.exerciseId) })
+                    items(day.entries, key = { requireNotNull(it.id) }) { entry ->
+                        HistoryRow(
+                            entry,
+                            templateDeleted = entry.templateId in state.unavailableTemplateIds,
+                            onClick = { onOpenExercise(requireNotNull(entry.id)) },
+                        )
                     }
                 }
             }
@@ -165,7 +170,7 @@ fun HistoryScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit) {
+private fun HistoryRow(entry: Exercise, templateDeleted: Boolean, onClick: () -> Unit) {
     val summary = entry.rowSummary()
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -194,12 +199,12 @@ private fun HistoryRow(entry: HistoryEntry, onClick: () -> Unit) {
             } else {
                 Text("Zapisany bez wyników analizy", color = Slate500, fontSize = 12.sp)
             }
-            val flags = entry.isSimulated || entry.templateDeleted || summary.inProgress
+            val flags = entry.isSimulated || templateDeleted || summary.inProgress
             if (flags) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     if (entry.isSimulated) TestBadge("SYMULACJA")
                     if (summary.inProgress) InfoChip("nieukończony")
-                    if (entry.templateDeleted) InfoChip("szablon usunięty")
+                    if (templateDeleted) InfoChip("szablon usunięty")
                 }
             }
             if (summary.needsRepsCheck) {

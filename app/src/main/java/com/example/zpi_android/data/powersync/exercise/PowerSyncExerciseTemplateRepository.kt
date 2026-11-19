@@ -5,7 +5,7 @@ import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
-import com.example.zpi_android.domain.pagination.Page
+import com.example.zpi_android.domain.common.Page
 import com.powersync.PowerSyncDatabase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -36,8 +36,8 @@ class PowerSyncExerciseTemplateRepository(
                 val existing = ExerciseTemplateQueries.findEntityById(transaction, entity.id)?.toDomain()
                 existing?.let { requireOwner(it, userId) }
                 if (requiredDeviceIds.isNotEmpty()) {
-                    val availableDeviceIds = ExerciseTemplateQueries.findActiveDeviceIds(transaction, requiredDeviceIds)
-                    require(availableDeviceIds == requiredDeviceIds) { "All required devices must exist and be active" }
+                    val existingDeviceIds = ExerciseTemplateQueries.findExistingDeviceIds(transaction, requiredDeviceIds)
+                    require(existingDeviceIds == requiredDeviceIds) { "All required devices must exist" }
                 }
                 val existingLinks = ExerciseTemplateQueries.findDeviceLinks(transaction, entity.id)
                 if (existing == null) {
@@ -62,11 +62,18 @@ class PowerSyncExerciseTemplateRepository(
         ExerciseTemplateQueries.findById(database, id, auth.user.value?.id)
     }
 
+    override suspend fun get(ids: List<String>): List<ExerciseTemplate> = withDomainErrors {
+        val userId = auth.user.value?.id
+        val templates = ExerciseTemplateQueries.findByIds(database, ids, userId)
+        require(auth.user.value?.id == userId) { "The signed-in user changed while loading templates" }
+        templates
+    }
+
     override suspend fun getAvailable(): List<ExerciseTemplate> = withDomainErrors {
         ExerciseTemplateQueries.findAvailable(database, auth.user.value?.id)
     }
 
-    override suspend fun search(filter: ExerciseTemplateFilter, limit: Int, offset: Int): Page<List<ExerciseTemplate>> {
+    override suspend fun search(filter: ExerciseTemplateFilter, limit: Int, offset: Int): Page<ExerciseTemplate> {
         validateSearch(limit, offset)
         return withDomainErrors {
             ExerciseTemplateQueries.search(database, auth.user.value?.id, filter, limit, offset)
@@ -91,7 +98,7 @@ class PowerSyncExerciseTemplateRepository(
         filter: ExerciseTemplateFilter,
         limit: Int,
         offset: Int,
-    ): Flow<Page<List<ExerciseTemplate>>> {
+    ): Flow<Page<ExerciseTemplate>> {
         validateSearch(limit, offset)
         return auth.user
             .map { it?.id }

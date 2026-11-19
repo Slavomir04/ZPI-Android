@@ -146,11 +146,11 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
         writer.exercises.upsert(Exercise(
             id = exerciseId,
             name = "Exercise removed with template",
-            exerciseTemplate = template,
+            templateId = template.id,
             status = Exercise.Status.CREATED,
-            data = ExerciseData(createdAt = timestamp),
             createdAt = timestamp,
         ))
+        writer.exerciseData.upsert(ExerciseData(id = uniqueId(), exerciseId = exerciseId, createdAt = timestamp))
         writer.awaitSync()
         val reader = newClient()
         reader.auth.signIn(requireNotNull(user.email), PASSWORD)
@@ -242,7 +242,7 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
             first.exercises.upsert(Exercise(
                 id = uniqueId(),
                 name = "Exercise using shared template",
-                exerciseTemplate = shared,
+                templateId = shared.id,
                 status = Exercise.Status.CREATED,
                 createdAt = now(),
             ))
@@ -253,17 +253,16 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
     }
 
     @Test
-    fun shouldRejectSharedTemplateEvenWhenExerciseClaimsItIsOwned() = runBlocking<Unit> {
+    fun shouldRejectSharedTemplateForExercise() = runBlocking<Unit> {
         val shared = seedSharedTemplate()
         val client = newClient()
         val user = client.signUp()
         eventually { assertEquals(shared, client.templates.getById(shared.id)) }
         val exercise = Exercise(
             id = uniqueId(),
-            name = "Exercise with forged template owner",
-            exerciseTemplate = shared.copy(userId = user.id),
+            name = "Exercise with shared template",
+            templateId = shared.id,
             status = Exercise.Status.CREATED,
-            data = ExerciseData(createdAt = now()),
             createdAt = now(),
         )
 
@@ -299,12 +298,13 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
         val exercise = Exercise(
             id = uniqueId(),
             name = "Exercise based on private copy",
-            exerciseTemplate = copy,
+            templateId = copy.id,
             status = Exercise.Status.CREATED,
-            data = ExerciseData(createdAt = now()),
             createdAt = now(),
         )
+        val data = ExerciseData(id = uniqueId(), exerciseId = requireNotNull(exercise.id), createdAt = now())
         writer.exercises.upsert(exercise)
+        writer.exerciseData.upsert(data)
         writer.awaitSync()
 
         val reader = newClient()
@@ -313,6 +313,7 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
         eventually {
             assertEquals(copy, reader.templates.getById(copy.id))
             assertEquals(exercise, reader.exercises.getById(requireNotNull(exercise.id)))
+            assertEquals(data, reader.exerciseData.getByExerciseId(requireNotNull(exercise.id)))
             assertEquals(shared, reader.templates.getById(shared.id))
         }
         assertEquals(shared.requiredDevices.map { it.id }.toSet(), deviceIdsFor(copy.id))
@@ -325,17 +326,18 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
         writer.templates.upsert(updatedCopy)
         val updatedExercise = exercise.copy(
             name = "Updated private exercise",
-            exerciseTemplate = updatedCopy,
+            templateId = updatedCopy.id,
             status = Exercise.Status.IN_PROGRESS,
             updatedAt = exercise.updatedAt + 1.seconds,
         )
         writer.exercises.upsert(updatedExercise)
         expectFailure<IllegalArgumentException> {
-            writer.exercises.upsert(updatedExercise.copy(exerciseTemplate = shared.copy(userId = user.id)))
+            writer.exercises.upsert(updatedExercise.copy(templateId = shared.id))
         }
         writer.awaitSync()
         eventually {
             assertEquals(updatedExercise, reader.exercises.getById(requireNotNull(exercise.id)))
+            assertEquals(data, reader.exerciseData.getByExerciseId(requireNotNull(exercise.id)))
             assertEquals(shared, reader.templates.getById(shared.id))
         }
 

@@ -43,6 +43,7 @@ CREATE TABLE app."EXERCISE" (
     name_snapshot   TEXT NOT NULL,
     description     TEXT,
     result          JSON,
+    counted_sets    INTEGER NOT NULL DEFAULT 0,
     started_at      BIGINT NOT NULL,
     ended_at        BIGINT,
     status          TEXT NOT NULL,
@@ -51,6 +52,7 @@ CREATE TABLE app."EXERCISE" (
     deleted_at      BIGINT,
 
     CONSTRAINT exercise_status_check CHECK (status IN ('CREATED', 'IN_PROGRESS', 'FINISHED', 'CANCELED')),
+    CHECK (counted_sets >= 0),
     CHECK (ended_at IS NULL OR ended_at >= started_at),
     FOREIGN KEY (template_id) REFERENCES app."EXERCISE_TEMPLATE" (id)
         ON UPDATE NO ACTION ON DELETE CASCADE,

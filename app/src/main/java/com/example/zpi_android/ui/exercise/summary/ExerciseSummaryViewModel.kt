@@ -5,13 +5,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseResult
+import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.domain.exercise.ExerciseTotals
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.totals
 import com.example.zpi_android.domain.exercise.withSet
 import com.example.zpi_android.ui.common.NavArgs
 import com.example.zpi_android.ui.history.ExerciseHistory
-import com.example.zpi_android.ui.history.HistoryEntry
+import com.example.zpi_android.ui.history.isSimulated
+import com.example.zpi_android.ui.history.startedAtEpochMs
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
@@ -46,6 +48,7 @@ data class ExerciseSummaryUiState(
 class ExerciseSummaryViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val history: ExerciseHistory,
+    private val templateRepository: IExerciseTemplateRepository,
 ) : ViewModel() {
 
     private val exerciseId: String = requireNotNull(savedStateHandle[NavArgs.EXERCISE_ID]) { "Brak id ćwiczenia" }
@@ -53,7 +56,7 @@ class ExerciseSummaryViewModel @Inject constructor(
 
     private val message = MutableStateFlow<String?>(null)
 
-    private val entry: Flow<HistoryEntry?> = history.observe(exerciseId)
+    private val entry: Flow<Exercise?> = history.observe(exerciseId)
         .catch { error ->
             message.value = "Nie udało się wczytać ćwiczenia (${error.message})"
             emit(null)
@@ -62,6 +65,7 @@ class ExerciseSummaryViewModel @Inject constructor(
     val uiState: StateFlow<ExerciseSummaryUiState> =
         combine(entry, message) { entry, message ->
             val result = entry?.result
+            val template = entry?.let { templateRepository.getById(it.templateId) }
             ExerciseSummaryUiState(
                 isLoading = false,
                 notFound = entry == null,
@@ -73,9 +77,12 @@ class ExerciseSummaryViewModel @Inject constructor(
                 totals = result?.totals(),
                 selectedSetNumber = setNumber,
                 isSimulated = entry?.isSimulated == true,
-                templateDeleted = entry?.templateDeleted == true,
+                templateDeleted = entry != null && template == null,
                 message = message,
             )
+        }.catch { error ->
+            emit(ExerciseSummaryUiState(isLoading = false, exerciseId = exerciseId,
+                message = "Nie udało się wczytać ćwiczenia (${error.message})"))
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ExerciseSummaryUiState(exerciseId = exerciseId, selectedSetNumber = setNumber))
 
     fun correctSet(setNumber: Int, reps: Int?, weightKg: Double?) {
