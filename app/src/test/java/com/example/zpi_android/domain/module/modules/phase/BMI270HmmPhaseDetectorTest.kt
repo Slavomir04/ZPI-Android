@@ -34,6 +34,7 @@ class BMI270HmmPhaseDetectorTest {
                 }
             },
             calibrationOffsets = DoubleArray(6),
+            elapsedRealtimeUs = { 0L },
         )
         val module: IPhaseDetectorModule = detector
         try {
@@ -67,7 +68,7 @@ class BMI270HmmPhaseDetectorTest {
     }
 
     @Test
-    fun entireRawRecordingMatchesPythonIncludingRealtimeAndPendingPhases() {
+    fun tenHzRecordingMatchesPythonHmmIncludingRealtimeAndPendingPhases() {
         val hash = MessageDigest.getInstance("SHA-256").digest(modelBytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }
         assertEquals(reference.modelSha256, hash)
@@ -99,7 +100,7 @@ class BMI270HmmPhaseDetectorTest {
         val processor = ImuPhasePreprocessor(reference.config, reference.calibrationOffsets.toDoubleArray())
         val features = ImuPhaseFeatures(reference.config)
         val checkpoints = reference.featureCheckpoints.associateBy { it.index }
-        for ((index, sample) in samples.withIndex()) {
+        for ((index, sample) in rawSamples.withIndex()) {
             val actual = features.push(processor.update(sample, sample.controllerTimestampUs))
             assertEquals(180, actual.size)
             val expected = checkpoints[index]?.values ?: continue
@@ -230,18 +231,22 @@ class BMI270HmmPhaseDetectorTest {
     }
 
     private fun createDetector(offsets: DoubleArray = reference.calibrationOffsets.toDoubleArray()) =
-        BMI270HmmPhaseDetector(classifierFactory = { RecordedClassifier() }, calibrationOffsets = offsets)
+        BMI270HmmPhaseDetector(
+            classifierFactory = { RecordedClassifier() }, calibrationOffsets = offsets,
+            elapsedRealtimeUs = { 0L },
+        )
 
     private class RecordedClassifier : PhaseClassifier {
         override val config: HmmModelConfig get() = reference.config
 
         override fun predict(features: DoubleArray): DoubleArray {
+            // Replay the recorded posteriors on a 10 Hz grid; Python feature parity is tested separately.
             val index = reference.baseFeatures.indexOfFirst { expected ->
-                expected.indices.all { channel ->
+                (0 until 6).all { channel ->
                     abs(expected[channel] - features[channel]) <= maxOf(1e-8, abs(expected[channel]) * 1e-10)
                 }
             }
-            check(index >= 0) { "Base features do not match the Python reference" }
+            check(index >= 0) { "Sensor channels do not match the Python reference" }
             return reference.posteriors[index].toDoubleArray()
         }
 
@@ -262,7 +267,14 @@ class BMI270HmmPhaseDetectorTest {
         else -> error("Invalid reference phase")
     }
 
-    private val samples by lazy { ImuLowPassFilter()(reference.samples.map { it.sample() }) }
+    private val rawSamples by lazy { ImuLowPassFilter()(reference.samples.map { it.sample() }) }
+
+    private val samples by lazy {
+        val start = rawSamples.first().controllerTimestampUs
+        rawSamples.mapIndexed { index, sample ->
+            sample.copy(controllerTimestampUs = start + index * 100_000L, receptionTimestampUs = start + index * 100_000L)
+        }
+    }
 
     private companion object {
         val json = Json { ignoreUnknownKeys = true }
