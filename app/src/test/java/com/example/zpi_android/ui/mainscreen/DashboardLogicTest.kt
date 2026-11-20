@@ -8,7 +8,6 @@ import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
-import com.example.zpi_android.ui.history.HistoryEntry
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.time.ExperimentalTime
@@ -32,8 +31,10 @@ class DashboardLogicTest {
         createdAt = Instant.fromEpochMilliseconds(createdAt),
     )
 
-    private fun entry(id: String, templateId: String, date: LocalDate, sets: Int = 1, simulated: Boolean = false) = HistoryEntry(
-        exerciseId = id, name = templateId, templateId = templateId, startedAtEpochMs = at(date), status = Exercise.Status.FINISHED,
+    private fun entry(id: String, templateId: String, date: LocalDate, sets: Int = 1, simulated: Boolean = false) = Exercise(
+        id = id, name = templateId,
+        templateId = templateId,
+        createdAt = Instant.fromEpochMilliseconds(at(date)), status = Exercise.Status.FINISHED,
         result = ExerciseResult(
             template = TemplateSnapshot(templateId, templateId, TrackingSettingsStep(), listOf(SetStep(8, 60.0))),
             simulated = simulated,

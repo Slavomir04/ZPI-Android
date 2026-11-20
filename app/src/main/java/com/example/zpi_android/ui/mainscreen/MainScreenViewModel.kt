@@ -9,7 +9,8 @@ import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.ui.exercise.TemplateListItem
 import com.example.zpi_android.ui.history.ExerciseHistory
-import com.example.zpi_android.ui.history.HistoryEntry
+import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.ui.history.startedAtEpochMs
 import com.example.zpi_android.ui.history.isVisibleInHistory
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.ZoneId
@@ -28,7 +29,7 @@ data class MainScreenUiState(
     val name: String = "",
     val isLoading: Boolean = true,
     val week: WeekSummary = WeekSummary(trainings = 0, sets = 0, volumeKg = null, includesSimulated = false),
-    val lastTraining: HistoryEntry? = null,
+    val lastTraining: Exercise? = null,
     val quickStart: List<TemplateListItem> = emptyList(),
     val connectedDevices: Int = 0,
     val isSignedIn: Boolean = false,
@@ -46,8 +47,8 @@ class MainScreenViewModel @Inject constructor(
     private val userName = MutableStateFlow("")
     private val errorMessage = MutableStateFlow<String?>(null)
 
-    private val entries: Flow<List<HistoryEntry>?> = history.observeAll()
-        .map<List<HistoryEntry>, List<HistoryEntry>?> { list -> list.filter { it.isVisibleInHistory() } }
+    private val entries: Flow<List<Exercise>?> = history.observeAll()
+        .map<List<Exercise>, List<Exercise>?> { list -> list.filter { it.isVisibleInHistory() } }
         .onStart { emit(null) }
         .catch { error ->
             errorMessage.value = "Nie udało się wczytać historii (${error.message})"
@@ -64,7 +65,7 @@ class MainScreenViewModel @Inject constructor(
         .onStart { emit(0) }
         .catch { emit(0) }
 
-    private data class Sources(val entries: List<HistoryEntry>?, val templates: List<ExerciseTemplate>, val connected: Int)
+    private data class Sources(val entries: List<Exercise>?, val templates: List<ExerciseTemplate>, val connected: Int)
 
     val uiState: StateFlow<MainScreenUiState> =
         combine(

@@ -5,7 +5,7 @@ import com.example.zpi_android.data.powersync.entity.DeviceEntity
 import com.example.zpi_android.data.powersync.entity.DeviceEntity.Companion.toDeviceEntity
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.device.DeviceFilter
-import com.example.zpi_android.domain.pagination.Page
+import com.example.zpi_android.domain.common.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
 import com.powersync.db.getLong
@@ -33,12 +33,12 @@ internal object DeviceQueries {
         mapper = ::toDevice,
     ).map { it.firstOrNull() }
 
-    suspend fun search(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Page<List<Device>> {
+    suspend fun search(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Page<Device> {
         val query = searchQuery(filter, limit, offset)
         return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(limit, offset)
     }
 
-    fun observeSearch(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Flow<Page<List<Device>>> {
+    fun observeSearch(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Flow<Page<Device>> {
         val query = searchQuery(filter, limit, offset)
         return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(limit, offset) }
     }
@@ -48,7 +48,7 @@ internal object DeviceQueries {
         val parameters = mutableListOf<Any?>()
         filter.nameContains?.let { name ->
             conditions += "name LIKE ? ESCAPE '\\'"
-            parameters += "%${name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
+            parameters += name
         }
         filter.firmwareVersion?.let { firmwareVersion ->
             conditions += "firmware_version = ?"
@@ -56,18 +56,23 @@ internal object DeviceQueries {
         }
         parameters += limit
         parameters += offset
+        val sortColumn = when (filter.sortBy) {
+            DeviceFilter.SortBy.NAME -> "name"
+            DeviceFilter.SortBy.FIRMWARE_VERSION -> "firmware_version"
+        }
+        val direction = if (filter.sortAscending) "ASC" else "DESC"
         return SearchQuery(
             sql = """
                 WITH matching_devices AS (
                     SELECT * FROM ${DeviceEntity.tableName}
                     WHERE ${conditions.joinToString(" AND ")}
                 ), page_devices AS (
-                    SELECT * FROM matching_devices ORDER BY name, id LIMIT ? OFFSET ?
+                    SELECT * FROM matching_devices ORDER BY $sortColumn $direction, id LIMIT ? OFFSET ?
                 )
                 SELECT page_devices.*, totals.total_items
                 FROM (SELECT COUNT(*) AS total_items FROM matching_devices) AS totals
                 LEFT JOIN page_devices ON 1 = 1
-                ORDER BY page_devices.name, page_devices.id
+                ORDER BY page_devices.$sortColumn $direction, page_devices.id
             """.trimIndent(),
             parameters = parameters,
         )
@@ -82,7 +87,7 @@ internal object DeviceQueries {
         totalItems = cursor.getLong("total_items"),
     )
 
-    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<List<Device>> = Page(
+    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<Device> = Page(
         items = mapNotNull { it.device },
         limit = limit,
         offset = offset,

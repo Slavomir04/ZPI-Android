@@ -71,7 +71,7 @@ class PowerSyncExerciseResultTest {
 
         assertEquals(Json.encodeToJsonElement(expected), payload["result"])
         val downloaded = payload.getValue("result").toString()
-        assertEquals(expected, entity(downloaded).toDomain(template, data = null).result)
+        assertEquals(expected, entity(downloaded).toDomain().result)
     }
 
     @Test
@@ -91,10 +91,18 @@ class PowerSyncExerciseResultTest {
     }
 
     @Test
+    fun shouldPreserveStoredCountedSetsInDomainAndUpload() {
+        val stored = entity(null).copy(countedSets = 3)
+        assertEquals(3, stored.toDomain().countedSets)
+        val payload = uploadPayload(ExerciseEntity, buildJsonObject { put("counted_sets", stored.countedSets) })
+        assertEquals(Json.encodeToJsonElement(3), payload["counted_sets"])
+    }
+
+    @Test
     fun shouldPreserveNullResultInDatabaseMappingAndUpload() {
         val stored = codec.exerciseResultToJson(null)
         assertNull(stored)
-        assertNull(entity(stored).toDomain(template, data = null).result)
+        assertNull(entity(stored).toDomain().result)
         val payload = uploadPayload(ExerciseEntity, buildJsonObject { put("result", stored) })
         assertEquals(JsonNull, payload["result"])
     }
@@ -106,6 +114,7 @@ class PowerSyncExerciseResultTest {
         nameSnapshot = template.name,
         description = null,
         result = result,
+        countedSets = codec.jsonToExerciseResult(result)?.sets?.size ?: 0,
         startedAt = timestamp.toEpochMilliseconds(),
         endedAt = null,
         status = "CREATED",

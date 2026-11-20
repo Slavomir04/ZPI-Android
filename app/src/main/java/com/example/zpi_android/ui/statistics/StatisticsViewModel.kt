@@ -3,7 +3,7 @@ package com.example.zpi_android.ui.statistics
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.ui.history.ExerciseHistory
-import com.example.zpi_android.ui.history.HistoryEntry
+import com.example.zpi_android.domain.exercise.Exercise
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.ZoneId
 import javax.inject.Inject
@@ -37,8 +37,8 @@ class StatisticsViewModel @Inject constructor(history: ExerciseHistory) : ViewMo
     private val selectedTemplateId = MutableStateFlow<String?>(null)
     private val errorMessage = MutableStateFlow<String?>(null)
 
-    private val entries: Flow<List<HistoryEntry>?> = history.observeAll()
-        .map<List<HistoryEntry>, List<HistoryEntry>?> { it }
+    private val entries: Flow<List<Exercise>?> = history.observeAll()
+        .map<List<Exercise>, List<Exercise>?> { it }
         .onStart { emit(null) }
         .catch { error ->
             errorMessage.value = "Nie udało się wczytać historii (${error.message})"

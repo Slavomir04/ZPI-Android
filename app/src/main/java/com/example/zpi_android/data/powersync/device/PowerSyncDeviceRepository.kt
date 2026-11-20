@@ -4,7 +4,7 @@ import com.example.zpi_android.data.powersync.device.queries.DeviceQueries
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.device.DeviceFilter
 import com.example.zpi_android.domain.device.IDeviceRepository
-import com.example.zpi_android.domain.pagination.Page
+import com.example.zpi_android.domain.common.Page
 import com.powersync.PowerSyncDatabase
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -14,7 +14,7 @@ class PowerSyncDeviceRepository(
 ) : IDeviceRepository {
     override suspend fun getAll(): List<Device> = DeviceQueries.findAll(database)
 
-    override suspend fun search(filter: DeviceFilter, limit: Int, offset: Int): Page<List<Device>> {
+    override suspend fun search(filter: DeviceFilter, limit: Int, offset: Int): Page<Device> {
         validateSearch(limit, offset)
         return DeviceQueries.search(database, filter, limit, offset)
     }
@@ -23,7 +23,7 @@ class PowerSyncDeviceRepository(
 
     override fun observeAll(): Flow<List<Device>> = DeviceQueries.observeAll(database).distinctUntilChanged()
 
-    override fun observeSearch(filter: DeviceFilter, limit: Int, offset: Int): Flow<Page<List<Device>>> {
+    override fun observeSearch(filter: DeviceFilter, limit: Int, offset: Int): Flow<Page<Device>> {
         validateSearch(limit, offset)
         return DeviceQueries.observeSearch(database, filter, limit, offset).distinctUntilChanged()
     }

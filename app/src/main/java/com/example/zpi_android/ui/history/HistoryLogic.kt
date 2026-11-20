@@ -11,11 +11,11 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-data class HistoryDay(val date: LocalDate, val label: String, val entries: List<HistoryEntry>)
+data class HistoryDay(val date: LocalDate, val label: String, val entries: List<Exercise>)
 
-fun List<HistoryEntry>.groupByDay(nowEpochMs: Long, zone: ZoneId): List<HistoryDay> {
+fun List<Exercise>.groupByDay(nowEpochMs: Long, zone: ZoneId): List<HistoryDay> {
     val today = localDate(nowEpochMs, zone)
-    return sortedByDescending { it.startedAtEpochMs }
+    return sortedWith(compareByDescending<Exercise> { it.startedAtEpochMs }.thenBy { it.id })
         .groupBy { localDate(it.startedAtEpochMs, zone) }
         .map { (date, entries) -> HistoryDay(date, dayLabel(date, today), entries) }
 }
@@ -38,7 +38,7 @@ data class HistoryRowSummary(
     val inProgress: Boolean,
 )
 
-fun HistoryEntry.rowSummary(): HistoryRowSummary {
+fun Exercise.rowSummary(): HistoryRowSummary {
     val result = result
     val totals = result?.totals()
     return HistoryRowSummary(

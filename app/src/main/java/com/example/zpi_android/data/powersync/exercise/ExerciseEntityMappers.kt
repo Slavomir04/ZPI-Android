@@ -31,22 +31,26 @@ internal fun ExerciseTemplateEntity.toDomain(requiredDevices: List<Device> = emp
     )
 
 internal fun DataEntity.toDomain(): ExerciseData = ExerciseData(
+    id = id,
+    exerciseId = exerciseId,
     imuSamples = dataCodec.jsonToImuSamples(imuSamples),
     chartSettings = dataCodec.jsonToChartSettings(chartSettings),
     createdAt = Instant.fromEpochMilliseconds(createdAt),
     updatedAt = Instant.fromEpochMilliseconds(updatedAt),
 )
 
-internal fun ExerciseEntity.toDomain(template: ExerciseTemplate, data: ExerciseData?): Exercise = Exercise(
+internal fun ExerciseEntity.toDomain(): Exercise = Exercise(
     id = id,
     name = nameSnapshot,
     description = description,
-    exerciseTemplate = template,
+    templateId = templateId,
     result = dataCodec.jsonToExerciseResult(result),
-    data = data,
+    countedSets = countedSets,
     status = Exercise.Status.valueOf(status),
     createdAt = Instant.fromEpochMilliseconds(createdAt),
     updatedAt = Instant.fromEpochMilliseconds(updatedAt),
+    startedAt = Instant.fromEpochMilliseconds(startedAt),
+    endedAt = endedAt?.let(Instant::fromEpochMilliseconds),
 )
 
 internal fun SqlCursor.joinedDevice(): Device? = getStringOptional("device_id")?.let { deviceId ->

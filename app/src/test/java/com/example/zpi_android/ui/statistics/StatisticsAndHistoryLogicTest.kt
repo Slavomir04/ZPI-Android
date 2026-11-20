@@ -8,13 +8,14 @@ import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.SymmetryRecord
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
-import com.example.zpi_android.ui.history.HistoryEntry
 import com.example.zpi_android.ui.history.dayLabel
 import com.example.zpi_android.ui.history.groupByDay
 import com.example.zpi_android.ui.history.isVisibleInHistory
 import com.example.zpi_android.ui.history.rowSummary
+import com.example.zpi_android.ui.history.startedAtEpochMs
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -39,13 +40,13 @@ class StatisticsAndHistoryLogicTest {
         withResult: Boolean = true,
         settings: TrackingSettingsStep = TrackingSettingsStep(repCounting = true),
         simulated: Boolean = false,
-    ): HistoryEntry {
+    ): Exercise {
         val start = at(date, 18)
-        return HistoryEntry(
-            exerciseId = id,
+        return Exercise(
+            id = id,
             name = name,
             templateId = template,
-            startedAtEpochMs = start,
+            createdAt = Instant.fromEpochMilliseconds(start),
             status = status,
             result = if (withResult) {
                 ExerciseResult(
@@ -67,12 +68,13 @@ class StatisticsAndHistoryLogicTest {
     )
 
     @Test
-    fun abandonedBeforeFirstSetIsHiddenAndOldWithoutResultIsShown() {
+    fun exercisesWithoutRecordedSetsAreHidden() {
         assertTrue(entry("a", today).isVisibleInHistory())
         assertFalse(entry("b", today, sets = emptyList(), status = Exercise.Status.CANCELED).isVisibleInHistory())
         assertFalse(entry("c", today, sets = emptyList(), status = Exercise.Status.IN_PROGRESS).isVisibleInHistory())
-        assertTrue(entry("d", today, withResult = false).isVisibleInHistory())
+        assertFalse(entry("d", today, withResult = false).isVisibleInHistory())
         assertFalse(entry("e", today, withResult = false, status = Exercise.Status.CREATED).isVisibleInHistory())
+        assertTrue(entry("f", today, status = Exercise.Status.CANCELED).isVisibleInHistory())
     }
 
     @Test
@@ -80,6 +82,28 @@ class StatisticsAndHistoryLogicTest {
         val days = listOf(entry("old", today.minusDays(6)), entry("t", today), entry("y", today.minusDays(1))).groupByDay(now, zone)
         assertEquals(listOf("Dziś", "Wczoraj", "środa, 21 października"), days.map { it.label })
         assertEquals("piątek, 31 grudnia 2027", dayLabel(LocalDate.of(2027, 12, 31), today))
+    }
+
+    @Test
+    fun sameStartTimeHasStableOrderByExerciseId() {
+        val days = listOf(entry("b", today), entry("a", today)).groupByDay(now, zone)
+        assertEquals(listOf("a", "b"), days.single().entries.map { it.id })
+    }
+
+    @Test
+    fun historyAndStatisticsUseStoredStartInsteadOfCreationOrResultStart() {
+        val storedDate = today.minusDays(2)
+        val storedStart = at(storedDate, 18)
+        val exercise = entry("a", today.minusDays(40)).copy(
+            name = "Saved name",
+            startedAt = Instant.fromEpochMilliseconds(storedStart),
+        )
+
+        assertEquals(storedStart, exercise.startedAtEpochMs)
+        assertEquals(storedStart, exercise.copy(result = null).startedAtEpochMs)
+        assertEquals(storedDate, listOf(exercise).groupByDay(now, zone).single().date)
+        assertEquals(listOf(exercise), StatisticsCalculator.inRange(listOf(exercise), StatsRange.DAYS_30, now, zone))
+        assertEquals("Saved name", StatisticsCalculator.templateOptions(listOf(exercise)).single().name)
     }
 
     @Test
@@ -100,8 +124,8 @@ class StatisticsAndHistoryLogicTest {
             entry("noSets", today, sets = emptyList()),
             entry("noResult", today, withResult = false),
         )
-        assertEquals(listOf("in"), StatisticsCalculator.inRange(list, StatsRange.DAYS_30, now, zone).map { it.exerciseId })
-        assertEquals(listOf("in", "out"), StatisticsCalculator.inRange(list, StatsRange.ALL, now, zone).map { it.exerciseId })
+        assertEquals(listOf("in"), StatisticsCalculator.inRange(list, StatsRange.DAYS_30, now, zone).map { it.id })
+        assertEquals(listOf("in", "out"), StatisticsCalculator.inRange(list, StatsRange.ALL, now, zone).map { it.id })
     }
 
     @Test
