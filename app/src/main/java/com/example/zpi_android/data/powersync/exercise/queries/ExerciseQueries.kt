@@ -1,12 +1,16 @@
 package com.example.zpi_android.data.powersync.exercise.queries
 
+import com.example.zpi_android.data.powersync.dateRangeSql
 import com.example.zpi_android.data.powersync.entity.ExerciseEntity
 import com.example.zpi_android.data.powersync.entity.ExerciseEntity.Companion.toExerciseEntity
 import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
 import com.example.zpi_android.data.powersync.exercise.toDomain
+import com.example.zpi_android.data.powersync.rangeSql
+import com.example.zpi_android.data.powersync.toSql
+import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
-import com.example.zpi_android.domain.common.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
 import com.powersync.db.getLong
@@ -68,92 +72,43 @@ internal object ExerciseQueries {
         queries: Queries,
         userId: String,
         filter: ExerciseFilter,
-        limit: Int,
-        offset: Int,
+        pageRequest: PageRequest,
     ): Page<Exercise> {
-        val query = searchQuery(userId, filter, limit, offset)
-        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow)
-            .toPage(limit, offset)
+        val query = searchQuery(userId, filter, pageRequest)
+        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(pageRequest)
     }
 
     fun observeSearch(
         queries: Queries,
         userId: String,
         filter: ExerciseFilter,
-        limit: Int,
-        offset: Int,
+        pageRequest: PageRequest,
     ): Flow<Page<Exercise>> {
-        val query = searchQuery(userId, filter, limit, offset)
-        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(limit, offset) }
+        val query = searchQuery(userId, filter, pageRequest)
+        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(pageRequest) }
     }
 
-    private fun searchQuery(userId: String, filter: ExerciseFilter, limit: Int, offset: Int): SearchQuery {
-        val conditions = mutableListOf(ACCESSIBLE)
+    private fun searchQuery(userId: String, filter: ExerciseFilter, pageRequest: PageRequest): SearchQuery {
         val parameters = mutableListOf<Any?>(userId)
-        filter.nameContains?.let { name ->
-            conditions += "$NORMALIZED_NAME LIKE $NORMALIZED_NAME_PATTERN ESCAPE '\\'"
-            parameters += name
+        val where = filter.where.toSql { condition -> conditionSql(condition, parameters) }
+        val sortColumn = when (filter.sort.column) {
+            ExerciseFilter.Column.NAME -> "name_snapshot"
+            ExerciseFilter.Column.STATUS -> "status"
+            ExerciseFilter.Column.TEMPLATE_ID -> "template_id"
+            ExerciseFilter.Column.CREATED_AT -> "created_at"
+            ExerciseFilter.Column.UPDATED_AT -> "updated_at"
+            ExerciseFilter.Column.STARTED_AT -> "started_at"
+            ExerciseFilter.Column.ENDED_AT -> "ended_at"
+            ExerciseFilter.Column.COUNTED_SETS -> "counted_sets"
         }
-        if (filter.statuses.isNotEmpty()) {
-            conditions += "exercise.status IN (${filter.statuses.joinToString { "?" }})"
-            parameters.addAll(filter.statuses.map { it.name })
-        }
-        filter.templateId?.let { templateId ->
-            conditions += "exercise.template_id = ?"
-            parameters += templateId
-        }
-        filter.createdFrom?.let { createdFrom ->
-            conditions += "exercise.created_at >= ?"
-            parameters += createdFrom.toEpochMilliseconds()
-        }
-        filter.createdBefore?.let { createdBefore ->
-            conditions += "exercise.created_at < ?"
-            parameters += createdBefore.toEpochMilliseconds()
-        }
-        filter.startedFrom?.let { startedFrom ->
-            conditions += "exercise.started_at >= ?"
-            parameters += startedFrom.toEpochMilliseconds()
-        }
-        filter.startedBefore?.let { startedBefore ->
-            conditions += "exercise.started_at < ?"
-            parameters += startedBefore.toEpochMilliseconds()
-        }
-        filter.endedFrom?.let { endedFrom ->
-            conditions += "exercise.ended_at >= ?"
-            parameters += endedFrom.toEpochMilliseconds()
-        }
-        filter.endedBefore?.let { endedBefore ->
-            conditions += "exercise.ended_at < ?"
-            parameters += endedBefore.toEpochMilliseconds()
-        }
-        filter.minCountedSets?.let { minimum ->
-            conditions += "exercise.counted_sets >= ?"
-            parameters += minimum
-        }
-        filter.maxCountedSets?.let { maximum ->
-            conditions += "exercise.counted_sets <= ?"
-            parameters += maximum
-        }
-        parameters += limit
-        parameters += offset
-        val sortColumn = when (filter.sortBy) {
-            ExerciseFilter.SortBy.NAME -> "name_snapshot"
-            ExerciseFilter.SortBy.STATUS -> "status"
-            ExerciseFilter.SortBy.TEMPLATE_ID -> "template_id"
-            ExerciseFilter.SortBy.CREATED_AT -> "created_at"
-            ExerciseFilter.SortBy.UPDATED_AT -> "updated_at"
-            ExerciseFilter.SortBy.STARTED_AT -> "started_at"
-            ExerciseFilter.SortBy.ENDED_AT -> "ended_at"
-            ExerciseFilter.SortBy.COUNTED_SETS -> "counted_sets"
-        }
-        val direction = if (filter.sortAscending) "ASC" else "DESC"
+        val direction = if (filter.sort.ascending) "ASC" else "DESC"
         return SearchQuery(
             sql = """
                 WITH matching_exercises AS (
                     SELECT exercise.id, exercise.$sortColumn
                     FROM ${ExerciseEntity.tableName} AS exercise
                     INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
-                    WHERE ${conditions.joinToString(" AND ")}
+                    WHERE $ACCESSIBLE AND $where
                 ), page_exercises AS (
                     SELECT id FROM matching_exercises
                     ORDER BY $sortColumn $direction, id
@@ -167,9 +122,29 @@ internal object ExerciseQueries {
                 LEFT JOIN exercise_rows ON 1 = 1
                 ORDER BY exercise_rows.$sortColumn $direction, exercise_rows.id
             """.trimIndent(),
-            parameters = parameters,
+            parameters = parameters + listOf(pageRequest.limit, pageRequest.offset),
         )
     }
+
+    private fun conditionSql(condition: ExerciseFilter.Condition, parameters: MutableList<Any?>): String =
+        when (condition) {
+            is ExerciseFilter.NameLike -> {
+                parameters += condition.pattern
+                "$NORMALIZED_NAME LIKE $NORMALIZED_NAME_PATTERN ESCAPE '\\'"
+            }
+            is ExerciseFilter.Status -> {
+                parameters += condition.status.name
+                "exercise.status = ?"
+            }
+            is ExerciseFilter.TemplateIs -> {
+                parameters += condition.id
+                "exercise.template_id = ?"
+            }
+            is ExerciseFilter.CreatedAt -> dateRangeSql("exercise.created_at", condition.from, condition.before, parameters)
+            is ExerciseFilter.StartedAt -> dateRangeSql("exercise.started_at", condition.from, condition.before, parameters)
+            is ExerciseFilter.EndedAt -> dateRangeSql("exercise.ended_at", condition.from, condition.before, parameters)
+            is ExerciseFilter.CountedSets -> rangeSql("exercise.counted_sets", condition.min, condition.max, "<=", parameters)
+        }
 
     private data class SearchQuery(val sql: String, val parameters: List<Any?>)
 
@@ -180,10 +155,10 @@ internal object ExerciseQueries {
         totalItems = cursor.getLong("total_items"),
     )
 
-    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<Exercise> = Page(
+    private fun List<SearchRow>.toPage(pageRequest: PageRequest): Page<Exercise> = Page(
         items = mapNotNull { it.exercise },
-        limit = limit,
-        offset = offset,
+        limit = pageRequest.limit,
+        offset = pageRequest.offset,
         totalItems = first().totalItems,
     )
 

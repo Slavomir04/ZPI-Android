@@ -1,6 +1,9 @@
 package com.example.zpi_android.ui.history
 
+import com.example.zpi_android.domain.common.FilterExpression.And
+import com.example.zpi_android.domain.common.FilterExpression.Or
 import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
@@ -23,14 +26,16 @@ class ExerciseHistory @Inject constructor(
 ) {
 
     fun observePage(limit: Int, offset: Int = 0, nameQuery: String): Flow<Page<Exercise>> =
-        exercises.observeSearch(historyFilter(nameQuery), limit, offset)
+        exercises.observeSearch(historyFilter(nameQuery), PageRequest(limit, offset))
 
     fun observeCounts(weekStartedAtEpochMs: Long): Flow<ExerciseHistoryCounts> {
         val all = historyFilter(nameQuery = "")
-        val thisWeek = all.copy(startedFrom = Instant.fromEpochMilliseconds(weekStartedAtEpochMs))
+        val weekStart = Instant.fromEpochMilliseconds(weekStartedAtEpochMs)
+        val thisWeek = all.copy(where = And(all.where, ExerciseFilter.StartedAt(from = weekStart)))
+        val countPage = PageRequest(limit = 1)
         return combine(
-            exercises.observeSearch(all, limit = 1),
-            exercises.observeSearch(thisWeek, limit = 1),
+            exercises.observeSearch(all, countPage),
+            exercises.observeSearch(thisWeek, countPage),
         ) { allPage, weekPage ->
             ExerciseHistoryCounts(total = allPage.totalItems.toInt(), thisWeek = weekPage.totalItems.toInt())
         }
@@ -45,11 +50,21 @@ class ExerciseHistory @Inject constructor(
         exercises.updateResult(exerciseId, result)
     }
 
-    private fun historyFilter(nameQuery: String) = ExerciseFilter(
-        nameContains = nameQuery.trim().takeIf { it.isNotEmpty() }?.let { name ->
-            "%${name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")}%"
-        },
-        statuses = setOf(Exercise.Status.FINISHED, Exercise.Status.IN_PROGRESS),
-        minCountedSets = 1,
-    )
+    private fun historyFilter(nameQuery: String): ExerciseFilter {
+        val name = nameQuery.trim()
+        val conditions = buildList {
+            add(
+                Or(
+                    ExerciseFilter.Status(Exercise.Status.FINISHED),
+                    ExerciseFilter.Status(Exercise.Status.IN_PROGRESS),
+                ),
+            )
+            add(ExerciseFilter.CountedSets(min = 1))
+            if (name.isNotEmpty()) {
+                val escapedName = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                add(ExerciseFilter.NameLike("%$escapedName%"))
+            }
+        }
+        return ExerciseFilter(where = And(conditions))
+    }
 }

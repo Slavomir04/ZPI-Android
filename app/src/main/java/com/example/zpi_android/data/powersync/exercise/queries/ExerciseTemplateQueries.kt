@@ -1,5 +1,6 @@
 package com.example.zpi_android.data.powersync.exercise.queries
 
+import com.example.zpi_android.data.powersync.dateRangeSql
 import com.example.zpi_android.data.powersync.entity.DataEntity
 import com.example.zpi_android.data.powersync.entity.DeviceEntity
 import com.example.zpi_android.data.powersync.entity.ExerciseEntity
@@ -9,10 +10,12 @@ import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
 import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity.Companion.toExerciseTemplateEntity
 import com.example.zpi_android.data.powersync.exercise.joinedDevice
 import com.example.zpi_android.data.powersync.exercise.toDomain
+import com.example.zpi_android.data.powersync.toSql
+import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
-import com.example.zpi_android.domain.common.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
 import com.powersync.db.getLong
@@ -124,66 +127,37 @@ internal object ExerciseTemplateQueries {
         queries: Queries,
         userId: String?,
         filter: ExerciseTemplateFilter,
-        limit: Int,
-        offset: Int,
+        pageRequest: PageRequest,
     ): Page<ExerciseTemplate> {
-        val query = searchQuery(userId, filter, limit, offset)
-        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(limit, offset)
+        val query = searchQuery(userId, filter, pageRequest)
+        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(pageRequest)
     }
 
     fun observeSearch(
         queries: Queries,
         userId: String?,
         filter: ExerciseTemplateFilter,
-        limit: Int,
-        offset: Int,
+        pageRequest: PageRequest,
     ): Flow<Page<ExerciseTemplate>> {
-        val query = searchQuery(userId, filter, limit, offset)
-        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(limit, offset) }
+        val query = searchQuery(userId, filter, pageRequest)
+        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(pageRequest) }
     }
 
-    private fun searchQuery(userId: String?, filter: ExerciseTemplateFilter, limit: Int, offset: Int): SearchQuery {
-        val conditions = mutableListOf(ACCESSIBLE)
+    private fun searchQuery(userId: String?, filter: ExerciseTemplateFilter, pageRequest: PageRequest): SearchQuery {
         val parameters = mutableListOf<Any?>(userId)
-        filter.nameContains?.let { name ->
-            conditions += "template.name LIKE ? ESCAPE '\\'"
-            parameters += name
+        val where = filter.where.toSql { condition -> conditionSql(condition, parameters) }
+        val sortColumn = when (filter.sort.column) {
+            ExerciseTemplateFilter.Column.NAME -> "name"
+            ExerciseTemplateFilter.Column.UPDATED_AT -> "updated_at"
+            ExerciseTemplateFilter.Column.CREATED_AT -> "created_at"
         }
-        filter.minAppVersion?.let { appVersion ->
-            conditions += "(template.min_app_version IS NULL OR template.min_app_version <= ?)"
-            parameters += appVersion
-        }
-        filter.availableDeviceIds?.let { deviceIds ->
-            val outsideAvailableDevices = if (deviceIds.isEmpty()) {
-                ""
-            } else {
-                "AND required_device.id NOT IN (${deviceIds.joinToString { "?" }})"
-            }
-            conditions += """
-                NOT EXISTS (
-                    SELECT 1 FROM ${ExerciseTemplateDeviceEntity.tableName} AS required_link
-                    INNER JOIN ${DeviceEntity.tableName} AS required_device
-                        ON required_device.id = required_link.id_device AND required_device.deleted_at IS NULL
-                    WHERE required_link.id_exercise_template = template.id
-                    $outsideAvailableDevices
-                )
-            """.trimIndent()
-            parameters.addAll(deviceIds)
-        }
-        parameters += limit
-        parameters += offset
-        val sortColumn = when (filter.sortBy) {
-            ExerciseTemplateFilter.SortBy.NAME -> "name"
-            ExerciseTemplateFilter.SortBy.UPDATED_AT -> "updated_at"
-            ExerciseTemplateFilter.SortBy.CREATED_AT -> "created_at"
-        }
-        val direction = if (filter.sortAscending) "ASC" else "DESC"
+        val direction = if (filter.sort.ascending) "ASC" else "DESC"
         return SearchQuery(
             sql = """
                 WITH matching_templates AS (
                     SELECT template.id, template.$sortColumn
                     FROM ${ExerciseTemplateEntity.tableName} AS template
-                    WHERE ${conditions.joinToString(" AND ")}
+                    WHERE $ACCESSIBLE AND $where
                 ), page_templates AS (
                     SELECT id FROM matching_templates ORDER BY $sortColumn $direction, id LIMIT ? OFFSET ?
                 ), template_rows AS (
@@ -195,8 +169,43 @@ internal object ExerciseTemplateQueries {
                 LEFT JOIN template_rows ON 1 = 1
                 ORDER BY template_rows.$sortColumn $direction, template_rows.id, template_rows.device_id
             """.trimIndent(),
-            parameters = parameters,
+            parameters = parameters + listOf(pageRequest.limit, pageRequest.offset),
         )
+    }
+
+    private fun conditionSql(condition: ExerciseTemplateFilter.Condition, parameters: MutableList<Any?>): String =
+        when (condition) {
+            is ExerciseTemplateFilter.NameLike -> {
+                parameters += condition.pattern
+                "template.name LIKE ? ESCAPE '\\'"
+            }
+            is ExerciseTemplateFilter.SupportsAppVersion -> {
+                parameters += condition.version
+                "template.min_app_version IS NULL OR template.min_app_version <= ?"
+            }
+            is ExerciseTemplateFilter.RequiredDevicesAvailable -> {
+                parameters.addAll(condition.ids)
+                requiredDevicesSql(condition.ids)
+            }
+            is ExerciseTemplateFilter.CreatedAt ->
+                dateRangeSql("template.created_at", condition.from, condition.before, parameters)
+            is ExerciseTemplateFilter.UpdatedAt ->
+                dateRangeSql("template.updated_at", condition.from, condition.before, parameters)
+        }
+
+    private fun requiredDevicesSql(deviceIds: Set<String>): String {
+        val outsideAvailableDevices = if (deviceIds.isEmpty()) "" else {
+            "AND required_device.id NOT IN (${deviceIds.joinToString { "?" }})"
+        }
+        return """
+            NOT EXISTS (
+                SELECT 1 FROM ${ExerciseTemplateDeviceEntity.tableName} AS required_link
+                INNER JOIN ${DeviceEntity.tableName} AS required_device
+                    ON required_device.id = required_link.id_device AND required_device.deleted_at IS NULL
+                WHERE required_link.id_exercise_template = template.id
+                $outsideAvailableDevices
+            )
+        """.trimIndent()
     }
 
     private data class SearchQuery(val sql: String, val parameters: List<Any?>)
@@ -208,10 +217,10 @@ internal object ExerciseTemplateQueries {
         totalItems = cursor.getLong("total_items"),
     )
 
-    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<ExerciseTemplate> = Page(
+    private fun List<SearchRow>.toPage(pageRequest: PageRequest): Page<ExerciseTemplate> = Page(
         items = mapNotNull { it.template }.toTemplates(),
-        limit = limit,
-        offset = offset,
+        limit = pageRequest.limit,
+        offset = pageRequest.offset,
         totalItems = first().totalItems,
     )
 

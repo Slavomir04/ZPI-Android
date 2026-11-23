@@ -1,6 +1,7 @@
 package com.example.zpi_android.domain.exercise
 
 import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import kotlinx.coroutines.flow.Flow
 
 interface IExerciseRepository {
@@ -42,17 +43,11 @@ interface IExerciseRepository {
     /**
      * Gets a filtered page of exercises. Templates and DATA are retrieved separately.
      * Orders according to [filter], then exercise id ascending to keep pagination deterministic.
-     * @param filter conditions combined with AND; an empty filter accepts every exercise
-     * @param limit maximum number of exercises to return; must be positive
-     * @param offset number of matching exercises to skip; must be non-negative
-     * @return exercises and pagination metadata for all matches; items are empty when the page is unavailable
-     * Total counts are zero when signed out or no exercises match; an excessive offset preserves total counts.
-     * @throws IllegalArgumentException if pagination, set-count bounds or date ranges are invalid
+     * Returns an empty page with zero totals when signed out.
      */
     suspend fun search(
         filter: ExerciseFilter = ExerciseFilter(),
-        limit: Int = 20,
-        offset: Int = 0,
+        pageRequest: PageRequest = PageRequest(),
     ): Page<Exercise>
 
     /**
@@ -68,20 +63,12 @@ interface IExerciseRepository {
     fun observeAll(): Flow<List<Exercise>>
 
     /**
-     * Emits a filtered page and subsequent changes to exercises and results.
-     * Follows the signed-in user and recomputes the page as matching exercises are inserted, updated or deleted.
-     * Orders according to [filter], then exercise id ascending.
-     * @param filter conditions combined with AND; an empty filter accepts every exercise
-     * @param limit maximum number of exercises per emission; must be positive
-     * @param offset number of matching exercises to skip; must be non-negative
-     * @return pages with matching totals; also emits when only the totals change outside the visible page
-     * Emits an empty page with zero totals when signed out; an excessive offset preserves matching totals.
-     * @throws IllegalArgumentException immediately if pagination, set-count bounds or date ranges are invalid
+     * Emits a filtered page and subsequent changes to its exercises, results or matching total.
+     * Follows the signed-in user and emits an empty page with zero totals when signed out.
      */
     fun observeSearch(
         filter: ExerciseFilter = ExerciseFilter(),
-        limit: Int = 20,
-        offset: Int = 0,
+        pageRequest: PageRequest = PageRequest(),
     ): Flow<Page<Exercise>>
 
     /**

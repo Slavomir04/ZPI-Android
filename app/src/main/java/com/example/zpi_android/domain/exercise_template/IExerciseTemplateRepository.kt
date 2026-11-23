@@ -1,6 +1,7 @@
 package com.example.zpi_android.domain.exercise
 
 import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import kotlinx.coroutines.flow.Flow
 
 interface IExerciseTemplateRepository {
@@ -31,16 +32,10 @@ interface IExerciseTemplateRepository {
     /**
      * Gets a filtered page of shared and current-user templates with all their required active devices.
      * Orders according to [filter], then template id ascending.
-     * @param filter conditions combined with AND; required devices must be a subset of availableDeviceIds when set
-     * @param limit maximum number of templates to return; must be positive
-     * @param offset number of matching templates to skip; must be non-negative
-     * @return templates and pagination metadata for all matches, preserving totals for empty pages beyond the end
-     * @throws IllegalArgumentException if limit is not positive or offset is negative
      */
     suspend fun search(
         filter: ExerciseTemplateFilter = ExerciseTemplateFilter(),
-        limit: Int = 20,
-        offset: Int = 0,
+        pageRequest: PageRequest = PageRequest(),
     ): Page<ExerciseTemplate>
 
     /**
@@ -58,17 +53,11 @@ interface IExerciseTemplateRepository {
     /**
      * Emits a filtered page of available templates and subsequent content or matching-total changes.
      * Follows the signed-in user and includes template changes, required-device links and active-device changes.
-     * Orders according to [filter], then template id ascending; signed-out users see shared templates.
-     * @param filter conditions combined with AND; required devices must be a subset of availableDeviceIds when set
-     * @param limit maximum number of templates per emission; must be positive
-     * @param offset number of matching templates to skip; must be non-negative
-     * @return pages with matching totals, including when the visible items are unchanged or empty
-     * @throws IllegalArgumentException immediately if limit is not positive or offset is negative
+     * Signed-out users see shared templates.
      */
     fun observeSearch(
         filter: ExerciseTemplateFilter = ExerciseTemplateFilter(),
-        limit: Int = 20,
-        offset: Int = 0,
+        pageRequest: PageRequest = PageRequest(),
     ): Flow<Page<ExerciseTemplate>>
 
     /**

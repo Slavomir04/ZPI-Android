@@ -1,27 +1,25 @@
 package com.example.zpi_android.domain.device
 
-/**
- * Filters devices using AND conditions
- * and specifies the result ordering.
- * Null filter values impose no restrictions.
- *
- * @property nameContains Name pattern. Use % as a wildcard
- * to match any prefix or suffix.
- * @property firmwareVersion Matches the entire firmware version exactly.
- * @property sortBy Field used to sort the results.
- * @property sortAscending True for ascending order,
- * false for descending order.
- */
-data class DeviceFilter(
-    val nameContains: String? = null,
-    val firmwareVersion: String? = null,
+import com.example.zpi_android.domain.common.FilterCondition
+import com.example.zpi_android.domain.common.FilterExpression
+import com.example.zpi_android.domain.common.FilterExpression.And
+import com.example.zpi_android.domain.common.SearchFilter
+import com.example.zpi_android.domain.common.Sortable
 
-    val sortBy: SortBy = SortBy.NAME,
-    val sortAscending: Boolean = true
-) {
-    enum class SortBy {
+data class DeviceFilter(
+    override val where: FilterExpression<Condition> = And(emptyList()),
+    override val sort: Sortable<Column> = Sortable(Column.NAME, ascending = true),
+) : SearchFilter<DeviceFilter.Condition, DeviceFilter.Column> {
+    sealed interface Condition : FilterCondition<Condition> {
+        override val definition: Condition get() = this
+    }
+
+    /** Matches a name using a LIKE pattern, with % and _ as wildcards. */
+    data class NameLike(val pattern: String) : Condition
+    data class FirmwareVersionIs(val version: String) : Condition
+
+    enum class Column {
         NAME,
         FIRMWARE_VERSION
     }
 }
-

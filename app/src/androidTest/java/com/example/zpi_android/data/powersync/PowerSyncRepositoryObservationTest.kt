@@ -10,18 +10,33 @@ import com.example.zpi_android.domain.auth.AuthState
 import com.example.zpi_android.domain.auth.AuthUser
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.auth.SignUpOutcome
+import com.example.zpi_android.domain.common.FilterExpression.And
+import com.example.zpi_android.domain.common.FilterExpression.Or
+import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
+import com.example.zpi_android.domain.common.Sortable
+import com.example.zpi_android.domain.common.not
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.device.DeviceFilter
+import com.example.zpi_android.domain.device.DeviceFilter.FirmwareVersionIs
 import com.example.zpi_android.domain.device.IDeviceRepository
 import com.example.zpi_android.domain.exercise.ChartSettings
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseData
 import com.example.zpi_android.domain.exercise.ExerciseFilter
+import com.example.zpi_android.domain.exercise.ExerciseFilter.CountedSets
+import com.example.zpi_android.domain.exercise.ExerciseFilter.CreatedAt
+import com.example.zpi_android.domain.exercise.ExerciseFilter.EndedAt
+import com.example.zpi_android.domain.exercise.ExerciseFilter.StartedAt
+import com.example.zpi_android.domain.exercise.ExerciseFilter.Status
+import com.example.zpi_android.domain.exercise.ExerciseFilter.TemplateIs
 import com.example.zpi_android.ui.history.ExerciseHistory
 import com.example.zpi_android.ui.history.ExerciseHistoryCounts
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
+import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter.RequiredDevicesAvailable
+import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter.SupportsAppVersion
 import com.example.zpi_android.domain.exercise.IExerciseDataRepository
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
@@ -29,7 +44,6 @@ import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.Stop
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
-import com.example.zpi_android.domain.common.Page
 import com.powersync.PowerSyncDatabase
 import com.powersync.db.getString
 import com.powersync.db.getLong
@@ -358,25 +372,27 @@ class PowerSyncRepositoryObservationTest {
         )
         listOf(created, finished, canceled, inProgress).forEach { exercises.upsert(it) }
 
-        assertEquals(listOf(canceled, finished, created), exercises.search(ExerciseFilter(nameContains = "%sQuAt%")).items)
-        assertEquals(listOf(canceled, created), exercises.search(ExerciseFilter(
-            statuses = setOf(Exercise.Status.CREATED, Exercise.Status.CANCELED),
-        )).items)
-        assertEquals(listOf(canceled, finished, created), exercises.search(ExerciseFilter(templateId = template.id)).items)
-        assertEquals(listOf(inProgress, canceled, finished), exercises.search(ExerciseFilter(createdFrom = finished.createdAt)).items)
-        assertEquals(listOf(finished, created), exercises.search(ExerciseFilter(createdBefore = canceled.createdAt)).items)
-        assertEquals(listOf(finished), exercises.search(ExerciseFilter(
-            nameContains = "%squat%",
-            statuses = setOf(Exercise.Status.FINISHED, Exercise.Status.IN_PROGRESS),
-            templateId = template.id,
-            createdFrom = finished.createdAt,
-            createdBefore = canceled.createdAt,
-        )).items)
-        assertTrue(exercises.search(ExerciseFilter(
-            createdFrom = timestamp,
-            createdBefore = timestamp,
-        )).items.isEmpty())
-        assertTrue(exercises.search(ExerciseFilter(templateId = "missing")).items.isEmpty())
+        val squat = ExerciseFilter(ExerciseFilter.NameLike("%sQuAt%"))
+        assertEquals(listOf(canceled, finished, created), exercises.search(squat).items)
+        val createdOrCanceled = ExerciseFilter(Or(Status(Exercise.Status.CREATED), Status(Exercise.Status.CANCELED)))
+        assertEquals(listOf(canceled, created), exercises.search(createdOrCanceled).items)
+        assertEquals(listOf(canceled, finished, created), exercises.search(ExerciseFilter(TemplateIs(template.id))).items)
+        assertEquals(
+            listOf(inProgress, canceled, finished),
+            exercises.search(ExerciseFilter(CreatedAt(from = finished.createdAt))).items,
+        )
+        assertEquals(listOf(finished, created), exercises.search(ExerciseFilter(CreatedAt(before = canceled.createdAt))).items)
+        val filter = ExerciseFilter(
+            where = And(
+                ExerciseFilter.NameLike("%squat%"),
+                Or(Status(Exercise.Status.FINISHED), Status(Exercise.Status.IN_PROGRESS)),
+                TemplateIs(template.id),
+                CreatedAt(from = finished.createdAt, before = canceled.createdAt),
+            ),
+        )
+        assertEquals(listOf(finished), exercises.search(filter).items)
+        assertTrue(exercises.search(ExerciseFilter(CreatedAt(from = timestamp, before = timestamp))).items.isEmpty())
+        assertTrue(exercises.search(ExerciseFilter(TemplateIs("missing"))).items.isEmpty())
     }
 
     @Test
@@ -432,23 +448,52 @@ class PowerSyncRepositoryObservationTest {
             startedAt = timestamp + 40.seconds, endedAt = timestamp + 50.seconds)
         listOf(first, second, open, last).forEach { exercises.upsert(it) }
 
-        assertEquals(listOf(last, second, first), exercises.search(ExerciseFilter(nameContains = "%alpha%")).items)
-        assertEquals(listOf(last, open, second), exercises.search(ExerciseFilter(startedFrom = second.startedAt)).items)
-        assertEquals(listOf(second, first), exercises.search(ExerciseFilter(startedBefore = open.startedAt)).items)
-        assertEquals(listOf(open, second), exercises.search(ExerciseFilter(
-            startedFrom = second.startedAt, startedBefore = last.startedAt,
-        )).items)
-        assertEquals(listOf(last, second), exercises.search(ExerciseFilter(endedFrom = second.endedAt)).items)
-        assertEquals(listOf(first), exercises.search(ExerciseFilter(endedBefore = second.endedAt)).items)
-        assertEquals(listOf(first), exercises.search(ExerciseFilter(endedFrom = first.endedAt, endedBefore = second.endedAt)).items)
-        assertTrue(exercises.search(ExerciseFilter(startedFrom = second.startedAt, startedBefore = second.startedAt)).items.isEmpty())
-        assertTrue(exercises.search(ExerciseFilter(endedFrom = second.endedAt, endedBefore = second.endedAt)).items.isEmpty())
-        assertEquals(listOf(second), exercises.search(ExerciseFilter(
-            nameContains = "%alpha%", templateId = template.id, statuses = setOf(Exercise.Status.FINISHED),
-            startedFrom = second.startedAt, startedBefore = last.startedAt,
-            endedFrom = second.endedAt, endedBefore = last.endedAt,
-        )).items)
-        assertEquals(Page(listOf(second), 1, 1, 2), exercises.search(ExerciseFilter(endedFrom = second.endedAt), limit = 1, offset = 1))
+        assertEquals(listOf(last, second, first), exercises.search(ExerciseFilter(ExerciseFilter.NameLike("%alpha%"))).items)
+        assertEquals(listOf(last, open, second), exercises.search(ExerciseFilter(StartedAt(from = second.startedAt))).items)
+        assertEquals(listOf(second, first), exercises.search(ExerciseFilter(StartedAt(before = open.startedAt))).items)
+        val startedInRange = ExerciseFilter(StartedAt(from = second.startedAt, before = last.startedAt))
+        assertEquals(listOf(open, second), exercises.search(startedInRange).items)
+        assertEquals(listOf(last, second), exercises.search(ExerciseFilter(EndedAt(from = second.endedAt))).items)
+        assertEquals(listOf(first), exercises.search(ExerciseFilter(EndedAt(before = second.endedAt))).items)
+        val endedInRange = ExerciseFilter(EndedAt(from = first.endedAt, before = second.endedAt))
+        assertEquals(listOf(first), exercises.search(endedInRange).items)
+        val emptyStartRange = ExerciseFilter(StartedAt(from = second.startedAt, before = second.startedAt))
+        val emptyEndRange = ExerciseFilter(EndedAt(from = second.endedAt, before = second.endedAt))
+        assertTrue(exercises.search(emptyStartRange).items.isEmpty())
+        assertTrue(exercises.search(emptyEndRange).items.isEmpty())
+        val combined = ExerciseFilter(
+            where = And(
+                ExerciseFilter.NameLike("%alpha%"),
+                Status(Exercise.Status.FINISHED),
+                TemplateIs(template.id),
+                StartedAt(from = second.startedAt, before = last.startedAt),
+                EndedAt(from = second.endedAt, before = last.endedAt),
+            ),
+        )
+        assertEquals(listOf(second), exercises.search(combined).items)
+        assertEquals(
+            Page(listOf(second), 1, 1, 2),
+            exercises.search(ExerciseFilter(EndedAt(from = second.endedAt)), PageRequest(limit = 1, offset = 1)),
+        )
+
+        val outsideEndRange = ExerciseFilter(
+            where = And(
+                !EndedAt(from = second.endedAt, before = last.endedAt),
+                Or(ExerciseFilter.NameLike("%alpha%"), ExerciseFilter.NameLike("Beta")),
+            ),
+        )
+        val request = PageRequest(limit = 2, offset = 1)
+        val expected = Page(listOf(open, first), 2, 1, 3)
+        assertEquals(expected, exercises.search(outsideEndRange, request))
+        assertEquals(expected, exercises.observeSearch(outsideEndRange, request).first())
+
+        val missingEnd = ExerciseFilter(EndedAt())
+        val missingEndPage = Page(listOf(open), 20, 0, 1)
+        assertEquals(missingEndPage, exercises.search(missingEnd))
+        assertEquals(missingEndPage, exercises.observeSearch(missingEnd).first())
+        assertEquals(listOf(last, second, first), exercises.search(ExerciseFilter(!EndedAt())).items)
+        assertTrue(exercises.search(ExerciseFilter(CreatedAt())).items.isEmpty())
+        assertTrue(exercises.search(ExerciseFilter(StartedAt())).items.isEmpty())
     }
 
     @Test
@@ -458,9 +503,13 @@ class PowerSyncRepositoryObservationTest {
         val initial = exercise("exercise", template).copy(name = "Snapshot",
             startedAt = timestamp + 1.seconds, endedAt = timestamp + 2.seconds)
         exercises.upsert(initial)
-        val filter = ExerciseFilter(nameContains = "%snapshot%",
-            startedFrom = timestamp + 10.seconds, startedBefore = timestamp + 20.seconds,
-            endedFrom = timestamp + 12.seconds, endedBefore = timestamp + 30.seconds)
+        val filter = ExerciseFilter(
+            where = And(
+                ExerciseFilter.NameLike("%snapshot%"),
+                StartedAt(from = timestamp + 10.seconds, before = timestamp + 20.seconds),
+                EndedAt(from = timestamp + 12.seconds, before = timestamp + 30.seconds),
+            ),
+        )
         val page = exercises.observeSearch(filter).produceIn(observerScope)
         assertEquals(Page(emptyList<Exercise>(), 20, 0, 0), page.next())
 
@@ -490,9 +539,9 @@ class PowerSyncRepositoryObservationTest {
         exercises.upsert(literal)
         exercises.upsert(other)
 
-        assertEquals(listOf(literal), exercises.search(ExerciseFilter(nameContains = "%\\%\\_\\\\%")).items)
-        assertEquals(exercises.getAll(), exercises.search(ExerciseFilter(nameContains = "%%")).items)
-        assertTrue(exercises.search(ExerciseFilter(nameContains = "%%' OR 1=1 --%")).items.isEmpty())
+        assertEquals(listOf(literal), exercises.search(ExerciseFilter(ExerciseFilter.NameLike("%\\%\\_\\\\%"))).items)
+        assertEquals(exercises.getAll(), exercises.search(ExerciseFilter(ExerciseFilter.NameLike("%%"))).items)
+        assertTrue(exercises.search(ExerciseFilter(ExerciseFilter.NameLike("%%' OR 1=1 --%"))).items.isEmpty())
     }
 
     @Test
@@ -503,11 +552,12 @@ class PowerSyncRepositoryObservationTest {
         names.forEachIndexed { index, name -> exercises.upsert(exercise("exercise-$index", template).copy(name = name)) }
 
         names.forEachIndexed { index, name ->
-            assertEquals(listOf("exercise-$index"), exercises.search(ExerciseFilter(nameContains = name)).items.map { it.id })
+            val page = exercises.search(ExerciseFilter(ExerciseFilter.NameLike(name)))
+            assertEquals(listOf("exercise-$index"), page.items.map { it.id })
         }
         assertEquals(listOf("exercise-0", "exercise-1", "exercise-2", "exercise-3"),
-            exercises.search(ExerciseFilter(nameContains = "% %")).items.map { it.id })
-        assertEquals(listOf("exercise-3"), exercises.search(ExerciseFilter(nameContains = "%SZTANGA%")).items.map { it.id })
+            exercises.search(ExerciseFilter(ExerciseFilter.NameLike("% %"))).items.map { it.id })
+        assertEquals(listOf("exercise-3"), exercises.search(ExerciseFilter(ExerciseFilter.NameLike("%SZTANGA%"))).items.map { it.id })
     }
 
     @Test
@@ -524,7 +574,7 @@ class PowerSyncRepositoryObservationTest {
         }.sortedBy { it.id }
 
         assertEquals(expected, exercises.search().items)
-        val firstPage = exercises.search(limit = 2)
+        val firstPage = exercises.search(pageRequest = PageRequest(limit = 2))
         assertEquals(expected.take(2), firstPage.items)
         assertEquals(3L, firstPage.totalItems)
         assertEquals(2, firstPage.itemCount)
@@ -534,8 +584,8 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(1L, firstPage.remainingPages)
         assertTrue(firstPage.hasNext)
         assertFalse(firstPage.hasPrevious)
-        assertEquals(listOf(expected[1]), exercises.search(limit = 1, offset = 1).items)
-        val lastPage = exercises.search(limit = 2, offset = 2)
+        assertEquals(listOf(expected[1]), exercises.search(pageRequest = PageRequest(limit = 1, offset = 1)).items)
+        val lastPage = exercises.search(pageRequest = PageRequest(limit = 2, offset = 2))
         assertEquals(listOf(expected[2]), lastPage.items)
         assertEquals(3L, lastPage.totalItems)
         assertEquals(2L, lastPage.pageNumber)
@@ -543,15 +593,15 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(0L, lastPage.remainingPages)
         assertFalse(lastPage.hasNext)
         assertTrue(lastPage.hasPrevious)
-        val beyondEnd = exercises.search(limit = 2, offset = 3)
+        val beyondEnd = exercises.search(pageRequest = PageRequest(limit = 2, offset = 3))
         assertTrue(beyondEnd.items.isEmpty())
         assertEquals(3L, beyondEnd.totalItems)
         assertEquals(2L, beyondEnd.totalPages)
         assertEquals(0L, beyondEnd.remainingItems)
-        assertTrue(exercises.search(offset = Int.MAX_VALUE).items.isEmpty())
+        assertTrue(exercises.search(pageRequest = PageRequest(offset = Int.MAX_VALUE)).items.isEmpty())
         exercises.upsert(expected[0].copy(status = Exercise.Status.CANCELED))
         val filteredPage = exercises.search(
-            ExerciseFilter(statuses = setOf(Exercise.Status.CREATED)), limit = 1, offset = 1,
+            ExerciseFilter(Status(Exercise.Status.CREATED)), PageRequest(limit = 1, offset = 1),
         )
         assertEquals(listOf(expected[2]), filteredPage.items)
         assertEquals(2L, filteredPage.totalItems)
@@ -568,7 +618,7 @@ class PowerSyncRepositoryObservationTest {
         exercises.upsert(first)
         exercises.upsert(second)
         val page = exercises.observeSearch(
-            ExerciseFilter(statuses = setOf(Exercise.Status.CREATED)), limit = 1, offset = 1,
+            ExerciseFilter(Status(Exercise.Status.CREATED)), PageRequest(limit = 1, offset = 1),
         ).produceIn(observerScope)
         assertEquals(Page(listOf(second), 1, 1, 2), page.next())
 
@@ -604,10 +654,11 @@ class PowerSyncRepositoryObservationTest {
         templates.upsert(secondTemplate)
         val second = exercise("second-exercise", secondTemplate)
         exercises.upsert(second)
-        val page = exercises.observeSearch(limit = 1).produceIn(observerScope)
+        val filter = ExerciseFilter(Or(TemplateIs(firstTemplate.id), TemplateIs(secondTemplate.id)))
+        val page = exercises.observeSearch(filter, PageRequest(limit = 1)).produceIn(observerScope)
         assertEquals(Page(listOf(second), 1, 0, 1), page.next())
-        assertEquals(listOf(second), exercises.search(limit = 1).items)
-        assertTrue(exercises.search(ExerciseFilter(templateId = firstTemplate.id)).items.isEmpty())
+        assertEquals(listOf(second), exercises.search(pageRequest = PageRequest(limit = 1)).items)
+        assertTrue(exercises.search(ExerciseFilter(TemplateIs(firstTemplate.id))).items.isEmpty())
 
         auth.setUser(null)
         assertEquals(Page(emptyList<Exercise>(), 1, 0, 0), page.next())
@@ -626,26 +677,20 @@ class PowerSyncRepositoryObservationTest {
     }
 
     @Test
-    fun shouldRejectInvalidSearchArgumentsEvenWhenSignedOut() {
-        auth.setUser(null)
+    fun shouldRejectInvalidSearchArguments() {
         listOf(0, -1).forEach { limit ->
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { exercises.search(limit = limit) } }
-            assertThrows(IllegalArgumentException::class.java) { exercises.observeSearch(limit = limit) }
+            assertThrows(IllegalArgumentException::class.java) { PageRequest(limit = limit) }
         }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { exercises.search(offset = -1) } }
-        assertThrows(IllegalArgumentException::class.java) { exercises.observeSearch(offset = -1) }
-        val invalidRanges = listOf(
-            ExerciseFilter(createdFrom = timestamp + 1.seconds, createdBefore = timestamp),
-            ExerciseFilter(startedFrom = timestamp + 1.seconds, startedBefore = timestamp),
-            ExerciseFilter(endedFrom = timestamp + 1.seconds, endedBefore = timestamp),
-            ExerciseFilter(minCountedSets = -1),
-            ExerciseFilter(maxCountedSets = -1),
-            ExerciseFilter(minCountedSets = 2, maxCountedSets = 1),
-        )
-        invalidRanges.forEach { filter ->
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { exercises.search(filter) } }
-            assertThrows(IllegalArgumentException::class.java) { exercises.observeSearch(filter) }
-        }
+        assertThrows(IllegalArgumentException::class.java) { PageRequest(offset = -1) }
+        val from = timestamp + 1.seconds
+        assertThrows(IllegalArgumentException::class.java) { CreatedAt(from, before = timestamp) }
+        assertThrows(IllegalArgumentException::class.java) { StartedAt(from, before = timestamp) }
+        assertThrows(IllegalArgumentException::class.java) { EndedAt(from, before = timestamp) }
+        assertThrows(IllegalArgumentException::class.java) { ExerciseTemplateFilter.CreatedAt(from, before = timestamp) }
+        assertThrows(IllegalArgumentException::class.java) { ExerciseTemplateFilter.UpdatedAt(from, before = timestamp) }
+        assertThrows(IllegalArgumentException::class.java) { CountedSets(min = -1) }
+        assertThrows(IllegalArgumentException::class.java) { CountedSets(max = -1) }
+        assertThrows(IllegalArgumentException::class.java) { CountedSets(min = 2, max = 1) }
     }
 
     @Test
@@ -654,9 +699,9 @@ class PowerSyncRepositoryObservationTest {
         templates.upsert(template)
         val first = exercise("a", template)
         exercises.upsert(first)
-        val filter = ExerciseFilter(statuses = setOf(Exercise.Status.CREATED))
-        val visible = exercises.observeSearch(filter, limit = 1).produceIn(observerScope)
-        val beyondEnd = exercises.observeSearch(filter, limit = 1, offset = 10).produceIn(observerScope)
+        val filter = ExerciseFilter(Status(Exercise.Status.CREATED))
+        val visible = exercises.observeSearch(filter, PageRequest(limit = 1)).produceIn(observerScope)
+        val beyondEnd = exercises.observeSearch(filter, PageRequest(limit = 1, offset = 10)).produceIn(observerScope)
         assertEquals(Page(listOf(first), 1, 0, 1), visible.next())
         assertEquals(Page(emptyList<Exercise>(), 1, 10, 1), beyondEnd.next())
 
@@ -1135,7 +1180,7 @@ class PowerSyncRepositoryObservationTest {
         listOf(third, second, first, deleted).forEach { insertDevice(it) }
         database.execute("UPDATE DEVICE SET deleted_at = ? WHERE id = ?", listOf(1L, deleted.id))
 
-        val firstPage = devices.search(limit = 2)
+        val firstPage = devices.search(pageRequest = PageRequest(limit = 2))
         assertEquals(listOf(first, second), firstPage.items)
         assertEquals(3L, firstPage.totalItems)
         assertEquals(2L, firstPage.totalPages)
@@ -1143,15 +1188,15 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(1L, firstPage.remainingPages)
         assertTrue(firstPage.hasNext)
         assertFalse(firstPage.hasPrevious)
-        assertEquals(Page(listOf(third), 2, 2, 3), devices.search(limit = 2, offset = 2))
-        assertEquals(Page(emptyList<Device>(), 2, 4, 3), devices.search(limit = 2, offset = 4))
+        assertEquals(Page(listOf(third), 2, 2, 3), devices.search(pageRequest = PageRequest(limit = 2, offset = 2)))
+        assertEquals(Page(emptyList<Device>(), 2, 4, 3), devices.search(pageRequest = PageRequest(limit = 2, offset = 4)))
         assertEquals(listOf(first, second, third), devices.search().items)
-        assertEquals(listOf(second, third), devices.search(DeviceFilter(nameContains = "%bEtA%")).items)
-        assertEquals(listOf(first, third), devices.search(DeviceFilter(firmwareVersion = "1.0")).items)
+        assertEquals(listOf(second, third), devices.search(DeviceFilter(DeviceFilter.NameLike("%bEtA%"))).items)
+        assertEquals(listOf(first, third), devices.search(DeviceFilter(FirmwareVersionIs("1.0"))).items)
         assertEquals(Page(listOf(third), 1, 0, 1), devices.search(
-            DeviceFilter(nameContains = "%beta%", firmwareVersion = "1.0"), limit = 1,
+            DeviceFilter(And(DeviceFilter.NameLike("%beta%"), FirmwareVersionIs("1.0"))), PageRequest(limit = 1),
         ))
-        assertEquals(Page(emptyList<Device>(), 20, 0, 0), devices.search(DeviceFilter(firmwareVersion = "1")))
+        assertEquals(Page(emptyList<Device>(), 20, 0, 0), devices.search(DeviceFilter(FirmwareVersionIs("1"))))
     }
 
     @Test
@@ -1161,19 +1206,19 @@ class PowerSyncRepositoryObservationTest {
         insertDevice(literal)
         insertDevice(other)
 
-        assertEquals(Page(listOf(literal), 20, 0, 1), devices.search(DeviceFilter(nameContains = "%\\%\\_\\\\%")))
-        assertEquals(devices.getAll(), devices.search(DeviceFilter(nameContains = "%%")).items)
-        assertEquals(0L, devices.search(DeviceFilter(nameContains = "%%' OR 1=1 --%")).totalItems)
-        assertEquals(0L, devices.search(DeviceFilter(firmwareVersion = "' OR 1=1 --")).totalItems)
+        assertEquals(Page(listOf(literal), 20, 0, 1), devices.search(DeviceFilter(DeviceFilter.NameLike("%\\%\\_\\\\%"))))
+        assertEquals(devices.getAll(), devices.search(DeviceFilter(DeviceFilter.NameLike("%%"))).items)
+        assertEquals(0L, devices.search(DeviceFilter(DeviceFilter.NameLike("%%' OR 1=1 --%"))).totalItems)
+        assertEquals(0L, devices.search(DeviceFilter(FirmwareVersionIs("' OR 1=1 --"))).totalItems)
     }
 
     @Test
     fun shouldObserveDevicePageAndTotalsWhenMatchesChangeOutsideThePage() = runBlocking {
         val first = Device("a", "Alpha sensor", "1.0")
         insertDevice(first)
-        val filter = DeviceFilter(nameContains = "%sensor%", firmwareVersion = "1.0")
-        val visible = devices.observeSearch(filter, limit = 1).produceIn(observerScope)
-        val beyondEnd = devices.observeSearch(filter, limit = 1, offset = 10).produceIn(observerScope)
+        val filter = DeviceFilter(And(DeviceFilter.NameLike("%sensor%"), FirmwareVersionIs("1.0")))
+        val visible = devices.observeSearch(filter, PageRequest(limit = 1)).produceIn(observerScope)
+        val beyondEnd = devices.observeSearch(filter, PageRequest(limit = 1, offset = 10)).produceIn(observerScope)
         assertEquals(Page(listOf(first), 1, 0, 1), visible.next())
         assertEquals(Page(emptyList<Device>(), 1, 10, 1), beyondEnd.next())
 
@@ -1196,13 +1241,47 @@ class PowerSyncRepositoryObservationTest {
     }
 
     @Test
-    fun shouldRejectInvalidDeviceSearchPagination() {
-        listOf(0, -1).forEach { limit ->
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { devices.search(limit = limit) } }
-            assertThrows(IllegalArgumentException::class.java) { devices.observeSearch(limit = limit) }
-        }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { devices.search(offset = -1) } }
-        assertThrows(IllegalArgumentException::class.java) { devices.observeSearch(offset = -1) }
+    fun shouldHandleEmptyAndNegatedFilterGroups() = runBlocking {
+        val device = Device("device", "Sensor", "1.0")
+        insertDevice(device)
+
+        val and = And<DeviceFilter.Condition>()
+        val or = Or<DeviceFilter.Condition>()
+        assertEquals(listOf(device), devices.search(DeviceFilter(and)).items)
+        assertEquals(0L, devices.search(DeviceFilter(or)).totalItems)
+        assertEquals(listOf(device), devices.search(DeviceFilter(!or)).items)
+        assertEquals(0L, devices.search(DeviceFilter(!and)).totalItems)
+    }
+
+    @Test
+    fun shouldSearchTemplatesByCreationAndUpdateDates() = runBlocking {
+        val first = template("first", "first").copy(updatedAt = timestamp + 3.seconds)
+        val second = template("second", "first").copy(
+            createdAt = timestamp + 2.seconds,
+            updatedAt = timestamp + 4.seconds,
+        )
+        templates.upsert(first)
+        templates.upsert(second)
+
+        val createdFrom = ExerciseTemplateFilter(ExerciseTemplateFilter.CreatedAt(from = second.createdAt))
+        val createdBefore = ExerciseTemplateFilter(ExerciseTemplateFilter.CreatedAt(before = second.createdAt))
+        val updatedFrom = ExerciseTemplateFilter(ExerciseTemplateFilter.UpdatedAt(from = second.updatedAt))
+        val updatedBefore = ExerciseTemplateFilter(ExerciseTemplateFilter.UpdatedAt(before = second.updatedAt))
+        assertEquals(listOf(second), templates.search(createdFrom).items)
+        assertEquals(listOf(first), templates.search(createdBefore).items)
+        assertEquals(listOf(second), templates.search(updatedFrom).items)
+        assertEquals(listOf(first), templates.search(updatedBefore).items)
+        assertTrue(templates.search(ExerciseTemplateFilter(ExerciseTemplateFilter.CreatedAt())).items.isEmpty())
+        assertTrue(templates.search(ExerciseTemplateFilter(ExerciseTemplateFilter.UpdatedAt())).items.isEmpty())
+
+        val updatedInRange = ExerciseTemplateFilter(
+            ExerciseTemplateFilter.UpdatedAt(from = first.updatedAt, before = second.updatedAt),
+        )
+        val page = templates.observeSearch(updatedInRange).produceIn(observerScope)
+        assertEquals(Page(listOf(first), 20, 0, 1), page.next())
+
+        templates.upsert(first.copy(updatedAt = second.updatedAt))
+        assertEquals(Page(emptyList<ExerciseTemplate>(), 20, 0, 0), page.next())
     }
 
     @Test
@@ -1231,27 +1310,31 @@ class PowerSyncRepositoryObservationTest {
         all.forEach { templates.upsert(it) }
 
         assertEquals(all, templates.search().items)
-        assertEquals(listOf(noDevices, onlyA, bench), templates.search(ExerciseTemplateFilter(minAppVersion = 2)).items)
-        assertEquals(listOf(noDevices, onlyA, both, tooNew, bench), templates.search(ExerciseTemplateFilter(
-            availableDeviceIds = setOf(a.id, b.id),
-        )).items)
-        assertEquals(listOf(noDevices, onlyA, tooNew), templates.search(ExerciseTemplateFilter(
-            availableDeviceIds = setOf(a.id),
-        )).items)
-        assertEquals(listOf(noDevices), templates.search(ExerciseTemplateFilter(availableDeviceIds = emptySet())).items)
-        assertEquals(listOf(noDevices), templates.search(ExerciseTemplateFilter(availableDeviceIds = setOf("unknown"))).items)
-
-        val combined = ExerciseTemplateFilter(
-            nameContains = "%sQuAt%", minAppVersion = 3, availableDeviceIds = setOf(a.id, b.id),
+        assertEquals(listOf(noDevices, onlyA, bench), templates.search(ExerciseTemplateFilter(SupportsAppVersion(2))).items)
+        assertEquals(
+            listOf(noDevices, onlyA, both, tooNew, bench),
+            templates.search(ExerciseTemplateFilter(RequiredDevicesAvailable(setOf(a.id, b.id)))).items,
         )
-        val firstPage = templates.search(combined, limit = 2)
+        assertEquals(
+            listOf(noDevices, onlyA, tooNew),
+            templates.search(ExerciseTemplateFilter(RequiredDevicesAvailable(setOf(a.id)))).items,
+        )
+        assertEquals(listOf(noDevices), templates.search(ExerciseTemplateFilter(RequiredDevicesAvailable(emptySet()))).items)
+        assertEquals(listOf(noDevices), templates.search(ExerciseTemplateFilter(RequiredDevicesAvailable(setOf("unknown")))).items)
+
+        val compatible = And(SupportsAppVersion(3), RequiredDevicesAvailable(setOf(a.id, b.id)))
+        val combined = ExerciseTemplateFilter(
+            where = And(ExerciseTemplateFilter.NameLike("%sQuAt%"), compatible),
+        )
+        val firstPage = templates.search(combined, PageRequest(limit = 2))
         assertEquals(Page(listOf(noDevices, onlyA), 2, 0, 3), firstPage)
         assertEquals(2L, firstPage.totalPages)
         assertEquals(1L, firstPage.remainingItems)
         assertEquals(1L, firstPage.remainingPages)
-        assertEquals(Page(listOf(both), 2, 2, 3), templates.search(combined, limit = 2, offset = 2))
-        assertEquals(Page(emptyList<ExerciseTemplate>(), 2, 4, 3), templates.search(combined, limit = 2, offset = 4))
-        assertEquals(0L, templates.search(combined.copy(nameContains = "%missing%")).totalItems)
+        assertEquals(Page(listOf(both), 2, 2, 3), templates.search(combined, PageRequest(limit = 2, offset = 2)))
+        assertEquals(Page(emptyList<ExerciseTemplate>(), 2, 4, 3), templates.search(combined, PageRequest(limit = 2, offset = 4)))
+        val missing = ExerciseTemplateFilter(And(ExerciseTemplateFilter.NameLike("%missing%"), compatible))
+        assertEquals(0L, templates.search(missing).totalItems)
     }
 
     @Test
@@ -1263,12 +1346,13 @@ class PowerSyncRepositoryObservationTest {
         templates.upsert(literal)
         templates.upsert(other)
 
-        assertEquals(Page(listOf(literal), 20, 0, 1), templates.search(ExerciseTemplateFilter(nameContains = "%\\%\\_\\\\%")))
-        assertEquals(templates.getAvailable(), templates.search(ExerciseTemplateFilter(nameContains = "%%")).items)
-        assertEquals(0L, templates.search(ExerciseTemplateFilter(nameContains = "%%' OR 1=1 --%")).totalItems)
-        assertEquals(Page(listOf(other), 20, 0, 1), templates.search(ExerciseTemplateFilter(
-            availableDeviceIds = setOf("device') OR 1=1 --"),
-        )))
+        val literalName = ExerciseTemplateFilter(ExerciseTemplateFilter.NameLike("%\\%\\_\\\\%"))
+        val anyName = ExerciseTemplateFilter(ExerciseTemplateFilter.NameLike("%%"))
+        assertEquals(Page(listOf(literal), 20, 0, 1), templates.search(literalName))
+        assertEquals(templates.getAvailable(), templates.search(anyName).items)
+        assertEquals(0L, templates.search(ExerciseTemplateFilter(ExerciseTemplateFilter.NameLike("%%' OR 1=1 --%"))).totalItems)
+        val deviceFilter = ExerciseTemplateFilter(RequiredDevicesAvailable(setOf("device') OR 1=1 --")))
+        assertEquals(Page(listOf(other), 20, 0, 1), templates.search(deviceFilter))
     }
 
     @Test
@@ -1284,9 +1368,10 @@ class PowerSyncRepositoryObservationTest {
         )
         templates.upsert(first)
         templates.upsert(second)
-        val filter = ExerciseTemplateFilter(nameContains = "%squat%", minAppVersion = 2, availableDeviceIds = setOf(a.id))
-        val visible = templates.observeSearch(filter, limit = 1).produceIn(observerScope)
-        val beyondEnd = templates.observeSearch(filter, limit = 1, offset = 10).produceIn(observerScope)
+        val compatible = And(ExerciseTemplateFilter.NameLike("%squat%"), SupportsAppVersion(2))
+        val filter = ExerciseTemplateFilter(And(compatible, RequiredDevicesAvailable(setOf(a.id))))
+        val visible = templates.observeSearch(filter, PageRequest(limit = 1)).produceIn(observerScope)
+        val beyondEnd = templates.observeSearch(filter, PageRequest(limit = 1, offset = 10)).produceIn(observerScope)
         assertEquals(Page(listOf(first), 1, 0, 1), visible.next())
         assertEquals(Page(emptyList<ExerciseTemplate>(), 1, 10, 1), beyondEnd.next())
 
@@ -1310,8 +1395,8 @@ class PowerSyncRepositoryObservationTest {
         val renamed = a.copy(name = "Renamed sensor")
         database.execute("UPDATE DEVICE SET name = ? WHERE id = ?", listOf(renamed.name, a.id))
         assertEquals(Page(listOf(first.copy(requiredDevices = listOf(renamed))), 1, 0, 2), visible.next())
-        val noDevices = templates.observeSearch(filter.copy(availableDeviceIds = emptySet()), limit = 1)
-            .produceIn(observerScope)
+        val noDevicesFilter = ExerciseTemplateFilter(And(compatible, RequiredDevicesAvailable(emptySet())))
+        val noDevices = templates.observeSearch(noDevicesFilter, PageRequest(limit = 1)).produceIn(observerScope)
         assertEquals(Page(emptyList<ExerciseTemplate>(), 1, 0, 0), noDevices.next())
         database.execute("UPDATE DEVICE SET deleted_at = ? WHERE id = ?", listOf(1L, a.id))
         val withoutDevices = first.copy(requiredDevices = emptyList())
@@ -1331,8 +1416,8 @@ class PowerSyncRepositoryObservationTest {
         listOf(shared, deleted).forEach { insertSharedTemplate(it) }
         database.execute("UPDATE EXERCISE_TEMPLATE SET deleted_at = ? WHERE id = ?", listOf(1L, deleted.id))
         auth.setUser("first")
-        val filter = ExerciseTemplateFilter(minAppVersion = 2, availableDeviceIds = emptySet())
-        val visible = templates.observeSearch(filter, limit = 1).produceIn(observerScope)
+        val filter = ExerciseTemplateFilter(And(SupportsAppVersion(2), RequiredDevicesAvailable(emptySet())))
+        val visible = templates.observeSearch(filter, PageRequest(limit = 1)).produceIn(observerScope)
         assertEquals(Page(listOf(first), 1, 0, 2), visible.next())
         assertEquals(listOf(first, shared), templates.search(filter).items)
 
@@ -1372,9 +1457,10 @@ class PowerSyncRepositoryObservationTest {
             "%" to listOf("alpha", "beta"),
         )
         for ((pattern, ids) in cases) {
-            assertEquals(pattern, ids, exercises.search(ExerciseFilter(nameContains = pattern)).items.map { it.id })
-            assertEquals(pattern, ids, templates.search(ExerciseTemplateFilter(nameContains = pattern)).items.map { it.id })
-            assertEquals(pattern, ids, devices.search(DeviceFilter(nameContains = pattern.replace("squat", "sensor").replace("squ_t", "sens_r"))).items.map { it.id })
+            assertEquals(pattern, ids, exercises.search(ExerciseFilter(ExerciseFilter.NameLike(pattern))).items.map { it.id })
+            assertEquals(pattern, ids, templates.search(ExerciseTemplateFilter(ExerciseTemplateFilter.NameLike(pattern))).items.map { it.id })
+            val devicePattern = pattern.replace("squat", "sensor").replace("squ_t", "sens_r")
+            assertEquals(pattern, ids, devices.search(DeviceFilter(DeviceFilter.NameLike(devicePattern))).items.map { it.id })
         }
     }
 
@@ -1401,29 +1487,29 @@ class PowerSyncRepositoryObservationTest {
         )
         listOf(c, a, b).forEach { exercises.upsert(it) }
         val orders = mapOf(
-            ExerciseFilter.SortBy.NAME to (listOf(b, a, c) to listOf(a, c, b)),
-            ExerciseFilter.SortBy.STATUS to (listOf(a, b, c) to listOf(c, b, a)),
-            ExerciseFilter.SortBy.TEMPLATE_ID to (listOf(b, c, a) to listOf(a, b, c)),
-            ExerciseFilter.SortBy.CREATED_AT to (listOf(a, c, b) to listOf(b, a, c)),
-            ExerciseFilter.SortBy.UPDATED_AT to (listOf(b, c, a) to listOf(a, c, b)),
-            ExerciseFilter.SortBy.STARTED_AT to (listOf(a, c, b) to listOf(b, a, c)),
-            ExerciseFilter.SortBy.ENDED_AT to (listOf(b, c, a) to listOf(a, c, b)),
-            ExerciseFilter.SortBy.COUNTED_SETS to (listOf(b, c, a) to listOf(a, c, b)),
+            ExerciseFilter.Column.NAME to (listOf(b, a, c) to listOf(a, c, b)),
+            ExerciseFilter.Column.STATUS to (listOf(a, b, c) to listOf(c, b, a)),
+            ExerciseFilter.Column.TEMPLATE_ID to (listOf(b, c, a) to listOf(a, b, c)),
+            ExerciseFilter.Column.CREATED_AT to (listOf(a, c, b) to listOf(b, a, c)),
+            ExerciseFilter.Column.UPDATED_AT to (listOf(b, c, a) to listOf(a, c, b)),
+            ExerciseFilter.Column.STARTED_AT to (listOf(a, c, b) to listOf(b, a, c)),
+            ExerciseFilter.Column.ENDED_AT to (listOf(b, c, a) to listOf(a, c, b)),
+            ExerciseFilter.Column.COUNTED_SETS to (listOf(b, c, a) to listOf(a, c, b)),
         )
         for ((sortBy, directions) in orders) {
             for (ascending in listOf(true, false)) {
-                val filter = ExerciseFilter(sortBy = sortBy, sortAscending = ascending)
+                val filter = ExerciseFilter(sort = Sortable(sortBy, ascending = ascending))
                 val expected = if (ascending) directions.first else directions.second
                 assertEquals("$sortBy ascending=$ascending", expected, exercises.search(filter).items)
                 assertEquals(expected, exercises.observeSearch(filter).first().items)
                 expected.forEachIndexed { offset, item ->
-                    assertEquals(Page(listOf(item), 1, offset, 3), exercises.search(filter, 1, offset))
+                    assertEquals(Page(listOf(item), 1, offset, 3), exercises.search(filter, PageRequest(1, offset)))
                 }
-                assertEquals(Page(emptyList<Exercise>(), 1, 5, 3), exercises.search(filter, 1, 5))
+                assertEquals(Page(emptyList<Exercise>(), 1, 5, 3), exercises.search(filter, PageRequest(1, 5)))
             }
         }
-        val sorted = exercises.observeSearch(ExerciseFilter(sortBy = ExerciseFilter.SortBy.NAME), limit = 1)
-            .produceIn(observerScope)
+        val byName = ExerciseFilter(sort = Sortable(ExerciseFilter.Column.NAME, ascending = false))
+        val sorted = exercises.observeSearch(byName, PageRequest(limit = 1)).produceIn(observerScope)
         assertEquals(listOf(a), sorted.next().items)
         exercises.upsert(b.copy(name = "Zulu"))
         assertEquals(listOf(b.copy(name = "Zulu")), sorted.next().items)
@@ -1436,22 +1522,22 @@ class PowerSyncRepositoryObservationTest {
         val c = Device("c", "Bravo", "1.0")
         listOf(c, a, b).forEach { insertDevice(it) }
         val orders = mapOf(
-            DeviceFilter.SortBy.NAME to (listOf(b, a, c) to listOf(a, c, b)),
-            DeviceFilter.SortBy.FIRMWARE_VERSION to (listOf(b, c, a) to listOf(a, b, c)),
+            DeviceFilter.Column.NAME to (listOf(b, a, c) to listOf(a, c, b)),
+            DeviceFilter.Column.FIRMWARE_VERSION to (listOf(b, c, a) to listOf(a, b, c)),
         )
         for ((sortBy, directions) in orders) {
             for (ascending in listOf(true, false)) {
-                val filter = DeviceFilter(sortBy = sortBy, sortAscending = ascending)
+                val filter = DeviceFilter(sort = Sortable(sortBy, ascending = ascending))
                 val expected = if (ascending) directions.first else directions.second
                 assertEquals(expected, devices.search(filter).items)
                 assertEquals(expected, devices.observeSearch(filter).first().items)
                 expected.forEachIndexed { offset, item ->
-                    assertEquals(Page(listOf(item), 1, offset, 3), devices.search(filter, 1, offset))
+                    assertEquals(Page(listOf(item), 1, offset, 3), devices.search(filter, PageRequest(1, offset)))
                 }
             }
         }
-        val sorted = devices.observeSearch(DeviceFilter(sortBy = DeviceFilter.SortBy.FIRMWARE_VERSION), limit = 1)
-            .produceIn(observerScope)
+        val byFirmwareVersion = DeviceFilter(sort = Sortable(DeviceFilter.Column.FIRMWARE_VERSION, ascending = true))
+        val sorted = devices.observeSearch(byFirmwareVersion, PageRequest(limit = 1)).produceIn(observerScope)
         assertEquals(listOf(b), sorted.next().items)
         database.execute("UPDATE DEVICE SET firmware_version = ? WHERE id = ?", listOf("3.0", b.id))
         assertEquals(listOf(c), sorted.next().items)
@@ -1476,24 +1562,24 @@ class PowerSyncRepositoryObservationTest {
         listOf(c, a, b).forEach { templates.upsert(it) }
         assertEquals(listOf(b, c, a), templates.search().items)
         val orders = mapOf(
-            ExerciseTemplateFilter.SortBy.NAME to (listOf(b, a, c) to listOf(a, c, b)),
-            ExerciseTemplateFilter.SortBy.CREATED_AT to (listOf(a, c, b) to listOf(b, a, c)),
-            ExerciseTemplateFilter.SortBy.UPDATED_AT to (listOf(b, c, a) to listOf(a, c, b)),
+            ExerciseTemplateFilter.Column.NAME to (listOf(b, a, c) to listOf(a, c, b)),
+            ExerciseTemplateFilter.Column.CREATED_AT to (listOf(a, c, b) to listOf(b, a, c)),
+            ExerciseTemplateFilter.Column.UPDATED_AT to (listOf(b, c, a) to listOf(a, c, b)),
         )
         for ((sortBy, directions) in orders) {
             for (ascending in listOf(true, false)) {
-                val filter = ExerciseTemplateFilter(sortBy = sortBy, sortAscending = ascending)
+                val filter = ExerciseTemplateFilter(sort = Sortable(sortBy, ascending = ascending))
                 val expected = if (ascending) directions.first else directions.second
                 assertEquals(expected, templates.search(filter).items)
                 assertEquals(expected, templates.observeSearch(filter).first().items)
                 expected.forEachIndexed { offset, item ->
-                    assertEquals(Page(listOf(item), 1, offset, 3), templates.search(filter, 1, offset))
+                    assertEquals(Page(listOf(item), 1, offset, 3), templates.search(filter, PageRequest(1, offset)))
                 }
-                assertEquals(Page(emptyList<ExerciseTemplate>(), 1, 5, 3), templates.search(filter, 1, 5))
+                assertEquals(Page(emptyList<ExerciseTemplate>(), 1, 5, 3), templates.search(filter, PageRequest(1, 5)))
             }
         }
-        val sorted = templates.observeSearch(ExerciseTemplateFilter(sortBy = ExerciseTemplateFilter.SortBy.NAME), limit = 1)
-            .produceIn(observerScope)
+        val byName = ExerciseTemplateFilter(sort = Sortable(ExerciseTemplateFilter.Column.NAME, ascending = true))
+        val sorted = templates.observeSearch(byName, PageRequest(limit = 1)).produceIn(observerScope)
         assertEquals(listOf(b), sorted.next().items)
         templates.upsert(b.copy(name = "Zulu"))
         assertEquals(listOf(a), sorted.next().items)
@@ -1560,7 +1646,7 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(withSets, exercises.getById("exercise"))
         assertEquals(listOf(withSets), exercises.getAll())
         assertEquals(listOf(withSets), exercises.get(listOf("exercise")))
-        assertEquals(listOf(withSets), exercises.search(ExerciseFilter(minCountedSets = 3, maxCountedSets = 3)).items)
+        assertEquals(listOf(withSets), exercises.search(ExerciseFilter(CountedSets(min = 3, max = 3))).items)
         assertEquals(3L, database.getOptional("SELECT counted_sets FROM EXERCISE WHERE id = ?", listOf("exercise")) {
             it.getLong("counted_sets")
         })
@@ -1597,34 +1683,38 @@ class PowerSyncRepositoryObservationTest {
         }
         val cases = listOf(
             ExerciseFilter() to saved,
-            ExerciseFilter(minCountedSets = 0) to saved,
-            ExerciseFilter(maxCountedSets = Int.MAX_VALUE) to saved,
-            ExerciseFilter(minCountedSets = 0, maxCountedSets = 0) to saved.take(2),
-            ExerciseFilter(minCountedSets = 2) to saved.drop(3),
-            ExerciseFilter(maxCountedSets = 1) to saved.take(3),
-            ExerciseFilter(minCountedSets = 1, maxCountedSets = 2) to saved.subList(2, 5),
-            ExerciseFilter(minCountedSets = 2, maxCountedSets = 2) to saved.subList(3, 5),
-            ExerciseFilter(minCountedSets = 4) to emptyList(),
+            ExerciseFilter(CountedSets(min = 0)) to saved,
+            ExerciseFilter(CountedSets(max = Int.MAX_VALUE)) to saved,
+            ExerciseFilter(CountedSets(min = 0, max = 0)) to saved.take(2),
+            ExerciseFilter(CountedSets(min = 2)) to saved.drop(3),
+            ExerciseFilter(CountedSets(max = 1)) to saved.take(3),
+            ExerciseFilter(CountedSets(min = 1, max = 2)) to saved.subList(2, 5),
+            ExerciseFilter(CountedSets(min = 2, max = 2)) to saved.subList(3, 5),
+            ExerciseFilter(CountedSets(min = 4)) to emptyList(),
         )
         for ((range, expected) in cases) {
             for (ascending in listOf(true, false)) {
-                val filter = range.copy(sortBy = ExerciseFilter.SortBy.COUNTED_SETS, sortAscending = ascending)
+                val filter = range.copy(sort = Sortable(ExerciseFilter.Column.COUNTED_SETS, ascending))
                 val ordered = if (ascending) expected else expected.sortedByDescending { it.countedSets }
                 assertEquals(ordered, exercises.search(filter).items)
                 assertEquals(ordered, exercises.observeSearch(filter).first().items)
                 for (offset in listOf(0, 2, 4, 8)) {
                     val page = Page(ordered.drop(offset).take(2), 2, offset, ordered.size.toLong())
-                    assertEquals(page, exercises.search(filter, limit = 2, offset = offset))
+                    assertEquals(page, exercises.search(filter, PageRequest(limit = 2, offset = offset)))
                 }
             }
         }
-        val combined = ExerciseFilter(
-            nameContains = "%Alpha%", statuses = setOf(Exercise.Status.FINISHED), templateId = template.id,
-            startedFrom = timestamp, startedBefore = timestamp + 1.seconds,
-            minCountedSets = 1, maxCountedSets = 2,
+        fun matching(status: Exercise.Status) = ExerciseFilter(
+            where = And(
+                ExerciseFilter.NameLike("%Alpha%"),
+                Status(status),
+                TemplateIs(template.id),
+                StartedAt(from = timestamp, before = timestamp + 1.seconds),
+                CountedSets(min = 1, max = 2),
+            ),
         )
-        assertEquals(listOf(saved[2], saved[3]), exercises.search(combined).items)
-        assertEquals(0L, exercises.search(combined.copy(statuses = setOf(Exercise.Status.CREATED))).totalItems)
+        assertEquals(listOf(saved[2], saved[3]), exercises.search(matching(Exercise.Status.FINISHED)).items)
+        assertEquals(0L, exercises.search(matching(Exercise.Status.CREATED)).totalItems)
     }
 
     @Test
@@ -1634,9 +1724,12 @@ class PowerSyncRepositoryObservationTest {
         for ((id, count) in listOf("a" to 2, "b" to 1, "c" to 0)) {
             exercises.upsert(exercise(id, template).copy(result = result(template, sets = count), countedSets = count))
         }
-        val filter = ExerciseFilter(minCountedSets = 1, maxCountedSets = 3, sortBy = ExerciseFilter.SortBy.COUNTED_SETS)
-        val visible = exercises.observeSearch(filter, limit = 1, offset = 1).produceIn(observerScope)
-        val beyondEnd = exercises.observeSearch(filter, limit = 1, offset = 10).produceIn(observerScope)
+        val filter = ExerciseFilter(
+            where = CountedSets(min = 1, max = 3),
+            sort = Sortable(ExerciseFilter.Column.COUNTED_SETS, ascending = false),
+        )
+        val visible = exercises.observeSearch(filter, PageRequest(limit = 1, offset = 1)).produceIn(observerScope)
+        val beyondEnd = exercises.observeSearch(filter, PageRequest(limit = 1, offset = 10)).produceIn(observerScope)
         suspend fun expect(id: String?, count: Int, total: Long) {
             val page = visible.next()
             assertEquals(listOfNotNull(id), page.items.map { it.id })
@@ -1662,17 +1755,6 @@ class PowerSyncRepositoryObservationTest {
         exercises.updateResult("c", result(template, sets = 0))
         expect(null, 0, 0)
         assertEquals(Page(emptyList<Exercise>(), 1, 10, 0), beyondEnd.next())
-    }
-
-    @Test
-    fun shouldRejectInvalidTemplateSearchPagination() {
-        auth.setUser(null)
-        listOf(0, -1).forEach { limit ->
-            assertThrows(IllegalArgumentException::class.java) { runBlocking { templates.search(limit = limit) } }
-            assertThrows(IllegalArgumentException::class.java) { templates.observeSearch(limit = limit) }
-        }
-        assertThrows(IllegalArgumentException::class.java) { runBlocking { templates.search(offset = -1) } }
-        assertThrows(IllegalArgumentException::class.java) { templates.observeSearch(offset = -1) }
     }
 
     private suspend fun <T> ReceiveChannel<T>.next(): T = withTimeout(10_000) { receive() }

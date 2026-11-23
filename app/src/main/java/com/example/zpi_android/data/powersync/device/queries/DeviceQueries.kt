@@ -3,9 +3,11 @@ package com.example.zpi_android.data.powersync.device.queries
 import com.example.zpi_android.data.powersync.device.toDomain
 import com.example.zpi_android.data.powersync.entity.DeviceEntity
 import com.example.zpi_android.data.powersync.entity.DeviceEntity.Companion.toDeviceEntity
+import com.example.zpi_android.data.powersync.toSql
+import com.example.zpi_android.domain.common.Page
+import com.example.zpi_android.domain.common.PageRequest
 import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.device.DeviceFilter
-import com.example.zpi_android.domain.common.Page
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
 import com.powersync.db.getLong
@@ -33,39 +35,29 @@ internal object DeviceQueries {
         mapper = ::toDevice,
     ).map { it.firstOrNull() }
 
-    suspend fun search(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Page<Device> {
-        val query = searchQuery(filter, limit, offset)
-        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(limit, offset)
+    suspend fun search(queries: Queries, filter: DeviceFilter, pageRequest: PageRequest): Page<Device> {
+        val query = searchQuery(filter, pageRequest)
+        return queries.getAll(query.sql, query.parameters, mapper = ::toSearchRow).toPage(pageRequest)
     }
 
-    fun observeSearch(queries: Queries, filter: DeviceFilter, limit: Int, offset: Int): Flow<Page<Device>> {
-        val query = searchQuery(filter, limit, offset)
-        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(limit, offset) }
+    fun observeSearch(queries: Queries, filter: DeviceFilter, pageRequest: PageRequest): Flow<Page<Device>> {
+        val query = searchQuery(filter, pageRequest)
+        return queries.watch(query.sql, query.parameters, mapper = ::toSearchRow).map { it.toPage(pageRequest) }
     }
 
-    private fun searchQuery(filter: DeviceFilter, limit: Int, offset: Int): SearchQuery {
-        val conditions = mutableListOf("deleted_at IS NULL")
+    private fun searchQuery(filter: DeviceFilter, pageRequest: PageRequest): SearchQuery {
         val parameters = mutableListOf<Any?>()
-        filter.nameContains?.let { name ->
-            conditions += "name LIKE ? ESCAPE '\\'"
-            parameters += name
+        val where = filter.where.toSql { condition -> conditionSql(condition, parameters) }
+        val sortColumn = when (filter.sort.column) {
+            DeviceFilter.Column.NAME -> "name"
+            DeviceFilter.Column.FIRMWARE_VERSION -> "firmware_version"
         }
-        filter.firmwareVersion?.let { firmwareVersion ->
-            conditions += "firmware_version = ?"
-            parameters += firmwareVersion
-        }
-        parameters += limit
-        parameters += offset
-        val sortColumn = when (filter.sortBy) {
-            DeviceFilter.SortBy.NAME -> "name"
-            DeviceFilter.SortBy.FIRMWARE_VERSION -> "firmware_version"
-        }
-        val direction = if (filter.sortAscending) "ASC" else "DESC"
+        val direction = if (filter.sort.ascending) "ASC" else "DESC"
         return SearchQuery(
             sql = """
                 WITH matching_devices AS (
                     SELECT * FROM ${DeviceEntity.tableName}
-                    WHERE ${conditions.joinToString(" AND ")}
+                    WHERE deleted_at IS NULL AND $where
                 ), page_devices AS (
                     SELECT * FROM matching_devices ORDER BY $sortColumn $direction, id LIMIT ? OFFSET ?
                 )
@@ -74,9 +66,21 @@ internal object DeviceQueries {
                 LEFT JOIN page_devices ON 1 = 1
                 ORDER BY page_devices.$sortColumn $direction, page_devices.id
             """.trimIndent(),
-            parameters = parameters,
+            parameters = parameters + listOf(pageRequest.limit, pageRequest.offset),
         )
     }
+
+    private fun conditionSql(condition: DeviceFilter.Condition, parameters: MutableList<Any?>): String =
+        when (condition) {
+            is DeviceFilter.NameLike -> {
+                parameters += condition.pattern
+                "name LIKE ? ESCAPE '\\'"
+            }
+            is DeviceFilter.FirmwareVersionIs -> {
+                parameters += condition.version
+                "firmware_version = ?"
+            }
+        }
 
     private data class SearchQuery(val sql: String, val parameters: List<Any?>)
 
@@ -87,10 +91,10 @@ internal object DeviceQueries {
         totalItems = cursor.getLong("total_items"),
     )
 
-    private fun List<SearchRow>.toPage(limit: Int, offset: Int): Page<Device> = Page(
+    private fun List<SearchRow>.toPage(pageRequest: PageRequest): Page<Device> = Page(
         items = mapNotNull { it.device },
-        limit = limit,
-        offset = offset,
+        limit = pageRequest.limit,
+        offset = pageRequest.offset,
         totalItems = first().totalItems,
     )
 
