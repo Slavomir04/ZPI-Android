@@ -1,4 +1,6 @@
 -- Both confirmed users are included so this fixture can be loaded independently.
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
+
 INSERT INTO auth.users (
     instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -47,18 +49,19 @@ VALUES (
 );
 
 INSERT INTO app."EXERCISE" (
-    id, template_id, name_snapshot, started_at, ended_at, status, created_at, updated_at
+    id, user_id, template_id, name_snapshot, started_at, ended_at, status, created_at, updated_at
 )
 VALUES (
     '00000000-0000-0000-0000-000000000102',
+    '00000000-0000-0000-0000-000000000001',
     '00000000-0000-0000-0000-000000000101',
-    'User one private exercise', 1700000000000, 1700000001000, 'COMPLETED',
+    'User one private exercise', 1700000000000, 1700000001000, 'FINISHED',
     1700000000000, 1700000001000
 );
 
-INSERT INTO app."DATA" (id, exercise_id, imu_samples, chart_settings, created_at, updated_at)
+INSERT INTO app."DATA" (id, exercise_id, charts, chart_settings, created_at, updated_at)
 VALUES (
     '00000000-0000-0000-0000-000000000103',
     '00000000-0000-0000-0000-000000000102',
-    '[]', NULL, 1700000000000, 1700000001000
+    '{}', NULL, 1700000000000, 1700000001000
 );

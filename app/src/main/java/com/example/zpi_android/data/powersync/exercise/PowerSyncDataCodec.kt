@@ -18,9 +18,9 @@ internal class PowerSyncDataCodec {
 
     fun chartsToJson(value: ExerciseCharts): String = json.encodeToString(value)
 
-    /** Rows saved before charts replaced raw samples hold a JSON array; they are read as no charts. */
-    fun jsonToCharts(value: String): ExerciseCharts {
-        val element = json.parseToJsonElement(value)
+    /** Older cached rows may have no charts column value or a JSON array of raw samples. */
+    fun jsonToCharts(value: String?): ExerciseCharts {
+        val element = value?.let(json::parseToJsonElement)
         return if (element is JsonObject) json.decodeFromJsonElement<ExerciseCharts>(element) else ExerciseCharts()
     }
 

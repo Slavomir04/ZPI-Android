@@ -31,6 +31,18 @@ sealed class AuthException(
         cause: Throwable? = null
     ) : AuthException("Network unavailable", cause)
 
+    class EmailNotConfirmed(
+        cause: Throwable? = null
+    ) : AuthException("Email address is not confirmed", cause)
+
+    class RateLimitExceeded(
+        cause: Throwable? = null
+    ) : AuthException("Too many requests", cause)
+
+    class ServiceUnavailable(
+        cause: Throwable? = null
+    ) : AuthException("Authentication service unavailable", cause)
+
     class NotAuthenticated : AuthException(
         "User is not authenticated"
     )

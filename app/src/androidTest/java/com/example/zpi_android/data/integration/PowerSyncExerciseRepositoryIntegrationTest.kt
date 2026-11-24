@@ -12,6 +12,7 @@ import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.Movement
 import com.example.zpi_android.domain.exercise.SetCharts
+import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.Stop
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
@@ -42,10 +43,11 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val user = writer.signUp()
         val template = template(user.id)
         writer.templates.upsert(template)
-        val expectedData = sampleData()
-        val expected = exercise(template).copy(data = expectedData)
+        val expected = exercise(template)
+        val expectedData = sampleData(requireNotNull(expected.id))
 
         writer.exercises.upsert(expected)
+        writer.exerciseData.upsert(expectedData)
         writer.awaitSync()
 
         eventually {
@@ -53,7 +55,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
             assertEquals(user.id, row.getValue("user_id").jsonPrimitive.content)
             assertEquals(expected.name, row.getValue("name_snapshot").jsonPrimitive.content)
             val data = admin.rows("DATA", mapOf("exercise_id" to "eq.${expected.id}")).single()
-            assertEquals(Json.encodeToJsonElement(expectedData.charts), data["imu_samples"])
+            assertEquals(Json.encodeToJsonElement(expectedData.charts), data["charts"])
             assertEquals(Json.encodeToJsonElement(expectedData.chartSettings), data["chart_settings"])
         }
 
@@ -63,6 +65,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         eventually {
             assertEquals(expected, reader.exercises.getById(requireNotNull(expected.id)))
             assertEquals(listOf(expected), reader.exercises.getAll())
+            assertEquals(expectedData, reader.exerciseData.getByExerciseId(requireNotNull(expected.id)))
         }
     }
 
@@ -94,40 +97,50 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val secondTemplate = template(user.id).copy(name = "Updated template")
         writer.templates.upsert(firstTemplate)
         writer.templates.upsert(secondTemplate)
-        val initialData = sampleData()
-        val initial = exercise(firstTemplate).copy(data = initialData)
+        val initial = exercise(firstTemplate)
+        val initialData = sampleData(requireNotNull(initial.id))
         writer.exercises.upsert(initial)
+        writer.exerciseData.upsert(initialData)
         writer.awaitSync()
         val initialDataId = admin.rows("DATA", mapOf("exercise_id" to "eq.${initial.id}"))
             .single().getValue("id")
+        val secondSet = SetCharts(
+            setNumber = 2,
+            velocity = ChartData(listOf(0, 400, 700), listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.45f, 0f)))),
+        )
+        val updatedData = initialData.copy(
+            charts = initialData.charts.withSet(secondSet),
+            chartSettings = ChartSettings("Time [s]", "Acceleration [m/s²]"),
+            updatedAt = initialData.updatedAt + 1.seconds,
+        )
         val updated = initial.copy(
             name = "Updated exercise",
             description = "Updated description",
-            exerciseTemplate = secondTemplate,
+            templateId = secondTemplate.id,
             status = Exercise.Status.IN_PROGRESS,
             updatedAt = initial.updatedAt + 1.seconds,
-            data = initialData.copy(
-                charts = initialData.charts.withSet(SetCharts(2, acceleration = initialData.charts.sets.single().acceleration)),
-                chartSettings = ChartSettings("Time [s]", "Acceleration [m/s²]"),
-                updatedAt = initialData.updatedAt + 1.seconds,
-            ),
         )
 
         writer.exercises.upsert(updated)
+        writer.exerciseData.upsert(updatedData)
         writer.awaitSync()
         eventually {
             val rows = admin.rows("EXERCISE", mapOf("id" to "eq.${initial.id}"))
             assertEquals(1, rows.size)
             assertEquals(secondTemplate.id, rows.single().getValue("template_id").jsonPrimitive.content)
             assertEquals("IN_PROGRESS", rows.single().getValue("status").jsonPrimitive.content)
-            assertEquals(initialDataId, admin.rows("DATA", mapOf("exercise_id" to "eq.${initial.id}"))
-                .single().getValue("id"))
+            val data = admin.rows("DATA", mapOf("exercise_id" to "eq.${initial.id}")).single()
+            assertEquals(initialDataId, data.getValue("id"))
+            assertEquals(Json.encodeToJsonElement(updatedData.charts), data["charts"])
         }
 
         val reader = newClient()
         reader.auth.signIn(requireNotNull(user.email), PASSWORD)
         reader.awaitSync()
-        eventually { assertEquals(updated, reader.exercises.getById(requireNotNull(updated.id))) }
+        eventually {
+            assertEquals(updated, reader.exercises.getById(requireNotNull(updated.id)))
+            assertEquals(updatedData, reader.exerciseData.getByExerciseId(requireNotNull(updated.id)))
+        }
     }
 
     @Test
@@ -136,13 +149,16 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val user = writer.signUp()
         val template = template(user.id)
         writer.templates.upsert(template)
-        val saved = exercise(template).copy(data = sampleData())
+        val saved = exercise(template)
+        val savedData = sampleData(requireNotNull(saved.id))
         writer.exercises.upsert(saved)
+        writer.exerciseData.upsert(savedData)
         writer.awaitSync()
         val dataBefore = admin.rows("DATA", mapOf("exercise_id" to "eq.${saved.id}")).single()
         val result = ExerciseResult(
             template = TemplateSnapshot(template.id, template.name, TrackingSettingsStep(), emptyList()),
             startedAtEpochMs = saved.createdAt.toEpochMilliseconds(),
+            sets = List(2) { index -> SetRecord(index + 1, startedAtEpochMs = 0, durationMs = 1_000) },
         )
 
         writer.exercises.updateResult(requireNotNull(saved.id), result)
@@ -151,11 +167,22 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         eventually {
             val reloaded = requireNotNull(writer.exercises.getById(requireNotNull(saved.id)))
             assertEquals(result, reloaded.result)
+            assertEquals(2, reloaded.countedSets)
             assertEquals(saved.name, reloaded.name)
-            assertEquals(saved.data, reloaded.data)
+            assertEquals(savedData, writer.exerciseData.getByExerciseId(requireNotNull(saved.id)))
             assertEquals(dataBefore, admin.rows("DATA", mapOf("exercise_id" to "eq.${saved.id}")).single())
             val row = admin.rows("EXERCISE", mapOf("id" to "eq.${saved.id}")).single()
             assertEquals(Json.encodeToJsonElement(result), row["result"])
+            assertEquals(2L, row.getValue("counted_sets").jsonPrimitive.long)
+        }
+        writer.exercises.updateResult(requireNotNull(saved.id), null)
+        writer.awaitSync()
+        eventually {
+            val cleared = requireNotNull(writer.exercises.getById(requireNotNull(saved.id)))
+            assertNull(cleared.result)
+            assertEquals(0, cleared.countedSets)
+            assertEquals(0L, admin.rows("EXERCISE", mapOf("id" to "eq.${saved.id}"))
+                .single().getValue("counted_sets").jsonPrimitive.long)
         }
     }
 
@@ -176,14 +203,16 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
     }
 
     @Test
-    fun shouldKeepEmptyDataAndRemoveItWhenChangedToNull() = runBlocking<Unit> {
+    fun shouldKeepEmptyDataAndDeleteItExplicitly() = runBlocking<Unit> {
         val writer = newClient()
         val user = writer.signUp()
         val template = template(user.id)
         writer.templates.upsert(template)
         val timestamp = now()
-        val withEmptyData = exercise(template).copy(data = ExerciseData(createdAt = timestamp))
+        val withEmptyData = exercise(template)
+        val emptyData = ExerciseData(id = uniqueId(), exerciseId = requireNotNull(withEmptyData.id), createdAt = timestamp)
         writer.exercises.upsert(withEmptyData)
+        writer.exerciseData.upsert(emptyData)
         writer.awaitSync()
 
         val reader = newClient()
@@ -191,27 +220,33 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         reader.awaitSync()
         eventually {
             assertEquals(withEmptyData, reader.exercises.getById(requireNotNull(withEmptyData.id)))
+            assertEquals(emptyData, reader.exerciseData.getByExerciseId(requireNotNull(withEmptyData.id)))
             val row = admin.rows("DATA", mapOf("exercise_id" to "eq.${withEmptyData.id}")).single()
-            assertEquals(Json.encodeToJsonElement(ExerciseCharts()), row["imu_samples"])
+            assertEquals(Json.encodeToJsonElement(ExerciseCharts()), row["charts"])
             assertEquals(JsonNull, row["chart_settings"])
         }
 
-        val withoutData = withEmptyData.copy(data = null, updatedAt = withEmptyData.updatedAt + 1.seconds)
-        writer.exercises.upsert(withoutData)
+        val withoutData = withEmptyData.copy(updatedAt = withEmptyData.updatedAt + 1.seconds)
+        writer.exerciseData.delete(writer.exercises.upsert(withoutData))
         writer.awaitSync()
         eventually {
             assertEquals(withoutData, reader.exercises.getById(requireNotNull(withoutData.id)))
+            assertNull(reader.exerciseData.getByExerciseId(requireNotNull(withoutData.id)))
             assertTrue(admin.rows("DATA", mapOf("exercise_id" to "eq.${withoutData.id}")).isEmpty())
         }
     }
 
     @Test
-    fun shouldPersistEveryExerciseStatusAndSetEndTimeWhenFinished() = runBlocking<Unit> {
+    fun shouldPersistEveryExerciseStatusAndExplicitEndTime() = runBlocking<Unit> {
         val writer = newClient()
         val user = writer.signUp()
         val template = template(user.id)
         writer.templates.upsert(template)
-        val exercises = Exercise.Status.entries.map { status -> exercise(template).copy(status = status) }
+        val exercises = Exercise.Status.entries.map { status ->
+            val exercise = exercise(template)
+            exercise.copy(status = status,
+                endedAt = if (status == Exercise.Status.FINISHED) exercise.startedAt + 1.seconds else null)
+        }
         exercises.forEach { writer.exercises.upsert(it) }
         writer.awaitSync()
 
@@ -224,7 +259,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
                 val row = admin.rows("EXERCISE", mapOf("id" to "eq.${expected.id}")).single()
                 assertEquals(expected.status.name, row.getValue("status").jsonPrimitive.content)
                 if (expected.status == Exercise.Status.FINISHED) {
-                    assertTrue(row.getValue("ended_at").jsonPrimitive.long >= expected.createdAt.toEpochMilliseconds())
+                    assertEquals(requireNotNull(expected.endedAt).toEpochMilliseconds(), row.getValue("ended_at").jsonPrimitive.long)
                 } else {
                     assertEquals(JsonNull, row["ended_at"])
                 }
@@ -239,12 +274,12 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val template = template(user.id)
         writer.templates.upsert(template)
         val timestamp = now()
-        val older = exercise(template).copy(createdAt = timestamp - 2.seconds, updatedAt = timestamp - 2.seconds)
-        val newer = exercise(template).copy(createdAt = timestamp - 1.seconds, updatedAt = timestamp - 1.seconds)
+        val older = exercise(template).copy(startedAt = timestamp - 2.seconds, createdAt = timestamp - 2.seconds, updatedAt = timestamp - 2.seconds)
+        val newer = exercise(template).copy(startedAt = timestamp - 1.seconds, createdAt = timestamp - 1.seconds, updatedAt = timestamp - 1.seconds)
         writer.exercises.upsert(older)
         writer.exercises.upsert(newer)
         writer.awaitSync()
-        val finished = older.copy(status = Exercise.Status.FINISHED, updatedAt = timestamp)
+        val finished = older.copy(status = Exercise.Status.FINISHED, endedAt = timestamp, updatedAt = timestamp)
 
         writer.exercises.upsert(finished)
         writer.awaitSync()
@@ -256,7 +291,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
             assertEquals(listOf(newer, finished), reader.exercises.getAll())
             val row = admin.rows("EXERCISE", mapOf("id" to "eq.${older.id}")).single()
             assertEquals(older.createdAt.toEpochMilliseconds(), row.getValue("started_at").jsonPrimitive.long)
-            assertTrue(row.getValue("ended_at").jsonPrimitive.long >= older.createdAt.toEpochMilliseconds())
+            assertEquals(timestamp.toEpochMilliseconds(), row.getValue("ended_at").jsonPrimitive.long)
         }
     }
 
@@ -266,20 +301,25 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val user = writer.signUp()
         val template = template(user.id)
         writer.templates.upsert(template)
-        val exercise = exercise(template).copy(data = sampleData())
+        val exercise = exercise(template)
         val id = requireNotNull(exercise.id)
         writer.exercises.upsert(exercise)
+        writer.exerciseData.upsert(sampleData(id))
         writer.awaitSync()
         val reader = newClient()
         reader.auth.signIn(requireNotNull(user.email), PASSWORD)
         reader.awaitSync()
-        eventually { assertNotNull(reader.exercises.getById(id)) }
+        eventually {
+            assertNotNull(reader.exercises.getById(id))
+            assertNotNull(reader.exerciseData.getByExerciseId(id))
+        }
 
         writer.exercises.deleteById(id)
         writer.awaitSync()
 
         eventually {
             assertNull(reader.exercises.getById(id))
+            assertNull(reader.exerciseData.getByExerciseId(id))
             assertTrue(reader.exercises.getAll().isEmpty())
             assertTrue(admin.rows("EXERCISE", mapOf("id" to "eq.$id")).isEmpty())
             assertTrue(admin.rows("DATA", mapOf("exercise_id" to "eq.$id")).isEmpty())
@@ -294,8 +334,9 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val user = owner.signUp()
         val template = template(user.id)
         owner.templates.upsert(template)
-        val exercise = exercise(template).copy(data = sampleData())
+        val exercise = exercise(template)
         owner.exercises.upsert(exercise)
+        owner.exerciseData.upsert(sampleData(requireNotNull(exercise.id)))
         owner.awaitSync()
         val synchronizationMarkerId = uniqueId()
         admin.insert("DEVICE", buildJsonObject {
@@ -310,6 +351,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         eventually { assertNotNull(other.devices.getById(synchronizationMarkerId)) }
 
         assertNull(other.exercises.getById(requireNotNull(exercise.id)))
+        assertNull(other.exerciseData.getByExerciseId(requireNotNull(exercise.id)))
         assertTrue(other.exercises.getAll().isEmpty())
         assertNull(other.templates.getById(template.id))
         expectFailure<IllegalArgumentException> { other.exercises.upsert(exercise.copy(id = uniqueId())) }
@@ -341,22 +383,21 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val user = client.signUp()
         val template = template(user.id)
         client.templates.upsert(template)
-        val savedData = sampleData()
-        val saved = exercise(template).copy(data = savedData)
+        val saved = exercise(template)
+        val savedData = sampleData(requireNotNull(saved.id))
         client.exercises.upsert(saved)
+        client.exerciseData.upsert(savedData)
         client.awaitSync()
 
         expectFailure<IllegalArgumentException> {
             client.exercises.upsert(saved.copy(name = "Invalid", updatedAt = saved.createdAt - 1.seconds))
         }
         expectFailure<IllegalArgumentException> {
-            client.exercises.upsert(saved.copy(
-                name = "Invalid data",
-                data = savedData.copy(updatedAt = savedData.createdAt - 1.seconds),
-            ))
+            client.exerciseData.upsert(savedData.copy(updatedAt = savedData.createdAt - 1.seconds))
         }
 
         assertEquals(saved, client.exercises.getById(requireNotNull(saved.id)))
+        assertEquals(savedData, client.exerciseData.getByExerciseId(requireNotNull(saved.id)))
         client.awaitSync()
         assertEquals(saved.name, admin.rows("EXERCISE", mapOf("id" to "eq.${saved.id}"))
             .single().getValue("name_snapshot").jsonPrimitive.content)
@@ -387,8 +428,9 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         val user = client.signUp()
         val template = template(user.id)
         client.templates.upsert(template)
-        val exercise = exercise(template).copy(data = sampleData())
+        val exercise = exercise(template)
         client.exercises.upsert(exercise)
+        client.exerciseData.upsert(sampleData(requireNotNull(exercise.id)))
         client.awaitSync()
 
         admin.update("EXERCISE_TEMPLATE", template.id, buildJsonObject {
@@ -397,6 +439,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
 
         eventually {
             assertNull(client.exercises.getById(requireNotNull(exercise.id)))
+            assertNull(client.exerciseData.getByExerciseId(requireNotNull(exercise.id)))
             assertTrue(client.exercises.getAll().isEmpty())
         }
         expectFailure<IllegalArgumentException> { client.exercises.upsert(exercise.copy(name = "Changed")) }
@@ -429,23 +472,32 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
     private fun exercise(template: ExerciseTemplate): Exercise = Exercise(
         id = uniqueId(),
         name = "Integration exercise",
-        exerciseTemplate = template,
+        templateId = template.id,
         status = Exercise.Status.CREATED,
         createdAt = now(),
     )
 
-    private fun sampleData(): ExerciseData = ExerciseData(
-        charts = ExerciseCharts(sets = listOf(SetCharts(
-            setNumber = 1,
-            velocity = ChartData(listOf(0, 400, 900), listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.62f, 0f)))),
-            acceleration = ChartData(
-                timesMs = listOf(0, 300, 900),
-                series = listOf(
-                    ChartValues(ChartKeys.LEFT, listOf(0f, 2.5f, 0.1f)),
-                    ChartValues(ChartKeys.RIGHT, listOf(0f, 2.25f, 0.2f)),
+    private fun sampleData(exerciseId: String): ExerciseData = ExerciseData(
+        id = uniqueId(),
+        exerciseId = exerciseId,
+        charts = ExerciseCharts(
+            sets = listOf(
+                SetCharts(
+                    setNumber = 1,
+                    velocity = ChartData(
+                        timesMs = listOf(0, 400, 900),
+                        series = listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.62f, 0f))),
+                    ),
+                    acceleration = ChartData(
+                        timesMs = listOf(0, 300, 900),
+                        series = listOf(
+                            ChartValues(ChartKeys.LEFT, listOf(0f, 2.5f, 0.1f)),
+                            ChartValues(ChartKeys.RIGHT, listOf(0f, 2.25f, 0.2f)),
+                        ),
+                    ),
                 ),
             ),
-        ))),
+        ),
         chartSettings = ChartSettings("Time", "Acceleration"),
         createdAt = now(),
     )
