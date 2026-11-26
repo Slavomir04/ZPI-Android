@@ -1,6 +1,7 @@
 package com.example.zpi_android.domain.exercise.session
 
 import com.example.zpi_android.data.ImuData
+import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.modules.motion.IMotionModule
 import com.example.zpi_android.domain.module.modules.motion.MotionState
@@ -15,7 +16,6 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -24,10 +24,12 @@ import java.util.UUID
 import kotlin.time.Clock
 
 /**
- * Deadlift training with one measuring module: registers a phase detector and a motion module in
- * [IModuleService], combines their states into repetitions, pauses on the floor and barbell velocity,
- * and calibrates the motion module again while the barbell rests, which levels it and zeroes its velocity.
- * Raw [sensorData] shows whether the module still sends data; after a break both modules start again.
+ * Deadlift training with one or two measuring modules: registers a phase detector and a motion module for every
+ * measuring module in [IModuleService], combines their states into repetitions, pauses on the floor and barbell
+ * velocity, and calibrates every motion module again while the barbell rests, which levels it and zeroes its velocity.
+ * Repetitions follow the phase detector of one module and switch to the other one when it stops sending data.
+ * With sides assigned for a set, two modules also give experimental symmetry of every pull.
+ * Raw [sensorData] shows whether each module still sends data; after a break its modules start again.
  * Create one per training and call [close] when it ends.
  */
 class DeadLiftSession(
@@ -39,46 +41,83 @@ class DeadLiftSession(
     private val finishDelayMs: Long = PHASE_DECISION_DELAY_MS,
     private val watchdogPeriodMs: Long = WATCHDOG_PERIOD_MS,
 ) {
+    private class Channel(
+        val deviceId: String,
+        val phaseModuleId: String,
+        val motionModuleId: String,
+        val phaseDetector: IPhaseDetectorModule,
+        val motion: IMotionModule,
+        var lastDataAtMs: Long,
+    ) {
+        var lastPhase: PhaseDetectorState? = null
+        var lastMotion = MotionState()
+        var dataMissing = false
+        var calibrationPending = false
+        var calibratedAtMs: Long? = null
+        var phaseCalibrated = false
+    }
+
     private val sessionId = UUID.randomUUID().toString()
-    val phaseModuleId = "$MODULE_ID_PREFIX/$sessionId/phase"
-    val motionModuleId = "$MODULE_ID_PREFIX/$sessionId/motion"
     private val mutex = Mutex()
-    private var phaseDetector: IPhaseDetectorModule? = null
-    private var motionModule: IMotionModule? = null
+    private var channels: List<Channel> = emptyList()
+    private var phaseSource: Channel? = null
     private var collector: Job? = null
     private var tracker: DeadLiftSetTracker? = null
-    private var lastPhase = MovementPhase.UNKNOWN
-    private var lastMotion = MotionState()
-    private var lastDataAtMs: Long? = null
-    private var dataMissing = false
-    private var calibrationPending = false
-    private var calibratedAtMs: Long? = null
 
     private val _state = MutableStateFlow(DeadLiftSessionState())
     val state: StateFlow<DeadLiftSessionState> = _state.asStateFlow()
 
+    fun phaseModuleIdOf(deviceId: String): String = "$MODULE_ID_PREFIX/$sessionId/$deviceId/phase"
+
+    fun motionModuleIdOf(deviceId: String): String = "$MODULE_ID_PREFIX/$sessionId/$deviceId/motion"
+
+    /** Starts analysing data of the module [deviceId] in [scope]. */
+    suspend fun open(deviceId: String, scope: CoroutineScope) = open(listOf(deviceId), scope)
+
     /**
-     * Starts analysing data of the module [deviceId] in [scope].
+     * Starts analysing data of one or two modules in [scope]; repetitions follow the first one while it sends data.
+     * @throws IllegalArgumentException without one or two different modules
      * @throws IllegalStateException if the session is already open
      */
-    suspend fun open(deviceId: String, scope: CoroutineScope) {
+    suspend fun open(deviceIds: List<String>, scope: CoroutineScope) {
+        require(deviceIds.size in 1..DeadLiftSetTracker.MAX_DEVICES && deviceIds.distinct().size == deviceIds.size) {
+            "One or two different modules required"
+        }
         check(collector == null) { "Session is already open" }
-        val detector = createPhaseDetector()
-        val motion = createMotionModule()
-        val phases = modules.registerModule({ detector }, setOf(deviceId), phaseModuleId, PhaseDetectorState::class)
-        val motions = try {
-            modules.registerModule({ motion }, setOf(deviceId), motionModuleId, MotionState::class)
+        val registered = mutableListOf<String>()
+        val opened = try {
+            deviceIds.map { deviceId ->
+                val channel = Channel(
+                    deviceId = deviceId,
+                    phaseModuleId = phaseModuleIdOf(deviceId),
+                    motionModuleId = motionModuleIdOf(deviceId),
+                    phaseDetector = createPhaseDetector(),
+                    motion = createMotionModule(),
+                    lastDataAtMs = clock(),
+                )
+                val phases = modules.registerModule(
+                    { channel.phaseDetector }, setOf(deviceId), channel.phaseModuleId, PhaseDetectorState::class,
+                ).also { registered += channel.phaseModuleId }
+                val motions = modules.registerModule(
+                    { channel.motion }, setOf(deviceId), channel.motionModuleId, MotionState::class,
+                ).also { registered += channel.motionModuleId }
+                Triple(channel, phases, motions)
+            }
         } catch (error: Exception) {
-            modules.deregisterModule(phaseModuleId)
+            registered.forEach { modules.deregisterModule(it) }
             throw error
         }
-        phaseDetector = detector
-        motionModule = motion
-        lastDataAtMs = clock()
+        channels = opened.map { it.first }
+        phaseSource = channels.first()
+        val byDevice = channels.associateBy { it.deviceId }
         collector = scope.launch {
-            launch { phases.filterNotNull().collect { mutex.withLock { onPhase(it) } } }
-            launch { motions.filterNotNull().collect { mutex.withLock { onMotion(it, clock()) } } }
-            launch { sensorData.filter { it.deviceId == deviceId }.collect { mutex.withLock { onData(clock()) } } }
+            for ((channel, phases, motions) in opened) {
+                launch { phases.filterNotNull().collect { mutex.withLock { onPhase(channel, it) } } }
+                launch { motions.filterNotNull().collect { mutex.withLock { onMotion(channel, it, clock()) } } }
+            }
+            launch {
+                sensorData.collect { data -> byDevice[data.deviceId]?.let { mutex.withLock { onData(it, clock()) } } }
+            }
             launch {
                 while (true) {
                     delay(watchdogPeriodMs)
@@ -89,21 +128,27 @@ class DeadLiftSession(
     }
 
     /**
-     * Calibrates both modules with the barbell resting on the floor and starts a new set.
-     * @return false when the modules have no data to calibrate on yet
+     * Calibrates the modules with the barbell resting on the floor and starts a new set. A module that cannot be
+     * calibrated yet is calibrated on its next data and measured only from its next still stop.
+     * @param sides sides of the two modules, for symmetry; null to measure without it
+     * @return false when no module has data to calibrate on yet
      * @throws IllegalStateException if the session is not open
+     * @throws IllegalArgumentException if [sides] do not name the modules of the session
      */
-    suspend fun startSet(): Boolean = mutex.withLock {
-        val detector = checkNotNull(phaseDetector) { "Session is not open" }
-        val motion = checkNotNull(motionModule) { "Session is not open" }
-        try {
-            modules.modifyModule(motionModuleId, MotionState::class) { motion.calibrate() }
-            modules.modifyModule(phaseModuleId, PhaseDetectorState::class) { detector.calibrate() }
-        } catch (error: IllegalStateException) {
-            return@withLock false
+    suspend fun startSet(sides: SideAssignment? = null): Boolean = mutex.withLock {
+        check(channels.isNotEmpty()) { "Session is not open" }
+        require(sides == null || setOf(sides.leftDeviceId, sides.rightDeviceId) == channels.map { it.deviceId }.toSet()) {
+            "Sides must name the modules of the session"
         }
-        calibratedAtMs = clock()
-        tracker = DeadLiftSetTracker(clock())
+        val calibrated = channels.filter { calibrate(it, phaseDetectorToo = true) }
+        if (calibrated.isEmpty()) return@withLock false
+        val tracker = DeadLiftSetTracker(clock(), channels.map { it.deviceId }, sides)
+        for (channel in channels - calibrated.toSet()) {
+            channel.calibrationPending = true
+            tracker.beginUnmeasured(tracker.startedAtMs, channel.deviceId)
+        }
+        this.tracker = tracker
+        if (calibrated.none { it === phaseSource }) switchPhaseSource(calibrated.first())
         publish()
         true
     }
@@ -122,13 +167,14 @@ class DeadLiftSession(
         }
     }
 
-    /** Marks the data as missing when the module has sent nothing for [DeadLiftSetTracker.DATA_GAP_MS]. */
+    /** Marks the data of a module as missing when it has sent nothing for [DeadLiftSetTracker.DATA_GAP_MS]. */
     internal suspend fun checkData() = mutex.withLock {
-        val last = lastDataAtMs ?: return@withLock
-        if (!dataMissing && clock() - last > DeadLiftSetTracker.DATA_GAP_MS) {
-            dataMissing = true
-            publish()
-        }
+        val nowMs = clock()
+        val silent = channels.filter { !it.dataMissing && nowMs - it.lastDataAtMs > DeadLiftSetTracker.DATA_GAP_MS }
+        if (silent.isEmpty()) return@withLock
+        silent.forEach { it.dataMissing = true }
+        followSendingModule()
+        publish()
     }
 
     /** Stops analysis and removes the modules from [IModuleService]. */
@@ -136,43 +182,39 @@ class DeadLiftSession(
         collector?.cancelAndJoin()
         collector = null
         mutex.withLock {
-            if (phaseDetector != null) modules.deregisterModule(phaseModuleId)
-            if (motionModule != null) modules.deregisterModule(motionModuleId)
-            phaseDetector = null
-            motionModule = null
+            for (channel in channels) {
+                modules.deregisterModule(channel.phaseModuleId)
+                modules.deregisterModule(channel.motionModuleId)
+            }
+            channels = emptyList()
+            phaseSource = null
             tracker = null
             _state.value = DeadLiftSessionState()
         }
     }
 
-    private fun onPhase(state: PhaseDetectorState) {
-        lastPhase = state.phase
-        tracker?.onPhase(state.phase, state.timestamp)
+    private fun onPhase(channel: Channel, state: PhaseDetectorState) {
+        channel.lastPhase = state
+        if (channel === phaseSource) tracker?.onPhase(state.phase, state.timestamp)
         publish()
     }
 
-    private suspend fun onData(receivedAtMs: Long) {
-        val previousAtMs = lastDataAtMs ?: receivedAtMs
-        lastDataAtMs = receivedAtMs
-        if (dataMissing || receivedAtMs - previousAtMs > DeadLiftSetTracker.DATA_GAP_MS) {
-            dataMissing = false
-            restartModulesAfterDataGap(previousAtMs)
+    private suspend fun onData(channel: Channel, receivedAtMs: Long) {
+        val previousAtMs = channel.lastDataAtMs
+        channel.lastDataAtMs = receivedAtMs
+        if (channel.dataMissing || receivedAtMs - previousAtMs > DeadLiftSetTracker.DATA_GAP_MS) {
+            channel.dataMissing = false
+            restartModulesAfterDataGap(channel, previousAtMs)
+            followSendingModule()
             publish()
         }
-        if (calibrationPending) {
-            val motion = checkNotNull(motionModule)
-            try {
-                modules.modifyModule(motionModuleId, MotionState::class) { motion.calibrate() }
-                calibrationPending = false
-                calibratedAtMs = receivedAtMs
-            } catch (error: IllegalStateException) {
-                return
-            }
+        if (channel.calibrationPending && calibrate(channel, phaseDetectorToo = !channel.phaseCalibrated)) {
+            channel.calibrationPending = false
         }
     }
 
-    private suspend fun onMotion(state: MotionState, receivedAtMs: Long) {
-        lastMotion = state
+    private suspend fun onMotion(channel: Channel, state: MotionState, receivedAtMs: Long) {
+        channel.lastMotion = state
         val tracker = tracker
         if (tracker != null) {
             tracker.onMotion(
@@ -183,18 +225,31 @@ class DeadLiftSession(
                     accelerationY = state.accY,
                     accelerationZ = state.accZ,
                 ),
+                channel.deviceId,
             )
-            if (tracker.takeRestCalibration()) {
-                val motion = checkNotNull(motionModule)
+            if (tracker.takeRestCalibration(channel.deviceId)) {
                 try {
-                    modules.modifyModule(motionModuleId, MotionState::class) { motion.calibrate() }
+                    modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.calibrate() }
                 } catch (error: IllegalStateException) {
-                    modules.modifyModule(motionModuleId, MotionState::class) { motion.zeroVelocityUpdate() }
+                    modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.zeroVelocityUpdate() }
                 }
-                calibratedAtMs = receivedAtMs
+                channel.calibratedAtMs = receivedAtMs
             }
         }
         publish()
+    }
+
+    /** @return false when the module has no data to calibrate on yet */
+    private suspend fun calibrate(channel: Channel, phaseDetectorToo: Boolean): Boolean = try {
+        modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.calibrate() }
+        channel.calibratedAtMs = clock()
+        if (phaseDetectorToo) {
+            modules.modifyModule(channel.phaseModuleId, PhaseDetectorState::class) { channel.phaseDetector.calibrate() }
+            channel.phaseCalibrated = true
+        }
+        true
+    } catch (error: IllegalStateException) {
+        false
     }
 
     /**
@@ -202,37 +257,58 @@ class DeadLiftSession(
      * restart its clock starts from zero, so both are reset. The motion module is calibrated on the first data
      * again, but movements are measured only after it is levelled at the next still stop.
      */
-    private suspend fun restartModulesAfterDataGap(lastDataAtMs: Long) {
-        modules.resetModule(phaseModuleId)
-        modules.resetModule(motionModuleId)
-        lastMotion = MotionState()
-        calibrationPending = true
-        calibratedAtMs = null
-        tracker?.beginUnmeasured(lastDataAtMs)
+    private suspend fun restartModulesAfterDataGap(channel: Channel, lastDataAtMs: Long) {
+        modules.resetModule(channel.phaseModuleId)
+        modules.resetModule(channel.motionModuleId)
+        channel.lastMotion = MotionState()
+        channel.calibrationPending = true
+        channel.calibratedAtMs = null
+        tracker?.beginUnmeasured(lastDataAtMs, channel.deviceId)
+    }
+
+    /** Repetitions follow the current phase detector while its module sends data, otherwise another module's one. */
+    private fun followSendingModule() {
+        if (phaseSource?.dataMissing == false) return
+        channels.firstOrNull { !it.dataMissing }?.let { switchPhaseSource(it) }
+    }
+
+    private fun switchPhaseSource(channel: Channel) {
+        if (channel === phaseSource) return
+        phaseSource = channel
+        channel.lastPhase?.let { tracker?.onPhase(it.phase, it.timestamp) }
     }
 
     private fun publish() {
         val set = tracker?.snapshot()
+        val sending = channels.filter { !it.dataMissing }
+        val nowMs = clock()
+        val trusted = sending.filter { it.isLiveVelocityTrusted(nowMs) }
+        val velocitySources = trusted.ifEmpty { sending }.ifEmpty { channels }
         _state.value = DeadLiftSessionState(
             setStartedAtMs = tracker?.startedAtMs,
-            phase = lastPhase,
+            phase = phaseSource?.lastPhase?.phase ?: MovementPhase.UNKNOWN,
             repetitions = set?.repetitions.orEmpty(),
             bottomPauses = set?.bottomPauses.orEmpty(),
             currentBottomPauseStartOffsetMs = set?.currentBottomPauseStartOffsetMs,
-            velocityMetersPerSecond = if (tracker?.isStillAtRest == true) 0.0 else lastMotion.velY,
-            isMotionReliable = isLiveVelocityTrusted(),
-            dataMissingSinceMs = lastDataAtMs.takeIf { dataMissing },
+            velocityMetersPerSecond = when {
+                tracker?.isStillAtRest == true -> 0.0
+                velocitySources.isEmpty() -> 0.0
+                else -> velocitySources.map { it.lastMotion.velY }.average()
+            },
+            isMotionReliable = trusted.isNotEmpty(),
+            dataMissingSinceMs = channels.takeIf { it.isNotEmpty() && sending.isEmpty() }?.maxOf { it.lastDataAtMs },
+            missingDeviceIds = channels.filter { it.dataMissing }.map { it.deviceId }.toSet(),
         )
     }
 
     /**
      * The motion module marks its velocity unreliable from a worst-case error of the sensor taken from its datasheet,
-     * which passes 1 m/s within 2–3 s of calibration, in the middle of a repetition. Drift is removed
-     * per movement anyway, so the live velocity is trusted while the module was calibrated at a recent stop.
+     * which passes 1 m/s within 2–3 s of calibration, in the middle of a repetition. Drift is removed per movement
+     * anyway, so the live velocity of a module is trusted while it was calibrated at a recent stop.
      */
-    private fun isLiveVelocityTrusted(): Boolean {
+    private fun Channel.isLiveVelocityTrusted(nowMs: Long): Boolean {
         val calibrated = calibratedAtMs ?: return false
-        return !dataMissing && !calibrationPending && clock() - calibrated <= LIVE_VELOCITY_TRUST_MS
+        return !calibrationPending && nowMs - calibrated <= LIVE_VELOCITY_TRUST_MS
     }
 
     companion object {
