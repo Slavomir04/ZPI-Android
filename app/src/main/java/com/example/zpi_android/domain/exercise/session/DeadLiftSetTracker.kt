@@ -25,8 +25,8 @@ internal data class SetSnapshot(
  * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull.
  *
  * Phases arrive late, but carry the time at which they started. Velocity comes from the motion module,
- * whose drift is removed afterwards for every movement between two stops: the velocity is set to 0 at both
- * ends of the movement and the difference is removed linearly. Upward velocity statistics use only
+ * which is calibrated again during every still stop, and its remaining drift is removed afterwards for every
+ * movement between two stops: the velocity is set to 0 at both ends and the difference is removed linearly. Upward velocity statistics use only
  * positive velocities, so a stop near a phase boundary does not lower the mean.
  */
 internal class DeadLiftSetTracker(val startedAtMs: Long) {
@@ -52,7 +52,11 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
     private var current: RepetitionDraft? = null
     private var lowering = false
     private val pauses = mutableListOf<BottomPause>()
-    private var restZeroed = false
+    private var restCalibratedAtMs: Long? = null
+
+    /** True while a confirmed stop lasts and the barbell stands still; its velocity is then zero. */
+    var isStillAtRest: Boolean = false
+        private set
 
     fun onPhase(newPhase: MovementPhase, timestampMs: Long) {
         if (newPhase == MovementPhase.UNKNOWN || newPhase == phase) return
@@ -64,22 +68,30 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
         if (sample.timeMs < startedAtMs) return
         if (samples.isNotEmpty() && sample.timeMs < samples.last().timeMs) return
         samples += sample
+        isStillAtRest = phase == MovementPhase.REST && stillSincePhaseStart()
     }
 
     /**
-     * True once per stop, when the barbell has been still for [STILL_WINDOW_MS] within it,
-     * so the motion module may set its velocity to zero.
+     * True when the motion module should be calibrated again: during a confirmed stop, with the barbell
+     * still for [STILL_WINDOW_MS], at most every [RECALIBRATION_INTERVAL_MS]. Calibration levels the module
+     * again and sets its velocity to zero, so neither tilt nor velocity drift carries over to the next pull.
      */
-    fun takeZeroVelocityUpdate(): Boolean {
-        if (phase != MovementPhase.REST || restZeroed || samples.isEmpty()) return false
+    fun takeRestCalibration(): Boolean {
+        if (!isStillAtRest) return false
+        val nowMs = samples.last().timeMs
+        val last = restCalibratedAtMs
+        if (last != null && nowMs - last < RECALIBRATION_INTERVAL_MS) return false
+        restCalibratedAtMs = nowMs
+        return true
+    }
+
+    private fun stillSincePhaseStart(): Boolean {
         val nowMs = samples.last().timeMs
         val window = samples.takeLastWhile { it.timeMs >= nowMs - STILL_WINDOW_MS }
         if (window.first().timeMs < phaseStartMs) return false
         if (window.last().timeMs - window.first().timeMs < STILL_WINDOW_MS * MIN_WINDOW_COVERAGE) return false
-        val still = listOf(MotionSample::accelerationX, MotionSample::accelerationY, MotionSample::accelerationZ)
+        return listOf(MotionSample::accelerationX, MotionSample::accelerationY, MotionSample::accelerationZ)
             .all { axis -> window.maxOf(axis) - window.minOf(axis) <= STILL_ACCELERATION_RANGE }
-        if (still) restZeroed = true
-        return still
     }
 
     fun snapshot(): SetSnapshot = SetSnapshot(
@@ -131,7 +143,7 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
             MovementPhase.REST -> {
                 movementStartMs?.let { closeMovement(it, atMs) }
                 movementStartMs = null
-                restZeroed = false
+                restCalibratedAtMs = null
             }
             MovementPhase.OUTBOUND -> {
                 if (movementStartMs == null) movementStartMs = atMs
@@ -152,6 +164,7 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
         }
         phase = newPhase
         phaseStartMs = atMs
+        isStillAtRest = false
     }
 
     private fun closeMovement(startMs: Long, endMs: Long) {
@@ -226,8 +239,10 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
     companion object {
         /** Phases older than the set start by more than this come from before calibration. */
         const val STALE_PHASE_MS = 500L
-        const val STILL_WINDOW_MS = 300L
-        const val STILL_ACCELERATION_RANGE = 0.3
+        /** Longer than the calibration window of the motion module, so it averages only a still barbell. */
+        const val STILL_WINDOW_MS = 600L
+        const val STILL_ACCELERATION_RANGE = 0.5
+        const val RECALIBRATION_INTERVAL_MS = 1_000L
         private const val MIN_WINDOW_COVERAGE = 0.8
         private const val MAX_GAP_MS = 300L
     }

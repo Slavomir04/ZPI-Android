@@ -24,7 +24,7 @@ import kotlin.time.Clock
 /**
  * Deadlift training with one measuring module: registers a phase detector and a motion module in
  * [IModuleService], combines their states into repetitions, pauses on the floor and barbell velocity,
- * and sets the velocity of the motion module to zero while the barbell rests.
+ * and calibrates the motion module again while the barbell rests, which levels it and zeroes its velocity.
  * Create one per training and call [close] when it ends.
  */
 class DeadLiftSession(
@@ -138,9 +138,13 @@ class DeadLiftSession(
                     reliable = state.estimationStatus == MotionStatus.TRACKING,
                 ),
             )
-            if (tracker.takeZeroVelocityUpdate()) {
+            if (tracker.takeRestCalibration()) {
                 val motion = checkNotNull(motionModule)
-                modules.modifyModule(motionModuleId, MotionState::class) { motion.zeroVelocityUpdate() }
+                try {
+                    modules.modifyModule(motionModuleId, MotionState::class) { motion.calibrate() }
+                } catch (error: IllegalStateException) {
+                    modules.modifyModule(motionModuleId, MotionState::class) { motion.zeroVelocityUpdate() }
+                }
             }
         }
         publish()
@@ -154,7 +158,7 @@ class DeadLiftSession(
             repetitions = set?.repetitions.orEmpty(),
             bottomPauses = set?.bottomPauses.orEmpty(),
             currentBottomPauseStartOffsetMs = set?.currentBottomPauseStartOffsetMs,
-            velocityMetersPerSecond = lastMotion.velY,
+            velocityMetersPerSecond = if (tracker?.isStillAtRest == true) 0.0 else lastMotion.velY,
             isMotionReliable = lastMotion.estimationStatus == MotionStatus.TRACKING,
         )
     }

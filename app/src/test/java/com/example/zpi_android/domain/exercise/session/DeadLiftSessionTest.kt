@@ -57,26 +57,29 @@ class DeadLiftSessionTest {
     }
 
     @Test
-    fun countsRepetitionsAndZeroesVelocityWhileTheBarbellRests() = runBlocking {
+    fun countsRepetitionsAndRecalibratesWhileTheBarbellRests() = runBlocking {
         session.open("sensor-1", scope)
         session.startSet()
         val startMs = nowMs
 
-        motionFor(durationMs = 400, velocity = 0.0, acceleration = 0.0)
-        assertEquals(1, motion.zeroVelocityUpdates)
+        motionFor(durationMs = 600, velocity = 0.0, acceleration = 0.0)
+        assertEquals(2, motion.calibrations)
 
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 400))
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 600))
         motionFor(durationMs = 800, velocity = 0.6, acceleration = 2.0)
         assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-5)
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.RETURN, startMs + 1_200))
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.RETURN, startMs + 1_400))
         motionFor(durationMs = 800, velocity = -0.5, acceleration = -2.0)
         assertEquals(1, session.state.value.repetitionCount)
-        assertEquals(1, motion.zeroVelocityUpdates)
+        assertEquals(2, motion.calibrations)
 
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.REST, startMs + 2_000))
-        motionFor(durationMs = 400, velocity = 0.0, acceleration = 0.0)
-        assertEquals(2, motion.zeroVelocityUpdates)
-        assertEquals(2_000L, session.state.value.currentBottomPauseStartOffsetMs)
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.REST, startMs + 2_200))
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(3, motion.calibrations)
+        assertEquals(2_200L, session.state.value.currentBottomPauseStartOffsetMs)
+
+        motionFor(durationMs = 200, velocity = 0.3, acceleration = 0.0)
+        assertEquals(0.0, session.state.value.velocityMetersPerSecond, 0.0)
 
         val result = session.finishSet()!!
         assertEquals(startMs, result.startedAtMs)
@@ -93,7 +96,7 @@ class DeadLiftSessionTest {
         service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
         motionFor(durationMs = 400, velocity = 0.0, acceleration = 0.0)
 
-        assertEquals(0, motion.zeroVelocityUpdates)
+        assertEquals(0, motion.calibrations)
         assertEquals(MovementPhase.OUTBOUND, session.state.value.phase)
         assertTrue(session.state.value.repetitions.isEmpty())
         close()

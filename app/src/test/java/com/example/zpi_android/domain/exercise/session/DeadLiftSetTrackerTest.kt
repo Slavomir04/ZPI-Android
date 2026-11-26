@@ -51,16 +51,28 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
-    fun allowsZeroVelocityUpdateOnlyWhenTheBarbellIsStillDuringAStop() {
+    fun recalibratesOnlyWhileTheBarbellIsStillDuringAStop() {
         val lift = Lift(threeRepetitions())
         lift.run()
 
-        assertEquals(4, lift.zeroVelocityTimes.size)
-        for (timeMs in lift.zeroVelocityTimes) {
+        assertEquals(5, lift.calibrationTimes.size)
+        for (timeMs in lift.calibrationTimes) {
             val stop = lift.segmentAt(timeMs)
             assertEquals(REST, stop.phase)
             assertTrue(timeMs - stop.startMs >= DeadLiftSetTracker.STILL_WINDOW_MS * 4 / 5)
         }
+        lift.calibrationTimes.zipWithNext().forEach { (previous, next) ->
+            assertTrue(next - previous >= DeadLiftSetTracker.RECALIBRATION_INTERVAL_MS)
+        }
+    }
+
+    @Test
+    fun reportsStillnessOnlyDuringAConfirmedStop() {
+        val lift = Lift(threeRepetitions())
+        lift.run()
+
+        for (timeMs in lift.stillTimes) assertEquals(REST, lift.segmentAt(timeMs).phase)
+        assertTrue(lift.stillTimes.any { lift.segmentAt(it).startMs == lift.startedAtMs + 3_200 })
     }
 
     @Test
@@ -139,8 +151,8 @@ class DeadLiftSetTrackerTest {
         val velocity = charts.velocity!!
         assertTrue(velocity.isDrawable)
         assertTrue(velocity.timesMs.size < result.velocity!!.timesOffsetMs.size)
-        assertEquals(result.velocity!!.timesOffsetMs.first(), velocity.timesMs.first().toLong())
-        assertEquals(result.velocity!!.timesOffsetMs.last(), velocity.timesMs.last().toLong())
+        assertEquals(result.velocity?.timesOffsetMs?.first(), velocity.timesMs.first().toLong())
+        assertEquals(result.velocity?.timesOffsetMs?.last(), velocity.timesMs.last().toLong())
         assertTrue(velocity.valuesOf(ChartKeys.VELOCITY)!!.max() > 0.7f)
         assertTrue(charts.acceleration!!.valuesOf(ChartKeys.COMBINED) != null)
     }
@@ -154,7 +166,8 @@ class DeadLiftSetTrackerTest {
         private val unreliableBetween: LongRange = LongRange.EMPTY,
         val startedAtMs: Long = 1_000_000,
     ) {
-        val zeroVelocityTimes = mutableListOf<Long>()
+        val calibrationTimes = mutableListOf<Long>()
+        val stillTimes = mutableListOf<Long>()
 
         init {
             var startMs = startedAtMs
@@ -209,7 +222,8 @@ class DeadLiftSetTrackerTest {
                         reliable = offsetMs !in unreliableBetween,
                     ),
                 )
-                if (tracker.takeZeroVelocityUpdate()) zeroVelocityTimes += timeMs
+                if (tracker.isStillAtRest) stillTimes += timeMs
+                if (tracker.takeRestCalibration()) calibrationTimes += timeMs
                 timeMs += SAMPLE_PERIOD_MS
             }
             return tracker.finish(endMs)
