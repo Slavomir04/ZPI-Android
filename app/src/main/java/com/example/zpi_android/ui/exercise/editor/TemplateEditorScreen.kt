@@ -36,8 +36,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.ui.common.components.AppPanel
+import com.example.zpi_android.ui.common.components.ChoiceChips
 import com.example.zpi_android.ui.common.components.BackTopBar
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.FormTextField
@@ -232,11 +232,15 @@ private fun EditorForm(
                 )
             }
             state.measurementError?.let { Text(it, color = Red400, fontSize = 12.sp) }
+            HorizontalDivider(color = Slate800)
+            Text(
+                if (state.requiredModules == 1) "Wymagany 1 moduł pomiarowy" else "Wymagane ${state.requiredModules} moduły pomiarowe",
+                color = Slate400,
+                fontSize = 12.sp,
+            )
         }
 
-        DevicesPanel(state.availableDevices, state.selectedDeviceIds) { id, selected ->
-            onAction(TemplateEditorAction.DeviceToggled(id, selected))
-        }
+        PreparationPanel(state, onAction)
 
         if (state.preservedStepCount > 0) {
             Text(
@@ -270,26 +274,22 @@ private fun EditorForm(
 }
 
 @Composable
-private fun DevicesPanel(
-    devices: List<Device>,
-    selectedIds: Set<String>,
-    onToggle: (String, Boolean) -> Unit,
-) {
+private fun PreparationPanel(state: TemplateEditorUiState, onAction: (TemplateEditorAction) -> Unit) {
     AppPanel(contentSpacing = 8.dp) {
-        PanelTitle("Moduły pomiarowe", "Czujniki wymagane do wykonania ćwiczenia (opcjonalnie)")
-        if (devices.isEmpty()) {
-            Text("Brak zarejestrowanych modułów w bazie.", color = Slate500, fontSize = 12.sp)
-        } else {
-            devices.forEachIndexed { index, device ->
-                if (index > 0) HorizontalDivider(color = Slate800)
-                SwitchRow(
-                    title = device.name,
-                    subtitle = "Firmware ${device.firmwareVersion}",
-                    checked = device.id in selectedIds,
-                    onCheckedChange = { onToggle(device.id, it) },
-                )
-            }
-        }
+        PanelTitle("Przygotowanie serii", "Czas na podejście do sztangi przed kalibracją i startem serii")
+        ChoiceChips(
+            options = TemplateEditorUiState.PREP_COUNTDOWN_OPTIONS,
+            selected = state.prepCountdownSeconds,
+            label = { if (it == 0) "Bez odliczania" else "$it s" },
+            onSelect = { onAction(TemplateEditorAction.PrepCountdownChanged(it)) },
+        )
+        HorizontalDivider(color = Slate800)
+        SwitchRow(
+            title = "Sygnały dźwiękowe",
+            subtitle = "Odliczanie, początek kalibracji i start serii",
+            checked = state.preparationSounds,
+            onCheckedChange = { onAction(TemplateEditorAction.PreparationSoundsToggled(it)) },
+        )
     }
 }
 
@@ -354,8 +354,7 @@ private fun TemplateEditorScreenPreview() {
                     SetDraft(key = 2),
                 ),
                 pauseTracking = true,
-                availableDevices = listOf(Device("d1", "Moduł lewy", "1.0.2"), Device("d2", "Moduł prawy", "1.0.2")),
-                selectedDeviceIds = setOf("d1"),
+                prepCountdownSeconds = 10,
             ),
             onAction = {},
             onBack = {},
