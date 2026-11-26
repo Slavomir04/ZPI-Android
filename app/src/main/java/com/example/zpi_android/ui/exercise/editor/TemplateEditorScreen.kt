@@ -217,7 +217,8 @@ private fun EditorForm(
             )
             AnimatedVisibility(visible = state.symmetryTracking) {
                 Text(
-                    "Na podglądzie na żywo speedometer zastąpią dwa słupki (Lewe / Prawe) i poziomica symetrii.",
+                    "Moduły na obu końcach sztangi. Na podglądzie na żywo pod speedometrem pojawi się poziomica " +
+                        "z symetrią ostatniego powtórzenia – to wynik testowy.",
                     color = Slate500,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
