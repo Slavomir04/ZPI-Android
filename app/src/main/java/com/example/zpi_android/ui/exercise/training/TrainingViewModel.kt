@@ -75,7 +75,7 @@ class TrainingViewModel @Inject constructor(
     private val templates: IExerciseTemplateRepository,
     private val exercises: IExerciseRepository,
     private val exerciseData: IExerciseDataRepository,
-    sensors: IBleSensorManager,
+    private val sensors: IBleSensorManager,
     modules: IModuleService,
     @ApplicationContext context: Context,
     private val applicationScope: CoroutineScope,
@@ -85,6 +85,7 @@ class TrainingViewModel @Inject constructor(
     private val assets = context.assets
     private val session = DeadLiftSession(
         modules = modules,
+        sensorData = sensors.imuDataFlow,
         createPhaseDetector = { BMI270HmmPhaseDetector.create(assets, DoubleArray(SENSOR_AXES)) },
         createMotionModule = { Bmi270MotionModule(MAX_VELOCITY_ERROR, CALIBRATION_WINDOW_SECONDS) },
     )
@@ -195,6 +196,15 @@ class TrainingViewModel @Inject constructor(
             } catch (error: Exception) {
                 showReady("Nie udało się zakończyć treningu (${error.message})")
             }
+        }
+    }
+
+    fun reconnect() {
+        val deviceId = _uiState.value.sessionDeviceId ?: return
+        try {
+            sensors.connect(deviceId)
+        } catch (error: RuntimeException) {
+            _uiState.update { it.copy(message = "Nie udało się połączyć ponownie (${error.message})") }
         }
     }
 

@@ -82,6 +82,7 @@ fun TrainingRoute(
             onFinishSet = viewModel::finishSet,
             onDiscardSet = viewModel::discardSet,
             onFinishTraining = viewModel::finishTraining,
+            onReconnect = viewModel::reconnect,
             onDismissMessage = viewModel::dismissMessage,
         ),
     )
@@ -96,6 +97,7 @@ data class TrainingActions(
     val onFinishSet: () -> Unit = {},
     val onDiscardSet: () -> Unit = {},
     val onFinishTraining: () -> Unit = {},
+    val onReconnect: () -> Unit = {},
     val onDismissMessage: () -> Unit = {},
 )
 
@@ -180,6 +182,7 @@ private fun ReadyContent(state: TrainingUiState, actions: TrainingActions) {
             },
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.isModuleDisconnected) TextButton(onClick = actions.onReconnect) { Text("Połącz ponownie", color = Cyan400) }
             TextButton(onClick = actions.onOpenDevices) { Text("Urządzenia", color = Cyan400) }
             TextButton(onClick = actions.onOpenMountingGuide) { Text("Instrukcja montażu", color = Cyan400) }
         }
@@ -205,6 +208,13 @@ private fun LastSetPanel(result: DeadLiftSetResult, savedSets: Int) {
         result.repetitions.meanConcentricVelocity()?.let { Text("Średnia prędkość w górę: ${formatVelocity(it)} m/s", color = Slate300, fontSize = 13.sp) }
         if (result.bottomPauses.isNotEmpty()) {
             Text("Pauzy na dole: ${result.bottomPauses.size}, łącznie ${formatPause(result.bottomPauses.sumOf { it.durationMs })}", color = Slate300, fontSize = 13.sp)
+        }
+        if (result.hadDataGap) {
+            Text(
+                "W trakcie serii zabrakło danych z modułu. Prędkość ruchów z tego czasu nie została zmierzona, a liczba powtórzeń może być niepełna.",
+                color = Red400,
+                fontSize = 12.sp,
+            )
         }
     }
 }
@@ -233,8 +243,17 @@ private fun SetContent(state: TrainingUiState, actions: TrainingActions) {
         }
     }
     val startedAt = live.setStartedAtMs ?: now
-    if (state.isModuleDisconnected) {
-        AppPanel(borderColor = Red400) { Text("Utracono połączenie z modułem. Wyniki tej serii mogą być niepełne.", color = Red400, fontSize = 13.sp) }
+    val missingMs = live.dataMissingSinceMs?.let { now - it }
+    if (missingMs != null && missingMs >= CONNECTION_LOST_MS) {
+        ConnectionLostContent(state, actions)
+        return
+    }
+    if (missingMs != null) {
+        AppPanel(borderColor = Red400, contentSpacing = 4.dp) {
+            Text("Brak danych z modułu od ${missingMs / 1_000} s", color = Red400, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("Ruchy z tego czasu nie zostaną zmierzone.", color = Slate300, fontSize = 12.sp)
+            if (state.isModuleDisconnected) TextButton(onClick = actions.onReconnect) { Text("Połącz ponownie", color = Cyan400) }
+        }
     }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("POWTÓRZENIA", color = Slate400, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
@@ -256,6 +275,23 @@ private fun SetContent(state: TrainingUiState, actions: TrainingActions) {
     if (state.settings.pauseTracking) PausePanel(state, now)
     Button(onClick = actions.onFinishSet, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Zakończ serię", fontWeight = FontWeight.Bold) }
     TextButton(onClick = actions.onDiscardSet, modifier = Modifier.fillMaxWidth()) { Text("Odrzuć serię", color = Slate400) }
+}
+
+@Composable
+private fun ConnectionLostContent(state: TrainingUiState, actions: TrainingActions) {
+    AppPanel(borderColor = Red400, contentSpacing = 10.dp) {
+        PanelTitle(
+            "Połączenie z modułem zostało zerwane",
+            "Przepraszamy – moduł przestał wysyłać dane. Sprawdź, czy jest włączony i w zasięgu telefonu.",
+        )
+        if (state.isModuleDisconnected) {
+            Button(onClick = actions.onReconnect, modifier = Modifier.fillMaxWidth()) { Text("Połącz ponownie") }
+        } else {
+            Text("Czekam na dane z modułu. Gdy wrócą, seria będzie trwała dalej.", color = Slate300, fontSize = 13.sp)
+        }
+        OutlinedButton(onClick = actions.onFinishSet, modifier = Modifier.fillMaxWidth()) { Text("Zakończ serię i zapisz dotychczasowe dane") }
+        TextButton(onClick = actions.onDiscardSet, modifier = Modifier.fillMaxWidth()) { Text("Odrzuć serię", color = Slate400) }
+    }
 }
 
 @Composable
@@ -318,6 +354,7 @@ private fun phaseLabel(phase: MovementPhase): String = when (phase) {
 }
 
 private const val TICK_MS = 200L
+private const val CONNECTION_LOST_MS = 5_000L
 
 @Preview
 @Composable
