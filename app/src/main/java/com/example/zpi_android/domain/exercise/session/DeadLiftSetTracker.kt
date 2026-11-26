@@ -48,6 +48,8 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
     private var movementStartMs: Long? = null
     private val movements = mutableListOf<CorrectedMovement>()
     private var hasUncorrectedMovement = false
+    private val dataGaps = mutableListOf<LongRange>()
+    private var unmeasuredSinceMs: Long? = null
     private val repetitions = mutableListOf<RepetitionDraft>()
     private var current: RepetitionDraft? = null
     private var lowering = false
@@ -67,6 +69,9 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
     fun onMotion(sample: MotionSample) {
         if (sample.timeMs < startedAtMs) return
         if (samples.isNotEmpty() && sample.timeMs < samples.last().timeMs) return
+        samples.lastOrNull()?.let { previous ->
+            if (sample.timeMs - previous.timeMs > DATA_GAP_MS) dataGaps += previous.timeMs..sample.timeMs
+        }
         samples += sample
         isStillAtRest = phase == MovementPhase.REST && stillSincePhaseStart()
     }
@@ -82,7 +87,14 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
         val last = restCalibratedAtMs
         if (last != null && nowMs - last < RECALIBRATION_INTERVAL_MS) return false
         restCalibratedAtMs = nowMs
+        unmeasuredSinceMs?.let { dataGaps += it..nowMs }
+        unmeasuredSinceMs = null
         return true
+    }
+
+    /** Movements from [sinceMs] until the next rest calibration are left unmeasured. */
+    fun beginUnmeasured(sinceMs: Long) {
+        if (unmeasuredSinceMs == null) unmeasuredSinceMs = maxOf(sinceMs, startedAtMs)
     }
 
     private fun stillSincePhaseStart(): Boolean {
@@ -106,6 +118,10 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
         if (phase != MovementPhase.REST) changePhase(MovementPhase.REST, atMs)
         if (!lowering) current?.let { repetitions += it }
         current = null
+        val lastSampleMs = samples.lastOrNull()?.timeMs ?: startedAtMs
+        if (atMs - lastSampleMs > DATA_GAP_MS) dataGaps += lastSampleMs..atMs
+        unmeasuredSinceMs?.let { dataGaps += it..atMs }
+        unmeasuredSinceMs = null
         val snapshot = snapshot()
         val setSamples = samples.filter { it.timeMs <= atMs }
         return DeadLiftSetResult(
@@ -113,6 +129,7 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
             durationMs = atMs - startedAtMs,
             repetitions = snapshot.repetitions,
             bottomPauses = snapshot.bottomPauses,
+            hadDataGap = dataGaps.isNotEmpty(),
             velocity = if (hasUncorrectedMovement) null else velocityCurve(setSamples),
             acceleration = MotionCurve(
                 timesOffsetMs = setSamples.map { it.timeMs - startedAtMs },
@@ -190,9 +207,11 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
 
     private fun correctedMovement(startMs: Long, endMs: Long, movementSamples: List<MotionSample>): CorrectedMovement? {
         if (movementSamples.size < 2 || movementSamples.any { !it.reliable }) return null
-        if (movementSamples.first().timeMs - startMs > MAX_GAP_MS || endMs - movementSamples.last().timeMs > MAX_GAP_MS) {
+        if (movementSamples.first().timeMs - startMs > DATA_GAP_MS || endMs - movementSamples.last().timeMs > DATA_GAP_MS) {
             return null
         }
+        if (dataGaps.any { it.first < endMs && it.last > startMs }) return null
+        if (unmeasuredSinceMs?.let { it < endMs } == true) return null
         val startVelocity = velocityAt(startMs)
         val endVelocity = velocityAt(endMs)
         val spanMs = maxOf(endMs - startMs, 1L).toDouble()
@@ -244,6 +263,8 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
         const val STILL_ACCELERATION_RANGE = 0.5
         const val RECALIBRATION_INTERVAL_MS = 1_000L
         private const val MIN_WINDOW_COVERAGE = 0.8
-        private const val MAX_GAP_MS = 300L
+
+        /** A longer break between motion states means the module sent no data; movements across it are not measured. */
+        const val DATA_GAP_MS = 500L
     }
 }

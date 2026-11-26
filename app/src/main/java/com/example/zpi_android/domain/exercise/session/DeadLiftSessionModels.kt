@@ -41,6 +41,8 @@ data class DeadLiftSessionState(
     /** Current vertical barbell velocity from the motion module, upwards positive. */
     val velocityMetersPerSecond: Double = 0.0,
     val isMotionReliable: Boolean = false,
+    /** Epoch ms of the last data from the module when none has arrived for [DeadLiftSetTracker.DATA_GAP_MS]. */
+    val dataMissingSinceMs: Long? = null,
 ) {
     val isSetInProgress: Boolean get() = setStartedAtMs != null
     val repetitionCount: Int get() = repetitions.size
@@ -54,6 +56,8 @@ data class DeadLiftSetResult(
     val durationMs: Long,
     val repetitions: List<Repetition>,
     val bottomPauses: List<BottomPause>,
+    /** True when the module sent no data for a while; movements from that time have no velocity. */
+    val hadDataGap: Boolean,
     /** Vertical velocity after drift removal; null when some movement could not be measured reliably. */
     val velocity: MotionCurve?,
     /** Vertical acceleration without gravity. */

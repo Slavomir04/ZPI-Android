@@ -96,6 +96,27 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
+    fun leavesMovementsDuringABreakInModuleDataUnmeasured() {
+        val result = Lift(threeRepetitions(), missingBetween = 4_200L..4_900L).run()
+
+        assertEquals(3, result.repetitions.size)
+        assertTrue(result.hadDataGap)
+        assertNull(result.repetitions[1].meanConcentricVelocityMetersPerSecond)
+        assertNull(result.velocity)
+        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[2].meanConcentricVelocityMetersPerSecond!!, 0.02)
+    }
+
+    @Test
+    fun measuresAgainOnlyAfterTheNextRestCalibration() {
+        val result = Lift(threeRepetitions(), unmeasuredFrom = 2_496L).run()
+
+        assertTrue(result.hadDataGap)
+        assertNull(result.repetitions[0].meanConcentricVelocityMetersPerSecond)
+        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[1].meanConcentricVelocityMetersPerSecond!!, 0.02)
+    }
+
+    @Test
     fun ignoresPhasesFromBeforeCalibrationButAcceptsSlightlyEarlyOnes() {
         val stale = DeadLiftSetTracker(startedAtMs = 10_000)
         stale.onPhase(OUTBOUND, 10_000 - DeadLiftSetTracker.STALE_PHASE_MS - 1)
@@ -151,8 +172,8 @@ class DeadLiftSetTrackerTest {
         val velocity = charts.velocity!!
         assertTrue(velocity.isDrawable)
         assertTrue(velocity.timesMs.size < result.velocity!!.timesOffsetMs.size)
-        assertEquals(result.velocity?.timesOffsetMs?.first(), velocity.timesMs.first().toLong())
-        assertEquals(result.velocity?.timesOffsetMs?.last(), velocity.timesMs.last().toLong())
+        assertEquals(result.velocity.timesOffsetMs.first(), velocity.timesMs.first().toLong())
+        assertEquals(result.velocity.timesOffsetMs.last(), velocity.timesMs.last().toLong())
         assertTrue(velocity.valuesOf(ChartKeys.VELOCITY)!!.max() > 0.7f)
         assertTrue(charts.acceleration!!.valuesOf(ChartKeys.COMBINED) != null)
     }
@@ -164,6 +185,8 @@ class DeadLiftSetTrackerTest {
         private val segments: List<Segment>,
         private val driftPerSecond: Double = 0.0,
         private val unreliableBetween: LongRange = LongRange.EMPTY,
+        private val missingBetween: LongRange = LongRange.EMPTY,
+        private val unmeasuredFrom: Long? = null,
         val startedAtMs: Long = 1_000_000,
     ) {
         val calibrationTimes = mutableListOf<Long>()
@@ -212,6 +235,11 @@ class DeadLiftSetTrackerTest {
                     tracker.onPhase(segment.phase, segment.startMs)
                 }
                 val offsetMs = timeMs - startedAtMs
+                if (offsetMs == unmeasuredFrom) tracker.beginUnmeasured(timeMs)
+                if (offsetMs in missingBetween) {
+                    timeMs += SAMPLE_PERIOD_MS
+                    continue
+                }
                 tracker.onMotion(
                     MotionSample(
                         timeMs = timeMs,

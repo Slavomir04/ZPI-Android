@@ -1,5 +1,6 @@
 package com.example.zpi_android.domain.exercise.session
 
+import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.modules.motion.IMotionModule
 import com.example.zpi_android.domain.module.modules.motion.MotionState
@@ -11,9 +12,11 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -25,14 +28,17 @@ import kotlin.time.Clock
  * Deadlift training with one measuring module: registers a phase detector and a motion module in
  * [IModuleService], combines their states into repetitions, pauses on the floor and barbell velocity,
  * and calibrates the motion module again while the barbell rests, which levels it and zeroes its velocity.
+ * Raw [sensorData] shows whether the module still sends data; after a break both modules start again.
  * Create one per training and call [close] when it ends.
  */
 class DeadLiftSession(
     private val modules: IModuleService,
+    private val sensorData: Flow<ImuData>,
     private val createPhaseDetector: () -> IPhaseDetectorModule,
     private val createMotionModule: () -> IMotionModule,
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val finishDelayMs: Long = PHASE_DECISION_DELAY_MS,
+    private val watchdogPeriodMs: Long = WATCHDOG_PERIOD_MS,
 ) {
     private val sessionId = UUID.randomUUID().toString()
     val phaseModuleId = "$MODULE_ID_PREFIX/$sessionId/phase"
@@ -44,6 +50,9 @@ class DeadLiftSession(
     private var tracker: DeadLiftSetTracker? = null
     private var lastPhase = MovementPhase.UNKNOWN
     private var lastMotion = MotionState()
+    private var lastDataAtMs: Long? = null
+    private var dataMissing = false
+    private var calibrationPending = false
 
     private val _state = MutableStateFlow(DeadLiftSessionState())
     val state: StateFlow<DeadLiftSessionState> = _state.asStateFlow()
@@ -65,9 +74,17 @@ class DeadLiftSession(
         }
         phaseDetector = detector
         motionModule = motion
+        lastDataAtMs = clock()
         collector = scope.launch {
             launch { phases.filterNotNull().collect { mutex.withLock { onPhase(it) } } }
             launch { motions.filterNotNull().collect { mutex.withLock { onMotion(it, clock()) } } }
+            launch { sensorData.filter { it.deviceId == deviceId }.collect { mutex.withLock { onData(clock()) } } }
+            launch {
+                while (true) {
+                    delay(watchdogPeriodMs)
+                    checkData()
+                }
+            }
         }
     }
 
@@ -104,6 +121,15 @@ class DeadLiftSession(
         }
     }
 
+    /** Marks the data as missing when the module has sent nothing for [DeadLiftSetTracker.DATA_GAP_MS]. */
+    internal suspend fun checkData() = mutex.withLock {
+        val last = lastDataAtMs ?: return@withLock
+        if (!dataMissing && clock() - last > DeadLiftSetTracker.DATA_GAP_MS) {
+            dataMissing = true
+            publish()
+        }
+    }
+
     /** Stops analysis and removes the modules from [IModuleService]. */
     suspend fun close() {
         collector?.cancelAndJoin()
@@ -122,6 +148,25 @@ class DeadLiftSession(
         lastPhase = state.phase
         tracker?.onPhase(state.phase, state.timestamp)
         publish()
+    }
+
+    private suspend fun onData(receivedAtMs: Long) {
+        val previousAtMs = lastDataAtMs ?: receivedAtMs
+        lastDataAtMs = receivedAtMs
+        if (dataMissing || receivedAtMs - previousAtMs > DeadLiftSetTracker.DATA_GAP_MS) {
+            dataMissing = false
+            restartModulesAfterDataGap(previousAtMs)
+            publish()
+        }
+        if (calibrationPending) {
+            val motion = checkNotNull(motionModule)
+            try {
+                modules.modifyModule(motionModuleId, MotionState::class) { motion.calibrate() }
+                calibrationPending = false
+            } catch (error: IllegalStateException) {
+                return
+            }
+        }
     }
 
     private suspend fun onMotion(state: MotionState, receivedAtMs: Long) {
@@ -150,6 +195,19 @@ class DeadLiftSession(
         publish()
     }
 
+    /**
+     * After a break the modules would interpolate and integrate over the missing time, and after a module
+     * restart its clock starts from zero, so both are reset. The motion module is calibrated on the first data
+     * again, but movements are measured only after it is levelled at the next still stop.
+     */
+    private suspend fun restartModulesAfterDataGap(lastDataAtMs: Long) {
+        modules.resetModule(phaseModuleId)
+        modules.resetModule(motionModuleId)
+        lastMotion = MotionState()
+        calibrationPending = true
+        tracker?.beginUnmeasured(lastDataAtMs)
+    }
+
     private fun publish() {
         val set = tracker?.snapshot()
         _state.value = DeadLiftSessionState(
@@ -160,6 +218,7 @@ class DeadLiftSession(
             currentBottomPauseStartOffsetMs = set?.currentBottomPauseStartOffsetMs,
             velocityMetersPerSecond = if (tracker?.isStillAtRest == true) 0.0 else lastMotion.velY,
             isMotionReliable = lastMotion.estimationStatus == MotionStatus.TRACKING,
+            dataMissingSinceMs = lastDataAtMs.takeIf { dataMissing },
         )
     }
 
@@ -168,5 +227,6 @@ class DeadLiftSession(
 
         /** Fixed lag of the HMM phase detector (7 samples at 10 Hz) with a margin. */
         const val PHASE_DECISION_DELAY_MS = 1_000L
+        const val WATCHDOG_PERIOD_MS = 250L
     }
 }

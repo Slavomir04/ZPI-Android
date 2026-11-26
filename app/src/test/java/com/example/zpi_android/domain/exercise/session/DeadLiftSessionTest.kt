@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
@@ -28,7 +29,16 @@ class DeadLiftSessionTest {
     private val detector = FakePhaseDetector()
     private val motion = FakeMotionModule()
     private var nowMs = 100_000L
-    private val session = DeadLiftSession(service, { detector }, { motion }, clock = { nowMs }, finishDelayMs = 0)
+    private val sensorData = MutableSharedFlow<ImuData>(extraBufferCapacity = 64)
+    private val session = DeadLiftSession(
+        modules = service,
+        sensorData = sensorData,
+        createPhaseDetector = { detector },
+        createMotionModule = { motion },
+        clock = { nowMs },
+        finishDelayMs = 0,
+        watchdogPeriodMs = 3_600_000,
+    )
     private val scope = CoroutineScope(Dispatchers.Unconfined + Job())
 
     @Test
@@ -103,6 +113,46 @@ class DeadLiftSessionTest {
     }
 
     @Test
+    fun reportsMissingDataAndRestartsTheModulesWhenDataReturns() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+        sensorSample()
+        assertNull(session.state.value.dataMissingSinceMs)
+
+        val lastDataMs = nowMs
+        nowMs += 2_000
+        session.checkData()
+        assertEquals(lastDataMs, session.state.value.dataMissingSinceMs)
+
+        motion.failCalibration = true
+        sensorSample()
+        assertNull(session.state.value.dataMissingSinceMs)
+        assertEquals(listOf(session.phaseModuleId, session.motionModuleId), service.resets)
+        assertEquals(1, motion.calibrations)
+
+        motion.failCalibration = false
+        sensorSample()
+        assertEquals(2, motion.calibrations)
+        sensorSample()
+        assertEquals(2, motion.calibrations)
+
+        assertTrue(session.finishSet()!!.hadDataGap)
+        close()
+    }
+
+    @Test
+    fun ignoresDataOfOtherModules() = runBlocking {
+        session.open("sensor-1", scope)
+        nowMs += 2_000
+        session.checkData()
+        sensorSample(deviceId = "sensor-2")
+
+        assertEquals(100_000L, session.state.value.dataMissingSinceMs)
+        assertTrue(service.resets.isEmpty())
+        close()
+    }
+
+    @Test
     fun removesItsModulesWhenClosed() = runBlocking {
         session.open("sensor-1", scope)
         session.close()
@@ -127,6 +177,26 @@ class DeadLiftSessionTest {
         }
     }
 
+    private suspend fun sensorSample(deviceId: String = "sensor-1") {
+        nowMs += 16
+        sensorData.emit(
+            ImuData(
+                deviceId = deviceId,
+                controllerTimestampUs = nowMs * 1_000,
+                receptionTimestampUs = nowMs * 1_000,
+                refreshHz = 66,
+                accelRangeRaw = 1,
+                gyroRangeRaw = 1,
+                gyroX = 0,
+                gyroY = 0,
+                gyroZ = 0,
+                accelX = 0,
+                accelY = 8_192,
+                accelZ = 0,
+            ),
+        )
+    }
+
     private suspend fun close() {
         session.close()
         scope.cancel()
@@ -135,6 +205,7 @@ class DeadLiftSessionTest {
     private class FakeModuleService : IModuleService {
         val modules = mutableMapOf<String, IModule<ImuData, *>>()
         val routes = mutableMapOf<String, Set<String>>()
+        val resets = mutableListOf<String>()
         private val states = mutableMapOf<String, MutableStateFlow<Any?>>()
 
         fun emit(identifier: String, state: Any) {
@@ -180,6 +251,7 @@ class DeadLiftSessionTest {
             states.getValue(identifier) as StateFlow<State?>
 
         override suspend fun resetModule(identifier: String) {
+            resets += identifier
             states.getValue(identifier).value = modules.getValue(identifier).reset()
         }
     }
