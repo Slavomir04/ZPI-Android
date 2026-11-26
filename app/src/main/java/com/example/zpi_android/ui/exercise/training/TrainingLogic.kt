@@ -43,6 +43,20 @@ fun Exercise.finished(nowMs: Long): Exercise {
     )
 }
 
+enum class MovementDirection { UP, DOWN, STILL }
+
+/** Below this speed the barbell is shown as standing, so sensor noise does not flip the arrow. */
+const val STILL_SPEED_METERS_PER_SECOND = 0.05
+
+fun directionOf(velocityMetersPerSecond: Double): MovementDirection = when {
+    velocityMetersPerSecond > STILL_SPEED_METERS_PER_SECOND -> MovementDirection.UP
+    velocityMetersPerSecond < -STILL_SPEED_METERS_PER_SECOND -> MovementDirection.DOWN
+    else -> MovementDirection.STILL
+}
+
+fun SetRecord.withCorrection(reps: Int?, weightKg: Double?): SetRecord =
+    copy(correctedReps = reps, correctedWeightKg = weightKg)
+
 /** Mean of the repetitions' mean upward velocities, when at least one was measured. */
 fun List<Repetition>.meanConcentricVelocity(): Double? =
     mapNotNull { it.meanConcentricVelocityMetersPerSecond }.takeIf { it.isNotEmpty() }?.average()

@@ -12,6 +12,7 @@ import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseDataRepository
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
@@ -44,7 +45,7 @@ import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.time.Instant
 
-enum class TrainingStage { LOADING, UNAVAILABLE, READY, COUNTDOWN, CALIBRATING, IN_SET, FINISHING_SET, SAVING, FINISHED }
+enum class TrainingStage { LOADING, UNAVAILABLE, READY, COUNTDOWN, CALIBRATING, IN_SET, FINISHING_SET, SET_SUMMARY, SAVING, FINISHED }
 
 data class TrainingUiState(
     val stage: TrainingStage = TrainingStage.LOADING,
@@ -56,6 +57,8 @@ data class TrainingUiState(
     val nextSetNumber: Int = 1,
     val recordedSets: List<SetRecord> = emptyList(),
     val lastSet: DeadLiftSetResult? = null,
+    val lastRecord: SetRecord? = null,
+    val lastCharts: SetCharts? = null,
     val countdownSeconds: Int? = null,
     val live: DeadLiftSessionState = DeadLiftSessionState(),
     val message: String? = null,
@@ -178,6 +181,29 @@ class TrainingViewModel @Inject constructor(
         }
     }
 
+    fun continueTraining() {
+        if (_uiState.value.stage == TrainingStage.SET_SUMMARY) _uiState.update { it.copy(stage = TrainingStage.READY) }
+    }
+
+    fun correctLastSet(reps: Int?, weightKg: Double?) {
+        val current = exercise ?: return
+        val exerciseId = current.id ?: return
+        val record = _uiState.value.lastRecord ?: return
+        val corrected = record.withCorrection(reps, weightKg)
+        val updated = current.withRecordedSet(corrected, nowMs())
+        viewModelScope.launch {
+            try {
+                exercises.updateResult(exerciseId, updated.result)
+                exercise = updated
+                _uiState.update { it.copy(lastRecord = corrected, recordedSets = updated.result?.sets.orEmpty()) }
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                _uiState.update { it.copy(message = "Nie udało się zapisać korekty (${error.message})") }
+            }
+        }
+    }
+
     fun finishTraining() {
         val current = exercise
         if (current == null) {
@@ -246,12 +272,15 @@ class TrainingViewModel @Inject constructor(
         val updated = (exercise ?: newTrainingExercise(template, plan, result.startedAtMs)).withRecordedSet(record, now)
         val exerciseId = exercises.upsert(updated)
         exercise = updated.copy(id = exerciseId)
+        val charts = result.toSetCharts(setNumber)
         _uiState.update {
             it.copy(
-                stage = TrainingStage.READY,
+                stage = TrainingStage.SET_SUMMARY,
                 nextSetNumber = setNumber + 1,
                 recordedSets = updated.result?.sets.orEmpty(),
                 lastSet = result,
+                lastRecord = record,
+                lastCharts = charts,
             )
         }
         val current = data ?: ExerciseData(
@@ -260,7 +289,7 @@ class TrainingViewModel @Inject constructor(
             createdAt = Instant.fromEpochMilliseconds(now),
         )
         val withCharts = current.copy(
-            charts = current.charts.withSet(result.toSetCharts(setNumber)),
+            charts = current.charts.withSet(charts),
             updatedAt = maxOf(current.updatedAt, Instant.fromEpochMilliseconds(now)),
         )
         try {

@@ -76,6 +76,23 @@ class TrainingLogicTest {
         assertNull(repetitions.take(0).meanConcentricVelocity())
     }
 
+    @Test
+    fun showsDirectionOnlyAboveTheStillSpeed() {
+        assertEquals(MovementDirection.UP, directionOf(0.4))
+        assertEquals(MovementDirection.DOWN, directionOf(-0.4))
+        assertEquals(MovementDirection.STILL, directionOf(STILL_SPEED_METERS_PER_SECOND))
+        assertEquals(MovementDirection.STILL, directionOf(-0.01))
+    }
+
+    @Test
+    fun correctsRepsAndWeightOfARecordedSet() {
+        val corrected = set(1, reps = 5).withCorrection(reps = 4, weightKg = 90.0)
+
+        assertEquals(5, corrected.detectedReps)
+        assertEquals(4, corrected.effectiveReps)
+        assertEquals(90.0, corrected.effectiveWeightKg!!, 0.0)
+    }
+
     private fun set(number: Int, reps: Int) = SetRecord(
         setNumber = number,
         detectedReps = reps,

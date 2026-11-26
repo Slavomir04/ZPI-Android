@@ -34,11 +34,17 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.domain.exercise.SetStep
+import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
+import com.example.zpi_android.domain.exercise.session.BottomPause
 import com.example.zpi_android.domain.exercise.session.DeadLiftSessionState
 import com.example.zpi_android.domain.exercise.session.DeadLiftSetResult
+import com.example.zpi_android.domain.exercise.session.MotionCurve
 import com.example.zpi_android.domain.exercise.session.Repetition
+import com.example.zpi_android.domain.exercise.session.toSetCharts
+import com.example.zpi_android.domain.exercise.session.toSetRecord
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
+import com.example.zpi_android.ui.common.charts.ChartColors
 import com.example.zpi_android.ui.common.components.AppConfirmDialog
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.BackTopBar
@@ -49,6 +55,7 @@ import com.example.zpi_android.ui.exercise.describe
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatVelocity
+import com.example.zpi_android.ui.exercise.summary.SetSummaryContent
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Red400
 import com.example.zpi_android.ui.theme.Slate200
@@ -58,6 +65,7 @@ import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate950
 import com.example.zpi_android.ui.theme.ZpiandroidTheme
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 @Composable
 fun TrainingRoute(
@@ -82,6 +90,8 @@ fun TrainingRoute(
             onFinishSet = viewModel::finishSet,
             onDiscardSet = viewModel::discardSet,
             onFinishTraining = viewModel::finishTraining,
+            onContinue = viewModel::continueTraining,
+            onCorrectSet = viewModel::correctLastSet,
             onReconnect = viewModel::reconnect,
             onDismissMessage = viewModel::dismissMessage,
         ),
@@ -97,6 +107,8 @@ data class TrainingActions(
     val onFinishSet: () -> Unit = {},
     val onDiscardSet: () -> Unit = {},
     val onFinishTraining: () -> Unit = {},
+    val onContinue: () -> Unit = {},
+    val onCorrectSet: (reps: Int?, weightKg: Double?) -> Unit = { _, _ -> },
     val onReconnect: () -> Unit = {},
     val onDismissMessage: () -> Unit = {},
 )
@@ -137,6 +149,7 @@ fun TrainingScreen(state: TrainingUiState, actions: TrainingActions) {
                 TrainingStage.COUNTDOWN, TrainingStage.CALIBRATING -> PreparationContent(state, actions)
                 TrainingStage.IN_SET -> SetContent(state, actions)
                 TrainingStage.FINISHING_SET -> Progress("Kończę serię – czekam na ostatnie fazy ruchu…")
+                TrainingStage.SET_SUMMARY -> SavedSetContent(state, actions)
                 TrainingStage.SAVING -> Progress("Zapisuję trening…")
             }
         }
@@ -265,16 +278,79 @@ private fun SetContent(state: TrainingUiState, actions: TrainingActions) {
         )
         Text("${phaseLabel(live.phase)} · ${formatClock(now - startedAt)}", color = Slate300, fontSize = 14.sp)
     }
-    AppPanel(contentSpacing = 6.dp) {
-        PanelTitle("Prędkość sztangi", if (live.isMotionReliable) "w górę dodatnia" else "pomiar niepewny – zatrzymaj sztangę na chwilę")
-        Text("${formatVelocity(live.velocityMetersPerSecond)} m/s", color = Slate200, fontSize = 32.sp, fontWeight = FontWeight.Black)
-        live.repetitions.lastOrNull { it.meanConcentricVelocityMetersPerSecond != null }?.let { last ->
-            Text("Powtórzenie ${last.number}: średnio ${formatVelocity(last.meanConcentricVelocityMetersPerSecond!!)} m/s", color = Slate300, fontSize = 13.sp)
-        }
-    }
+    if (state.settings.movementDynamics || state.settings.symmetryTracking) VelocityPanel(live)
     if (state.settings.pauseTracking) PausePanel(state, now)
     Button(onClick = actions.onFinishSet, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Zakończ serię", fontWeight = FontWeight.Bold) }
     TextButton(onClick = actions.onDiscardSet, modifier = Modifier.fillMaxWidth()) { Text("Odrzuć serię", color = Slate400) }
+}
+
+@Composable
+private fun VelocityPanel(live: DeadLiftSessionState) {
+    val direction = directionOf(live.velocityMetersPerSecond)
+    val accent = when (direction) {
+        MovementDirection.UP -> ChartColors.Primary
+        MovementDirection.DOWN -> ChartColors.Right
+        MovementDirection.STILL -> Slate400
+    }
+    val caption = when (direction) {
+        MovementDirection.UP -> "↑ w górę"
+        MovementDirection.DOWN -> "↓ w dół"
+        MovementDirection.STILL -> "postój"
+    }
+    AppPanel(contentSpacing = 6.dp) {
+        PanelTitle(
+            "Prędkość sztangi",
+            if (live.isMotionReliable) "Kreska na skali: najszybszy ruch w górę w tej serii" else "Pomiar niepewny – postaw sztangę na chwilę na podłodze",
+        )
+        SpeedGauge(
+            value = abs(live.velocityMetersPerSecond).toFloat(),
+            maxValue = GAUGE_MAX_METERS_PER_SECOND,
+            unit = "m/s",
+            accent = accent,
+            peakValue = live.repetitions.mapNotNull { it.peakConcentricVelocityMetersPerSecond }.maxOrNull()?.toFloat(),
+            caption = caption,
+            valueText = if (live.isMotionReliable) formatVelocity(abs(live.velocityMetersPerSecond)) else "—",
+            modifier = Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally),
+        )
+        live.repetitions.lastOrNull { it.meanConcentricVelocityMetersPerSecond != null }?.let { last ->
+            Text(
+                "Powtórzenie ${last.number}: średnio ${formatVelocity(last.meanConcentricVelocityMetersPerSecond!!)} m/s w górę",
+                color = Slate300,
+                fontSize = 13.sp,
+                modifier = Modifier.align(Alignment.CenterHorizontally),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SavedSetContent(state: TrainingUiState, actions: TrainingActions) {
+    val record = state.lastRecord ?: return
+    val nextSet = state.nextSetNumber
+    ScreenHeader("Seria ${record.setNumber} zapisana", state.templateName)
+    if (state.lastSet?.hadDataGap == true) {
+        AppPanel(borderColor = Red400) {
+            Text(
+                "W trakcie serii zabrakło danych z modułu. Prędkość ruchów z tego czasu nie została zmierzona, a liczba powtórzeń może być niepełna.",
+                color = Red400,
+                fontSize = 12.sp,
+            )
+        }
+    }
+    SetSummaryContent(
+        record = record,
+        settings = state.settings,
+        editable = true,
+        onCorrect = actions.onCorrectSet,
+        charts = state.lastCharts,
+    )
+    Button(onClick = actions.onContinue, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+        Text(
+            if (nextSet <= state.plannedSetCount) "Następna seria ($nextSet z ${state.plannedSetCount})" else "Seria dodatkowa",
+            fontWeight = FontWeight.Bold,
+        )
+    }
+    OutlinedButton(onClick = actions.onFinishTraining, modifier = Modifier.fillMaxWidth()) { Text("Zakończ trening") }
 }
 
 @Composable
@@ -355,6 +431,7 @@ private fun phaseLabel(phase: MovementPhase): String = when (phase) {
 
 private const val TICK_MS = 200L
 private const val CONNECTION_LOST_MS = 5_000L
+private const val GAUGE_MAX_METERS_PER_SECOND = 1.5f
 
 @Preview
 @Composable
@@ -395,6 +472,39 @@ private fun TrainingReadyPreview() {
                 plan = TrainingPlan(sets = List(3) { SetStep(reps = 5, weightKg = 100.0) }),
                 nextSetNumber = 2,
                 lastSet = DeadLiftSetResult(0, 25_000, listOf(Repetition(1, 900, 3_100, 0.52, 0.81, 3.1)), emptyList(), hadDataGap = false, velocity = null, acceleration = null),
+            ),
+            actions = TrainingActions(),
+        )
+    }
+}
+
+@Preview(heightDp = 1400)
+@Composable
+private fun TrainingSavedSetPreview() {
+    val result = DeadLiftSetResult(
+        startedAtMs = 0,
+        durationMs = 9_500,
+        repetitions = listOf(
+            Repetition(1, 900, 3_100, 0.62, 0.95, 3.4),
+            Repetition(2, 3_900, 6_100, 0.57, 0.88, 3.1),
+            Repetition(3, 6_900, 9_100, 0.49, 0.79, 2.8),
+        ),
+        bottomPauses = listOf(BottomPause(3_100, 3_900), BottomPause(6_100, 6_900)),
+        hadDataGap = false,
+        velocity = MotionCurve((0L..9_500L step 100L).toList(), (0L..9_500L step 100L).map { kotlin.math.sin(it / 700.0) * 0.6 }),
+        acceleration = null,
+    )
+    val settings = TrackingSettingsStep(pauseTracking = true)
+    ZpiandroidTheme {
+        TrainingScreen(
+            state = TrainingUiState(
+                stage = TrainingStage.SET_SUMMARY,
+                templateName = "Martwy ciąg",
+                plan = TrainingPlan(sets = List(3) { SetStep(reps = 3, weightKg = 100.0) }, settings = settings),
+                nextSetNumber = 2,
+                lastSet = result,
+                lastRecord = result.toSetRecord(1, SetStep(reps = 3, weightKg = 100.0), settings),
+                lastCharts = result.toSetCharts(1),
             ),
             actions = TrainingActions(),
         )

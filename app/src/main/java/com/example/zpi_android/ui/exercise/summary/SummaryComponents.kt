@@ -162,9 +162,12 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
         if (settings.movementDynamics || settings.symmetryTracking) {
             record.peakAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
-            record.reps.mapNotNull { it.meanConcentricVelocityMetersPerSecond }.takeIf { it.isNotEmpty() }?.let { velocities ->
-                add { m -> StatTile("Średnia prędkość w górę", "${formatVelocity(velocities.average())} m/s", m, note = "z ${velocities.size} powtórzeń") }
+            record.meanConcentricVelocity?.let { mean ->
+                add { m ->
+                    StatTile("Śr. prędkość w górę", "${formatVelocity(mean)} m/s", m, note = "z ${record.measuredVelocityReps} powtórzeń", highlight = true)
+                }
             }
+            record.peakConcentricVelocity?.let { peak -> add { m -> StatTile("Maks. prędkość w górę", "${formatVelocity(peak)} m/s", m) } }
         }
         record.symmetry?.let { symmetry ->
             add { m ->
@@ -426,6 +429,12 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
         if (settings.pauseTracking) {
             add { m -> StatTile("Pauzy", totals.totalPauseMs?.let(::formatPause) ?: "—", m, note = "łączny czas") }
         }
+        if (settings.movementDynamics || settings.symmetryTracking) {
+            result.meanConcentricVelocity?.let { mean ->
+                add { m -> StatTile("Śr. prędkość w górę", "${formatVelocity(mean)} m/s", m, note = "wszystkie powtórzenia", highlight = true) }
+            }
+            result.peakConcentricVelocity?.let { peak -> add { m -> StatTile("Maks. prędkość w górę", "${formatVelocity(peak)} m/s", m) } }
+        }
         totals.maxAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
         if (settings.symmetryTracking) {
             add { m ->
@@ -451,6 +460,12 @@ private fun ExerciseCharts(result: ExerciseResult) {
         AppPanel {
             PanelTitle("Powtórzenia w seriach", "Z uwzględnieniem korekt")
             GimuBarChart(series = listOf(ChartSeries("Powtórzenia", sets.map { it.effectiveReps?.toDouble() ?: 0.0 }, ChartColors.Primary)), yUnit = "")
+        }
+    }
+    if (sets.any { it.meanConcentricVelocity != null }) {
+        AppPanel {
+            PanelTitle("Średnia prędkość w górę w seriach", "Średnia z powtórzeń każdej serii")
+            GimuBarChart(series = listOf(ChartSeries("Prędkość", sets.map { it.meanConcentricVelocity ?: 0.0 }, ChartColors.Primary)), yUnit = "m/s")
         }
     }
     if (sets.any { it.volumeKg != null }) {
