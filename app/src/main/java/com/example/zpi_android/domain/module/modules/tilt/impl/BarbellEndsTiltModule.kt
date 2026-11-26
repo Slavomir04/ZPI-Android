@@ -56,13 +56,13 @@ class BarbellEndsTiltModule(
         return getState()
     }
 
-    override fun calibrate(side: BarbellSide): Boolean = sensor(side).calibrate()
+    override fun calibrate(side: BarbellSide, samples: List<ImuData>) = sensor(side).calibrate(samples)
 
-    override fun calibrate(): Boolean {
+    override fun calibrate(samples: List<ImuData>) {
         val assigned = listOf(leftSensor, rightSensor).filter { it.state.configuration != null }
-        if (assigned.isEmpty() || assigned.any { it.state.rawTiltDegrees == null }) return false
-        assigned.forEach { it.calibrate() }
-        return true
+        check(assigned.isNotEmpty()) { "Assign at least one device before calibrating" }
+        val offsets = assigned.map { sensor -> sensor to sensor.calibrationOffset(samples) }
+        offsets.forEach { (sensor, offset) -> sensor.setCalibrationOffset(offset) }
     }
 
     fun clearCalibration(side: BarbellSide): BarbellEndsTiltState {

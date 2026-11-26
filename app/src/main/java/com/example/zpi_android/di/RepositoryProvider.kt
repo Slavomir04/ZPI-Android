@@ -1,9 +1,9 @@
 package com.example.zpi_android.di
 
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
-import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseDataRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
-import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseTemplateRepository
+import com.example.zpi_android.data.powersync.exercise_data.PowerSyncExerciseDataRepository
+import com.example.zpi_android.data.powersync.template.PowerSyncExerciseTemplateRepository
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.device.IDeviceRepository
 import com.example.zpi_android.domain.exercise.IExerciseDataRepository

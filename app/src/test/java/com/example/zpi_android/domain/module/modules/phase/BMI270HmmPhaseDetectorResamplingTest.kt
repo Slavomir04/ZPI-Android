@@ -64,7 +64,7 @@ class BMI270HmmPhaseDetectorResamplingTest {
     }
 
     @Test
-    fun duplicatesOldSamplesOtherDevicesAndWrongRangesDoNotAffectInterpolation() {
+    fun interpolationIgnoresDeviceIdsAndRejectsDuplicatesOldSamplesAndWrongRanges() {
         val recording = record(listOf(
             listOf(sample(0, 0), sample(50_000, 50)),
             listOf(
@@ -77,7 +77,7 @@ class BMI270HmmPhaseDetectorResamplingTest {
         ))
 
         assertEquals(listOf(0L, 100_000L, 200_000L), recording.timestamps)
-        assertChannels(listOf(0, 100, 200), recording.features)
+        assertChannels(listOf(0, 900, 200), recording.features)
     }
 
     @Test
@@ -98,14 +98,14 @@ class BMI270HmmPhaseDetectorResamplingTest {
     }
 
     @Test
-    fun resetAndCalibrationClearGridAndUseLastRawSampleEvenOffGrid() {
+    fun resetAndCalibrationClearGridAndUseSuppliedSampleEvenOffGrid() {
         val features = mutableListOf<DoubleArray>()
         val detector = createDetector(features)
         try {
             detector.onStart()
-            detector.update(listOf(sample(17_000, 0), sample(77_000, 60)))
+            detector.update(listOf(sample(17_000, 0), sample(77_000, 30)))
             assertEquals(1, features.size)
-            detector.calibrate()
+            detector.calibrate(listOf(sample(77_000, 60)))
             features.clear()
             detector.update(listOf(sample(30_000, 60), sample(80_000, 60), sample(130_000, 60)))
             assertEquals(2, features.size)

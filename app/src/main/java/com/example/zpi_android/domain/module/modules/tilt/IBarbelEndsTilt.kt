@@ -14,12 +14,12 @@ interface IBarbelEndsTilt : IModule<ImuData, BarbellEndsTiltState> {
     /**
      * Set reference point of [BarbellSide]
      */
-    fun calibrate(side: BarbellSide): Boolean
+    fun calibrate(side: BarbellSide, samples:List<ImuData>)
 
     /**
      * Set reference point
      */
-    fun calibrate(): Boolean
+    fun calibrate(samples:List<ImuData>)
 
 }
 

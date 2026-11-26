@@ -3,6 +3,7 @@ package com.example.zpi_android.domain.module.modules.phase
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.zpi_android.data.ImuData
+import com.example.zpi_android.di.ModulesProvider
 import com.example.zpi_android.domain.module.ImuLowPassFilter
 import com.example.zpi_android.domain.module.ModuleService
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
@@ -129,6 +130,7 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
     @Test
     fun factoryCreatesHmmWithInterfaceCalibrationAndServiceUpsertsIt() = runBlocking<Unit> {
         val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        val phaseDetectorFactory = ModulesProvider().providePhaseDetectorFactory(assets)
         val service = ModuleService(
             source = MutableSharedFlow(),
             scope = this,
@@ -136,7 +138,7 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
         )
         try {
             val state = service.registerModule(
-                moduleBuilder = { BMI270HmmPhaseDetector.create(assets, DoubleArray(6)) },
+                moduleBuilder = phaseDetectorFactory,
                 routes = setOf("bmi270"),
                 identifier = "phase",
                 stateType = PhaseDetectorState::class,
@@ -154,12 +156,11 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
                 accelX = 0, accelY = 0, accelZ = 8_192, gyroX = 0, gyroY = 0, gyroZ = 0,
             )
             service.modifyModule("phase", PhaseDetectorState::class) {
-                it.update(listOf(calibration))
-                (it as IPhaseDetectorModule).calibrate()
+                (it as IPhaseDetectorModule).calibrate(listOf(calibration))
                 assertEquals(MovementPhase.REST, it.getState().phase)
             }
             val replacement = service.registerModule(
-                moduleBuilder = { BMI270HmmPhaseDetector.create(assets, listOf(calibration)) },
+                moduleBuilder = phaseDetectorFactory,
                 routes = setOf("bmi270"),
                 identifier = "phase",
                 stateType = PhaseDetectorState::class,

@@ -13,7 +13,7 @@ interface IMotionModule : IModule<ImuData, MotionState>{
     /**
      * Set reference point
      */
-    fun calibrate()
+    fun calibrate(samples:List<ImuData>)
 }
 
 data class MotionState(

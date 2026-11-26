@@ -16,6 +16,8 @@ class BMI270HmmPhaseDetector internal constructor(
     private val currentTimeMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val elapsedRealtimeUs: () -> Long = { SystemClock.elapsedRealtimeNanos() / 1_000L },
 ) : IPhaseDetectorModule {
+    constructor(assets: AssetManager) : this(assets, DoubleArray(6))
+
     constructor(
         assets: AssetManager,
         calibrationOffsets: DoubleArray,
@@ -169,12 +171,7 @@ class BMI270HmmPhaseDetector internal constructor(
         return state
     }
 
-    override fun calibrate() {
-        val sample = checkNotNull(lastSample) { "Calibration requires a current sensor sample" }
-        calibrate(listOf(sample))
-    }
-
-    fun calibrate(samples: List<ImuData>) {
+    override fun calibrate(samples: List<ImuData>) {
         require(samples.isNotEmpty()) { "Calibration requires samples from one device" }
         val first = samples.first()
         require(samples.all {

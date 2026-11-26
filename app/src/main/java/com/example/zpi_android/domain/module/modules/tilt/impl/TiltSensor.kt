@@ -36,10 +36,20 @@ internal class TiltSensor(configuration: TiltSensorConfiguration? = null) {
         )
     }
 
-    fun calibrate(): Boolean {
-        val rawTilt = state.rawTiltDegrees ?: return false
-        state = state.copy(calibrationOffsetDegrees = rawTilt)
-        return true
+    fun calibrate(samples: List<ImuData>) {
+        setCalibrationOffset(calibrationOffset(samples))
+    }
+
+    fun calibrationOffset(samples: List<ImuData>): Double {
+        val configuration = checkNotNull(state.configuration) { "Assign a device before calibrating" }
+        val aggregate = samples.filter { it.deviceId == configuration.deviceId }.aggregate()
+        return requireNotNull(aggregate?.inclination(configuration)) {
+            "Calibration requires valid gravity measurements for device ${configuration.deviceId}"
+        }
+    }
+
+    fun setCalibrationOffset(offset: Double) {
+        state = state.copy(calibrationOffsetDegrees = offset)
     }
 
     fun clearCalibration() {

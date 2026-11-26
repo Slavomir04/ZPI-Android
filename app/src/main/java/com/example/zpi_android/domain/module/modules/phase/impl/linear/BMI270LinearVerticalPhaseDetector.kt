@@ -67,10 +67,10 @@ class BMI270LinearVerticalPhaseDetector(
 
     override fun getState(): PhaseDetectorState = state
 
-    override fun calibrate() {
-        referenceAccelerationG = checkNotNull(
-            lastSamples.values.maxByOrNull { it.receptionTimestampUs }?.accelerationInG(),
-        ) { "Calibration requires a current sensor sample" }
+    override fun calibrate(samples: List<ImuData>) {
+        val accelerations = samples.mapNotNull { it.accelerationInG() }
+        require(accelerations.isNotEmpty()) { "Calibration requires at least one valid accelerometer sample" }
+        referenceAccelerationG = accelerations.average()
         pendingPhase = MovementPhase.REST
         pendingSinceUs = null
         state = PhaseDetectorState(MovementPhase.REST)

@@ -10,14 +10,19 @@ import org.junit.Test
 
 class BMI270LinearVerticalPhaseDetectorTest {
     @Test
-    fun calibrationUsesCurrentAccelerationAndSurvivesReset() {
+    fun calibrationAveragesSuppliedSamplesAndSurvivesReset() {
         val module: IPhaseDetectorModule = BMI270LinearVerticalPhaseDetector(
             Thresholds(outboundDurationMs = 0, returnDurationMs = 0, restDurationMs = 0),
         )
-        assertThrows(IllegalStateException::class.java) { module.calibrate() }
-        module.update(listOf(imuSample(controllerTimestampUs = 0, accelZ = 24_576)))
+        val initial = module.getState()
+        module.calibrate(emptyList())
+        assertSame(initial, module.getState())
 
-        module.calibrate()
+        module.calibrate(listOf(
+            imuSample(controllerTimestampUs = 0, accelZ = 20_480),
+            imuSample(controllerTimestampUs = 1_000, accelRangeRaw = 1, accelZ = 14_336),
+            imuSample(controllerTimestampUs = 2_000, accelRangeRaw = 4),
+        ))
 
         assertEquals(MovementPhase.REST, module.getState().phase)
         assertEquals(MovementPhase.REST, module.update(listOf(
@@ -26,11 +31,35 @@ class BMI270LinearVerticalPhaseDetectorTest {
         assertEquals(MovementPhase.OUTBOUND, module.update(listOf(
             imuSample(controllerTimestampUs = 2_000, accelZ = 28_672),
         )).phase)
-        module.reset()
-        assertThrows(IllegalStateException::class.java) { module.calibrate() }
+        val reset = module.reset()
+        module.calibrate(listOf(imuSample(accelRangeRaw = 4)))
+        module.calibrate(listOf(imuSample(accelZ = 0)))
+        assertSame(reset, module.getState())
         assertEquals(MovementPhase.REST, module.update(listOf(
             imuSample(controllerTimestampUs = 0, accelZ = 24_576),
         )).phase)
+    }
+
+    @Test
+    fun calibrationRejectsUnrelatedDevicesAndKeepsCalibratedDevicesAcrossReset() {
+        val module = immediateModule()
+        val left = imuSample(deviceId = "left")
+        val right = imuSample(deviceId = "right")
+        val foreign = imuSample(deviceId = "foreign")
+        assertThrows(IllegalArgumentException::class.java) { module.calibrate(listOf(left, right)) }
+
+        val state = module.update(listOf(left, right))
+        assertThrows(IllegalArgumentException::class.java) {
+            module.calibrate(listOf(foreign.copy(accelRangeRaw = 4)))
+        }
+        assertSame(state, module.getState())
+
+        module.calibrate(listOf(left, right))
+        val reset = module.reset()
+        assertThrows(IllegalArgumentException::class.java) { module.calibrate(listOf(foreign)) }
+        assertSame(reset, module.getState())
+        module.calibrate(listOf(right))
+        assertEquals(MovementPhase.REST, module.getState().phase)
     }
 
     @Test
@@ -44,7 +73,7 @@ class BMI270LinearVerticalPhaseDetectorTest {
             imuSample(controllerTimestampUs = 110_000, accelZ = 24_576),
         ))
 
-        module.calibrate()
+        module.calibrate(listOf(imuSample(controllerTimestampUs = 110_000, accelZ = 24_576)))
 
         assertEquals(MovementPhase.REST, module.update(listOf(
             imuSample(controllerTimestampUs = 160_000, accelZ = 28_672),

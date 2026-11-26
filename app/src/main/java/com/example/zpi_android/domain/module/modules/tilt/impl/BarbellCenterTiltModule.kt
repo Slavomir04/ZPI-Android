@@ -29,7 +29,7 @@ class BarbellCenterTiltModule(
         return getState()
     }
 
-    override fun calibrate(): Boolean = sensor.calibrate()
+    override fun calibrate(samples: List<ImuData>) = sensor.calibrate(samples)
 
     fun clearCalibration(): BarbellCenterTiltState {
         sensor.clearCalibration()

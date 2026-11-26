@@ -20,7 +20,7 @@ import kotlin.math.abs
 
 class BMI270HmmPhaseDetectorTest {
     @Test
-    fun interfaceCalibrationUsesLastAcceptedSampleAndClearsHmmHistory() {
+    fun interfaceCalibrationUsesSuppliedSamplesRegardlessOfDeviceIdAndClearsHmmHistory() {
         val observedFeatures = mutableListOf<DoubleArray>()
         val detector = BMI270HmmPhaseDetector(
             classifierFactory = {
@@ -39,29 +39,38 @@ class BMI270HmmPhaseDetectorTest {
         val module: IPhaseDetectorModule = detector
         try {
             detector.onStart()
-            assertThrows(IllegalStateException::class.java) { module.calibrate() }
             val sample = samples.first()
             repeat(detector.lag + 1) { index ->
                 module.update(listOf(sample.copy(
                     controllerTimestampUs = index * 100_000L,
                     receptionTimestampUs = index * 100_000L,
+                    accelX = Short.MAX_VALUE,
                 )))
             }
-            assertTrue(detector.latestPrediction != null)
-            module.update(listOf(sample.copy(deviceId = "other", accelX = Short.MAX_VALUE)))
+            val prediction = requireNotNull(detector.latestPrediction)
+            val incompatible = sample.copy(accelRangeRaw = (sample.accelRangeRaw + 1) % 4)
+            module.calibrate(emptyList())
+            module.calibrate(listOf(incompatible))
+            module.calibrate(listOf(sample, incompatible))
+            module.calibrate(listOf(incompatible.copy(deviceId = "other")))
+            assertSame(prediction, detector.latestPrediction)
 
-            module.calibrate()
+            module.calibrate(listOf(
+                sample.copy(deviceId = "first", accelX = 128),
+                sample.copy(deviceId = "second", accelX = -128),
+            ))
 
             assertEquals(MovementPhase.REST, module.getState().phase)
             assertEquals(null, detector.latestPrediction)
+            val sizeBeforeUpdate = observedFeatures.size
             module.update(listOf(sample.copy(
+                accelX = 0,
                 controllerTimestampUs = (detector.lag + 1) * 100_000L,
                 receptionTimestampUs = (detector.lag + 1) * 100_000L,
             )))
+            assertEquals(sizeBeforeUpdate + 1, observedFeatures.size)
             assertTrue(observedFeatures.last().all { abs(it) < 1e-10 })
             assertEquals(null, detector.latestPrediction)
-            module.reset()
-            assertThrows(IllegalStateException::class.java) { module.calibrate() }
         } finally {
             detector.onClose()
         }
@@ -127,7 +136,7 @@ class BMI270HmmPhaseDetectorTest {
     }
 
     @Test
-    fun duplicatesOlderSamplesOtherDevicesAndWrongRangesDoNotAdvanceThePipeline() {
+    fun duplicatesOlderSamplesAndWrongRangesDoNotAdvanceThePipeline() {
         withDetector { detector ->
             for ((index, sample) in samples.withIndex()) {
                 val state = detector.update(listOf(sample))
@@ -179,10 +188,24 @@ class BMI270HmmPhaseDetectorTest {
                     assertEquals(reference.phases[index].phase(), detector.update(listOf(sample)).phase)
                 }
             }
-            assertThrows(IllegalArgumentException::class.java) { detector.calibrate(emptyList()) }
-            assertThrows(IllegalArgumentException::class.java) {
-                detector.calibrate(listOf(calibration.first(), calibration.first().copy(deviceId = "other")))
-            }
+        }
+    }
+
+    @Test
+    fun ignoresIncompatibleCalibrationBeforeStartingModel() {
+        val detector = createDetector()
+        try {
+            val sample = samples.first()
+            detector.calibrate(listOf(sample.copy(
+                deviceId = "other",
+                accelRangeRaw = (sample.accelRangeRaw + 1) % 4,
+            )))
+
+            detector.onStart()
+            detector.update(listOf(sample))
+            assertEquals(1, detector.flush().size)
+        } finally {
+            detector.onClose()
         }
     }
 

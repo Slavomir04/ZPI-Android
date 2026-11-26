@@ -159,9 +159,8 @@ class BMI270HmmPhaseDetectorTimestampTest {
             detector.onStart()
             val state = detector.update(listOf(
                 sample(CONTROLLER_US, RECEPTION_US, 0),
-                sample(CONTROLLER_US + 200_000, RECEPTION_US + 200_000, 100),
+                sample(CONTROLLER_US + 200_000, RECEPTION_US + 200_000, 100).copy(deviceId = "other"),
                 sample(CONTROLLER_US + 100_000, RECEPTION_US + 3_000_000, 100),
-                sample(CONTROLLER_US + 1_000_000, RECEPTION_US + 4_000_000, 100).copy(deviceId = "other"),
                 sample(CONTROLLER_US + 2_000_000, RECEPTION_US + 5_000_000, 100).copy(accelRangeRaw = 0),
             ))
 
@@ -181,19 +180,20 @@ class BMI270HmmPhaseDetectorTimestampTest {
             repeat(3) { recording ->
                 clock.epochMillis = EPOCH_MS + recording * 10_000L + 5_000
                 clock.elapsedUs = RECEPTION_US + recording * 10_000_000L + 5_000_000
-                val state = detector.update((0..2).map { index ->
+                val batch = (0..2).map { index ->
                     sample(
                         index * 100_000L,
                         RECEPTION_US + recording * 10_000_000L + 200_000,
                         if (recording < 2) 100 else 200,
                     )
-                })
+                }
+                val state = detector.update(batch)
 
                 assertEquals(MovementPhase.OUTBOUND, state.phase)
                 assertEquals(EPOCH_MS + recording * 10_000L, state.timestamp)
                 assertEquals(state.timestamp, detector.getRealtimeState().timestamp)
                 if (recording == 0) detector.reset()
-                if (recording == 1) detector.calibrate()
+                if (recording == 1) detector.calibrate(batch)
             }
         } finally {
             detector.onClose()

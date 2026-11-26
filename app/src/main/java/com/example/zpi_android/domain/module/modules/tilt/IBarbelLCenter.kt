@@ -10,7 +10,7 @@ interface IBarbelLCenter : IModule<ImuData, BarbellCenterTiltState> {
     /**
      * Set reference point
      */
-    fun calibrate(): Boolean
+    fun calibrate(samples:List<ImuData>)
 
 }
 

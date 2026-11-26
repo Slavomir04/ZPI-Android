@@ -11,12 +11,14 @@ import org.junit.Test
 
 class BarbellCenterTiltModuleTest {
     @Test
-    fun unassignedModuleHasNoReadingsAndCannotCalibrate() {
+    fun unassignedModuleHasNoReadingsAndRejectsCalibrationSamples() {
         val module: IBarbelLCenter = BarbellCenterTiltModule.create()
 
         assertEquals(BarbellCenterTiltState(), module.getState())
         assertEquals(BarbellCenterTiltState(), module.update(listOf(imuSample())))
-        assertFalse(module.calibrate())
+        module.calibrate(emptyList())
+        assertThrows(IllegalArgumentException::class.java) { module.calibrate(listOf(imuSample())) }
+        assertEquals(BarbellCenterTiltState(), module.getState())
     }
 
     @Test
@@ -81,32 +83,45 @@ class BarbellCenterTiltModuleTest {
     @Test
     fun cannotMeasureOrCalibrateWithoutGravity() {
         val module: IBarbelLCenter = BarbellCenterTiltModule(TiltSensorConfiguration("sensor"))
-        val state = module.update(listOf(imuSample(accelZ = 0))).center
+        val samples = listOf(imuSample(accelZ = 1_000), imuSample(accelZ = -1_000))
+        val state = module.update(samples).center
 
         assertNull(state.rawTiltDegrees)
         assertNull(state.tiltDegrees)
         assertTrue(state.updatedInLastBatch)
-        assertFalse(module.calibrate())
-        assertFalse(module.getState().center.isCalibrated)
+        module.calibrate(samples)
+        assertEquals(state, module.getState().center)
     }
 
     @Test
-    fun calibrationUsesCurrentTiltAsZeroAndCanBeCleared() {
+    fun calibrationUsesSuppliedSamplesAsZeroAndCanBeCleared() {
         val module = BarbellCenterTiltModule(TiltSensorConfiguration("sensor"))
-        module.update(listOf(imuSample(accelX = 1_000, accelZ = 1_000)))
+        val before = module.update(listOf(imuSample(controllerTimestampUs = 2_000))).center
 
-        assertTrue(module.calibrate())
-        assertTrue(module.getState().center.isCalibrated)
-        assertEquals(0.0, requireNotNull(module.getState().center.tiltDegrees), 1e-12)
+        module.calibrate(listOf(
+            imuSample(accelX = 2_000, accelZ = 0),
+            imuSample(accelZ = 2_000),
+        ))
+        val calibrated = module.getState().center
+        assertEquals(45.0, requireNotNull(calibrated.calibrationOffsetDegrees), 1e-12)
+        assertEquals(before, calibrated.copy(calibrationOffsetDegrees = null))
+        assertEquals(-45.0, requireNotNull(calibrated.tiltDegrees), 1e-12)
+        module.calibrate(emptyList())
+        module.calibrate(listOf(imuSample(accelZ = 0)))
+        assertThrows(IllegalArgumentException::class.java) {
+            module.calibrate(listOf(imuSample(), imuSample("other")))
+        }
+        assertEquals(calibrated, module.getState().center)
 
-        val relative = module.update(listOf(imuSample(controllerTimestampUs = 2_000))).center
-        assertEquals(45.0, requireNotNull(relative.calibrationOffsetDegrees), 1e-12)
-        assertEquals(-45.0, requireNotNull(relative.tiltDegrees), 1e-12)
+        val relative = module.update(listOf(
+            imuSample(controllerTimestampUs = 3_000, accelX = 1_000, accelZ = 1_000),
+        )).center
+        assertEquals(0.0, requireNotNull(relative.tiltDegrees), 1e-12)
 
         val cleared = module.clearCalibration().center
         assertFalse(cleared.isCalibrated)
         assertEquals(relative.copy(calibrationOffsetDegrees = null), cleared)
-        assertEquals(0.0, requireNotNull(cleared.tiltDegrees), 1e-12)
+        assertEquals(45.0, requireNotNull(cleared.tiltDegrees), 1e-12)
     }
 
     @Test
@@ -126,8 +141,9 @@ class BarbellCenterTiltModuleTest {
     fun assignmentRetainsStateForSameConfigurationAndClearsItForChangedConfiguration() {
         val configuration = TiltSensorConfiguration("sensor")
         val module: IBarbelLCenter = BarbellCenterTiltModule(configuration)
-        module.update(listOf(imuSample(accelX = 1_000, accelZ = 1_000)))
-        module.calibrate()
+        val samples = listOf(imuSample(accelX = 1_000, accelZ = 1_000))
+        module.update(samples)
+        module.calibrate(samples)
         val calibrated = module.getState()
 
         assertEquals(calibrated, module.assignDevice(configuration.copy()))
@@ -144,8 +160,9 @@ class BarbellCenterTiltModuleTest {
     fun changedMountingConfigurationClearsPrivateTimestampHistory() {
         val configuration = TiltSensorConfiguration("sensor")
         val module: IBarbelLCenter = BarbellCenterTiltModule(configuration)
-        module.update(listOf(imuSample(controllerTimestampUs = 10_000, accelX = 1_000, accelZ = 1_000)))
-        module.calibrate()
+        val samples = listOf(imuSample(controllerTimestampUs = 10_000, accelX = 1_000, accelZ = 1_000))
+        module.update(samples)
+        module.calibrate(samples)
 
         module.assignDevice(configuration.copy(invertDirection = true))
         val state = module.update(listOf(imuSample(accelX = 1_000, accelZ = 1_000))).center
@@ -159,8 +176,9 @@ class BarbellCenterTiltModuleTest {
     fun resetRetainsAssignmentAndClearsReadingsCalibrationAndTimestampHistory() {
         val configuration = TiltSensorConfiguration("sensor")
         val module: IBarbelLCenter = BarbellCenterTiltModule(configuration)
-        module.update(listOf(imuSample(controllerTimestampUs = 2_000)))
-        module.calibrate()
+        val samples = listOf(imuSample(controllerTimestampUs = 2_000))
+        module.update(samples)
+        module.calibrate(samples)
 
         val state = module.reset()
 

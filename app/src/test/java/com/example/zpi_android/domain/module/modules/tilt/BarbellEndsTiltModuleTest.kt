@@ -82,15 +82,14 @@ class BarbellEndsTiltModuleTest {
     @Test
     fun calibratesAndClearsCalibrationForSelectedSideOnly() {
         val module = BarbellEndsTiltModule(left, right)
-        module.update(listOf(
-            imuSample("left", accelX = -1_000, accelZ = 1_000),
-            imuSample("right", accelX = 1_000, accelZ = 1_000),
-        ))
+        val leftSample = imuSample("left", accelX = -1_000, accelZ = 1_000)
+        val rightSample = imuSample("right", accelX = 1_000, accelZ = 1_000)
+        module.update(listOf(leftSample, rightSample))
 
-        assertTrue(module.calibrate(BarbellSide.LEFT))
+        module.calibrate(BarbellSide.LEFT, listOf(leftSample))
         assertEquals(0.0, requireNotNull(module.getState().left.tiltDegrees), 1e-12)
         assertFalse(module.getState().right.isCalibrated)
-        assertTrue(module.calibrate(BarbellSide.RIGHT))
+        module.calibrate(BarbellSide.RIGHT, listOf(rightSample))
 
         val state = module.clearCalibration(BarbellSide.LEFT)
         assertFalse(state.left.isCalibrated)
@@ -107,50 +106,62 @@ class BarbellEndsTiltModuleTest {
     @Test
     fun calibratesAllAssignedSensorsAtomically() {
         val module: IBarbelEndsTilt = BarbellEndsTiltModule(left, right)
-        assertFalse(module.calibrate())
-        assertFalse(module.calibrate(BarbellSide.LEFT))
-        module.update(listOf(imuSample("left", accelX = 1_000, accelZ = 1_000)))
-        assertTrue(module.calibrate(BarbellSide.LEFT))
-        module.update(listOf(imuSample("left", controllerTimestampUs = 2_000)))
-        val before = module.getState()
+        val leftReference = imuSample("left")
+        val rightReference = imuSample("right", accelX = 1_000, accelZ = 1_000)
+        assertThrows(IllegalArgumentException::class.java) {
+            module.calibrate(BarbellSide.LEFT, listOf(leftReference, rightReference))
+        }
+        module.calibrate(BarbellSide.LEFT, listOf(imuSample("left", accelX = 1_000, accelZ = 1_000)))
+        assertEquals(45.0, requireNotNull(module.getState().left.calibrationOffsetDegrees), 1e-12)
+        val before = module.update(listOf(
+            leftReference.copy(receptionTimestampUs = 2_000),
+            rightReference.copy(receptionTimestampUs = 2_000),
+        ))
 
-        assertFalse(module.calibrate())
+        module.calibrate(emptyList())
         assertEquals(before, module.getState())
 
-        module.update(listOf(imuSample("right", accelZ = 0)))
-        assertFalse(module.calibrate())
-        assertEquals(before.left.calibrationOffsetDegrees, module.getState().left.calibrationOffsetDegrees)
+        module.calibrate(listOf(leftReference))
+        assertEquals(before, module.getState())
 
-        module.update(listOf(imuSample("right", controllerTimestampUs = 2_000, accelX = 1_000, accelZ = 1_000)))
-        assertTrue(module.calibrate())
+        module.calibrate(listOf(leftReference, imuSample("right", accelZ = 0)))
+        assertEquals(before, module.getState())
+
+        assertThrows(IllegalArgumentException::class.java) {
+            module.calibrate(listOf(leftReference, rightReference, imuSample("other")))
+        }
+        assertEquals(before, module.getState())
+
+        module.calibrate(listOf(leftReference, rightReference))
         assertTrue(module.getState().left.isCalibrated)
         assertTrue(module.getState().right.isCalibrated)
         assertEquals(0.0, requireNotNull(module.getState().differenceDegrees), 1e-12)
     }
 
     @Test
-    fun calibratesSingleAssignedEndButFailsWhenNoneAreAssigned() {
+    fun calibratesSingleAssignedEndAndRejectsSamplesForAnUnassignedEnd() {
         val module: IBarbelEndsTilt = BarbellEndsTiltModule(right = right)
-        module.update(listOf(imuSample("right")))
+        val samples = listOf(imuSample("right"))
 
-        assertTrue(module.calibrate())
+        module.calibrate(samples)
         assertFalse(module.getState().left.isCalibrated)
         assertTrue(module.getState().right.isCalibrated)
-        assertFalse(module.calibrate(BarbellSide.LEFT))
+        assertThrows(IllegalArgumentException::class.java) { module.calibrate(BarbellSide.LEFT, samples) }
 
-        module.assignDevice(BarbellSide.RIGHT, null)
-        assertFalse(module.calibrate())
+        val unassigned = module.assignDevice(BarbellSide.RIGHT, null)
+        module.calibrate(emptyList())
+        module.calibrate(BarbellSide.RIGHT, emptyList())
+        assertThrows(IllegalArgumentException::class.java) { module.calibrate(samples) }
+        assertEquals(unassigned, module.getState())
     }
 
     @Test
     fun swappingKeepsCalibrationMountingConfigurationAndReadingsWithDevice() {
         val invertedRight = right.copy(longitudinalAxis = ImuAxis.Y, invertDirection = true)
         val module = BarbellEndsTiltModule(left, invertedRight)
-        module.update(listOf(
-            imuSample("left", accelX = -1_000, accelZ = 1_000),
-            imuSample("right", accelY = 1_000, accelZ = 1_000),
-        ))
-        module.calibrate(BarbellSide.LEFT)
+        val leftSample = imuSample("left", accelX = -1_000, accelZ = 1_000)
+        module.update(listOf(leftSample, imuSample("right", accelY = 1_000, accelZ = 1_000)))
+        module.calibrate(BarbellSide.LEFT, listOf(leftSample))
         val before = module.getState()
 
         val swapped = module.swapDevices()
@@ -171,8 +182,9 @@ class BarbellEndsTiltModuleTest {
     @Test
     fun reassigningOrRemovingOneDeviceClearsOnlyItsState() {
         val module: IBarbelEndsTilt = BarbellEndsTiltModule(left, right)
-        module.update(listOf(imuSample("left"), imuSample("right")))
-        module.calibrate()
+        val samples = listOf(imuSample("left"), imuSample("right"))
+        module.update(samples)
+        module.calibrate(samples)
         val before = module.getState()
 
         assertEquals(before, module.assignDevices(left.copy(), right.copy()))
@@ -190,11 +202,12 @@ class BarbellEndsTiltModuleTest {
     @Test
     fun resetKeepsDeviceAssignmentsAndClearsBothReadingsAndCalibrations() {
         val module: IBarbelEndsTilt = BarbellEndsTiltModule(left, right)
-        module.update(listOf(
+        val samples = listOf(
             imuSample("left", controllerTimestampUs = 2_000),
             imuSample("right", controllerTimestampUs = 2_000),
-        ))
-        module.calibrate()
+        )
+        module.update(samples)
+        module.calibrate(samples)
 
         val state = module.reset()
 
