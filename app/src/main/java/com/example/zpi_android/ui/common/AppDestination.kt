@@ -11,6 +11,7 @@ enum class AppDestination(val route: String) {
     HISTORY("history"),
     STATISTICS("statistics"),
     EXERCISE_SUMMARY("exercise_summary"),
+    TRAINING("training"),
 }
 
 object NavArgs {
@@ -37,4 +38,8 @@ object AppRoutes {
     fun exerciseSummary(exerciseId: String): String = "${AppDestination.EXERCISE_SUMMARY.route}/$exerciseId"
 
     fun setSummary(exerciseId: String, setNumber: Int): String = "${AppDestination.EXERCISE_SUMMARY.route}/$exerciseId/set/$setNumber"
+
+    val trainingPattern = "${AppDestination.TRAINING.route}/{${NavArgs.TEMPLATE_ID}}"
+
+    fun training(templateId: String): String = "${AppDestination.TRAINING.route}/$templateId"
 }

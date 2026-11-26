@@ -40,8 +40,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.zpi_android.domain.exercise.BodySide
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTotals
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.ui.common.charts.ChartColors
@@ -55,6 +58,7 @@ import com.example.zpi_android.ui.exercise.formatAcceleration
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatPercent
+import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatVolume
 import com.example.zpi_android.ui.exercise.formatWeight
 import com.example.zpi_android.ui.exercise.setsCountLabel
@@ -113,6 +117,7 @@ fun SetSummaryContent(
     settings: TrackingSettingsStep,
     editable: Boolean,
     onCorrect: (reps: Int?, weightKg: Double?) -> Unit,
+    charts: SetCharts? = null,
 ) {
     if (editable) {
         record.repsMismatch(settings)?.let { mismatch ->
@@ -120,7 +125,8 @@ fun SetSummaryContent(
         }
     }
     SetStatistics(record, settings)
-    SetChartPanels(record, settings)
+    SetMotionCharts(record, settings, charts)
+    SetChartPanels(record, settings, showTrace = charts?.acceleration?.isDrawable != true)
     if (editable) SetCorrectionPanel(record, onCorrect)
 }
 
@@ -156,6 +162,9 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
         if (settings.movementDynamics || settings.symmetryTracking) {
             record.peakAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
+            record.reps.mapNotNull { it.meanConcentricVelocityMetersPerSecond }.takeIf { it.isNotEmpty() }?.let { velocities ->
+                add { m -> StatTile("Średnia prędkość w górę", "${formatVelocity(velocities.average())} m/s", m, note = "z ${velocities.size} powtórzeń") }
+            }
         }
         record.symmetry?.let { symmetry ->
             add { m ->
@@ -173,9 +182,54 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
 }
 
 @Composable
-private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep) {
+private fun SetMotionCharts(record: SetRecord, settings: TrackingSettingsStep, charts: SetCharts?) {
+    if (!settings.movementDynamics && !settings.symmetryTracking) return
+    charts?.velocity?.takeIf { it.isDrawable }?.let { velocity ->
+        MotionChartPanel("Prędkość sztangi", "W górę dodatnia, dryf usunięty po każdym ruchu", velocity, "m/s")
+    }
+    charts?.acceleration?.takeIf { it.isDrawable }?.let { acceleration ->
+        MotionChartPanel("Przyspieszenie sztangi", "W pionie, bez grawitacji", acceleration, "m/s²")
+    }
+    val velocities = record.reps.map { it.meanConcentricVelocityMetersPerSecond }
+    if (velocities.count { it != null } >= 2) {
+        AppPanel {
+            PanelTitle("Średnia prędkość w górę w powtórzeniach", "Spadek pod koniec serii pokazuje zmęczenie")
+            GimuBarChart(series = listOf(ChartSeries("Prędkość", velocities.map { it ?: 0.0 }, ChartColors.Primary)), yUnit = "m/s")
+        }
+    }
+}
+
+@Composable
+private fun MotionChartPanel(title: String, subtitle: String, chart: ChartData, unit: String) {
+    val x = chart.timesMs.map { it / 1000.0 }
+    val series = chart.series.map { item ->
+        ChartSeries(chartLabel(item.key), item.values.map(Float::toDouble), chartColor(item.key))
+    }
+    val zoomHint = if ((x.lastOrNull() ?: 0.0) > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
+    AppPanel {
+        PanelTitle(title, subtitle + zoomHint)
+        GimuLineChart(x = x, series = series, yUnit = unit, xUnit = "s", minY = null, minVisibleX = TRACE_MIN_VISIBLE_SECONDS)
+        if (series.size > 1) ChartLegend(series)
+    }
+}
+
+private fun chartLabel(key: String): String = when (key) {
+    ChartKeys.LEFT -> "Lewe"
+    ChartKeys.RIGHT -> "Prawe"
+    ChartKeys.VELOCITY -> "Prędkość"
+    else -> "Przyspieszenie"
+}
+
+private fun chartColor(key: String): Color = when (key) {
+    ChartKeys.LEFT -> ChartColors.Left
+    ChartKeys.RIGHT -> ChartColors.Right
+    else -> ChartColors.Primary
+}
+
+@Composable
+private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, showTrace: Boolean) {
     val showsDynamics = settings.movementDynamics || settings.symmetryTracking
-    record.trace?.let { trace ->
+    record.trace?.takeIf { showTrace }?.let { trace ->
         val series = buildList {
             trace.left?.let { add(ChartSeries("Lewe", it.map(Float::toDouble), ChartColors.Left)) }
             trace.right?.let { add(ChartSeries("Prawe", it.map(Float::toDouble), ChartColors.Right)) }

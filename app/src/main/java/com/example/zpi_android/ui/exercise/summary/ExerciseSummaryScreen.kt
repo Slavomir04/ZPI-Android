@@ -104,6 +104,7 @@ fun SetSummaryScreen(
             result.template.settings,
             editable = true,
             onCorrect = { reps, weight -> onCorrect(set.setNumber, reps, weight) },
+            charts = state.charts?.forSet(set.setNumber),
         )
     }
 }

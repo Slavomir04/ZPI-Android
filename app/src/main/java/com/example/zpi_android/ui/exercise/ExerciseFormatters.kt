@@ -64,6 +64,8 @@ fun formatPause(millis: Long): String =
 
 fun formatAcceleration(metersPerSecondSquared: Float): String = "%.1f".format(metersPerSecondSquared)
 
+fun formatVelocity(metersPerSecond: Double): String = "%.2f".format(metersPerSecond)
+
 fun formatVolume(kg: Double): String = "${formatWeight(kg)} kg"
 
 fun formatPercent(value: Double): String = "%.0f %%".format(value)
