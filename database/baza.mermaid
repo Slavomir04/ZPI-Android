@@ -57,7 +57,7 @@ erDiagram
     "app.DATA" {
         UUID id PK "NOT NULL"
         UUID exercise_id FK, UK "NOT NULL"
-        JSON imu_samples "NOT NULL"
+        JSON charts "NOT NULL; exercise charts grouped by set"
         JSON chart_settings "NULL"
         BIGINT created_at "NOT NULL; epoch ms UTC"
         BIGINT updated_at "NOT NULL; epoch ms UTC"

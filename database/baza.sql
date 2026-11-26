@@ -63,7 +63,7 @@ CREATE TABLE app."EXERCISE" (
 CREATE TABLE app."DATA" (
     id             UUID NOT NULL PRIMARY KEY,
     exercise_id    UUID NOT NULL UNIQUE,
-    imu_samples    JSON NOT NULL,
+    charts         JSON NOT NULL,
     chart_settings JSON,
     created_at     BIGINT NOT NULL,
     updated_at     BIGINT NOT NULL,

@@ -8,7 +8,7 @@ import com.powersync.db.getStringOptional
 data class DataEntity(
     val id: String,
     val exerciseId: String,
-    val imuSamples: String,
+    val charts: String?,
     val chartSettings: String?,
     val createdAt: Long,
     val updatedAt: Long,
@@ -18,7 +18,7 @@ data class DataEntity(
 
         override val columns: List<EntityColumn> = listOf(
             EntityColumns.text("exercise_id"),
-            EntityColumns.json("imu_samples"),
+            EntityColumns.json("charts"),
             EntityColumns.json("chart_settings"),
             EntityColumns.integer("created_at"),
             EntityColumns.integer("updated_at"),
@@ -30,7 +30,7 @@ data class DataEntity(
         fun SqlCursor.toDataEntity(): DataEntity = DataEntity(
             id = getString("id"),
             exerciseId = getString("exercise_id"),
-            imuSamples = getString("imu_samples"),
+            charts = getStringOptional("charts"),
             chartSettings = getStringOptional("chart_settings"),
             createdAt = getLong("created_at"),
             updatedAt = getLong("updated_at"),

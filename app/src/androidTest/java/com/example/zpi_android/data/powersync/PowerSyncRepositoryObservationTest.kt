@@ -1,7 +1,6 @@
 package com.example.zpi_android.data.powersync
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseDataRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
@@ -20,8 +19,12 @@ import com.example.zpi_android.domain.device.Device
 import com.example.zpi_android.domain.device.DeviceFilter
 import com.example.zpi_android.domain.device.DeviceFilter.FirmwareVersionIs
 import com.example.zpi_android.domain.device.IDeviceRepository
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.ChartSettings
+import com.example.zpi_android.domain.exercise.ChartValues
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseData
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseFilter.CountedSets
@@ -40,6 +43,7 @@ import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter.SupportsAp
 import com.example.zpi_android.domain.exercise.IExerciseDataRepository
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.Stop
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
@@ -219,20 +223,17 @@ class PowerSyncRepositoryObservationTest {
         val data = ExerciseData(
             id = "data",
             exerciseId = "exercise",
-            imuSamples = listOf(ImuData(
-                deviceId = "device",
-                controllerTimestampUs = 1,
-                receptionTimestampUs = 2,
-                refreshHz = 60,
-                accelRangeRaw = 1,
-                gyroRangeRaw = 2,
-                accelX = 0,
-                accelY = 0,
-                accelZ = 0,
-                gyroX = 0,
-                gyroY = 0,
-                gyroZ = 0,
-            )),
+            charts = ExerciseCharts(
+                sets = listOf(
+                    SetCharts(
+                        setNumber = 1,
+                        acceleration = ChartData(
+                            timesMs = listOf(0, 20),
+                            series = listOf(ChartValues(ChartKeys.COMBINED, listOf(0f, 1f))),
+                        ),
+                    ),
+                ),
+            ),
             chartSettings = ChartSettings("Time", "Acceleration"),
             createdAt = timestamp,
         )
@@ -740,7 +741,7 @@ class PowerSyncRepositoryObservationTest {
         exercises.upsert(recorded)
         exerciseData.upsert(ExerciseData(id = "data", exerciseId = "recorded", createdAt = timestamp))
 
-        database.execute("UPDATE DATA SET imu_samples = ? WHERE exercise_id = ?", listOf("invalid JSON", recorded.id))
+        database.execute("UPDATE DATA SET charts = ? WHERE exercise_id = ?", listOf("invalid JSON", recorded.id))
         val history = ExerciseHistory(exercises).observePage(limit = 20, nameQuery = "")
             .map { it.items }.produceIn(observerScope)
         val initial = history.next()
@@ -947,13 +948,13 @@ class PowerSyncRepositoryObservationTest {
         exerciseData.upsert(data)
         assertEquals(data, exerciseData.getByExerciseId("exercise"))
 
-        database.execute("UPDATE DATA SET imu_samples = ? WHERE exercise_id = ?", listOf("invalid JSON", saved.id))
+        database.execute("UPDATE DATA SET charts = ? WHERE exercise_id = ?", listOf("invalid JSON", saved.id))
         assertEquals(saved, exercises.getById("exercise"))
         assertEquals(listOf(saved), exercises.getAll())
         assertEquals(listOf(saved), exercises.search().items)
         assertTrue(runCatching { exerciseData.getByExerciseId("exercise") }.isFailure)
 
-        database.execute("UPDATE DATA SET imu_samples = ? WHERE exercise_id = ?", listOf("[]", saved.id))
+        database.execute("UPDATE DATA SET charts = ? WHERE exercise_id = ?", listOf("{}", saved.id))
         assertEquals(data, exerciseData.getByExerciseId("exercise"))
     }
 
@@ -981,7 +982,14 @@ class PowerSyncRepositoryObservationTest {
         val saved = exercise("exercise", template)
         exercises.upsert(saved)
         exerciseData.upsert(data)
-        val changed = data.copy(chartSettings = ChartSettings("Time", "Acceleration"))
+        val set = SetCharts(
+            setNumber = 1,
+            velocity = ChartData(
+                timesMs = listOf(0, 700),
+                series = listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.5f))),
+            ),
+        )
+        val changed = data.copy(charts = data.charts.withSet(set))
 
         exercises.upsert(saved)
         exerciseData.upsert(changed)
@@ -1015,7 +1023,7 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(renamed, exercises.getById("exercise"))
         assertEquals(data, exerciseData.getByExerciseId("exercise"))
 
-        database.execute("UPDATE DATA SET imu_samples = ? WHERE exercise_id = ?", listOf("invalid JSON", loaded.id))
+        database.execute("UPDATE DATA SET charts = ? WHERE exercise_id = ?", listOf("invalid JSON", loaded.id))
         val updated = renamed.copy(description = "Changed without reading DATA")
         exercises.upsert(updated)
         assertEquals(updated, exercises.getById("exercise"))

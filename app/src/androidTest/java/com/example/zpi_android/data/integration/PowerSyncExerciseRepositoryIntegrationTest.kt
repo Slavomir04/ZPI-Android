@@ -1,13 +1,17 @@
 package com.example.zpi_android.data.integration
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.example.zpi_android.data.ImuData
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.ChartSettings
+import com.example.zpi_android.domain.exercise.ChartValues
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseData
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.Movement
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.Stop
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
@@ -34,7 +38,7 @@ import kotlin.time.Instant
 class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest() {
 
     @Test
-    fun shouldPersistExerciseWithSamplesAndDownloadItOnAnotherClient() = runBlocking<Unit> {
+    fun shouldPersistExerciseWithChartsAndDownloadItOnAnotherClient() = runBlocking<Unit> {
         val writer = newClient()
         val user = writer.signUp()
         val template = template(user.id)
@@ -51,7 +55,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
             assertEquals(user.id, row.getValue("user_id").jsonPrimitive.content)
             assertEquals(expected.name, row.getValue("name_snapshot").jsonPrimitive.content)
             val data = admin.rows("DATA", mapOf("exercise_id" to "eq.${expected.id}")).single()
-            assertEquals(Json.encodeToJsonElement(expectedData.imuSamples), data["imu_samples"])
+            assertEquals(Json.encodeToJsonElement(expectedData.charts), data["charts"])
             assertEquals(Json.encodeToJsonElement(expectedData.chartSettings), data["chart_settings"])
         }
 
@@ -100,8 +104,12 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
         writer.awaitSync()
         val initialDataId = admin.rows("DATA", mapOf("exercise_id" to "eq.${initial.id}"))
             .single().getValue("id")
+        val secondSet = SetCharts(
+            setNumber = 2,
+            velocity = ChartData(listOf(0, 400, 700), listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.45f, 0f)))),
+        )
         val updatedData = initialData.copy(
-            imuSamples = initialData.imuSamples.reversed(),
+            charts = initialData.charts.withSet(secondSet),
             chartSettings = ChartSettings("Time [s]", "Acceleration [m/s²]"),
             updatedAt = initialData.updatedAt + 1.seconds,
         )
@@ -121,8 +129,9 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
             assertEquals(1, rows.size)
             assertEquals(secondTemplate.id, rows.single().getValue("template_id").jsonPrimitive.content)
             assertEquals("IN_PROGRESS", rows.single().getValue("status").jsonPrimitive.content)
-            assertEquals(initialDataId, admin.rows("DATA", mapOf("exercise_id" to "eq.${initial.id}"))
-                .single().getValue("id"))
+            val data = admin.rows("DATA", mapOf("exercise_id" to "eq.${initial.id}")).single()
+            assertEquals(initialDataId, data.getValue("id"))
+            assertEquals(Json.encodeToJsonElement(updatedData.charts), data["charts"])
         }
 
         val reader = newClient()
@@ -213,7 +222,7 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
             assertEquals(withEmptyData, reader.exercises.getById(requireNotNull(withEmptyData.id)))
             assertEquals(emptyData, reader.exerciseData.getByExerciseId(requireNotNull(withEmptyData.id)))
             val row = admin.rows("DATA", mapOf("exercise_id" to "eq.${withEmptyData.id}")).single()
-            assertEquals(Json.encodeToJsonElement(emptyList<ImuData>()), row["imu_samples"])
+            assertEquals(Json.encodeToJsonElement(ExerciseCharts()), row["charts"])
             assertEquals(JsonNull, row["chart_settings"])
         }
 
@@ -471,27 +480,26 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
     private fun sampleData(exerciseId: String): ExerciseData = ExerciseData(
         id = uniqueId(),
         exerciseId = exerciseId,
-        imuSamples = listOf(
-            sample(1, 125, -250, 981),
-            sample(2, -50, 0, 975),
+        charts = ExerciseCharts(
+            sets = listOf(
+                SetCharts(
+                    setNumber = 1,
+                    velocity = ChartData(
+                        timesMs = listOf(0, 400, 900),
+                        series = listOf(ChartValues(ChartKeys.VELOCITY, listOf(0f, 0.62f, 0f))),
+                    ),
+                    acceleration = ChartData(
+                        timesMs = listOf(0, 300, 900),
+                        series = listOf(
+                            ChartValues(ChartKeys.LEFT, listOf(0f, 2.5f, 0.1f)),
+                            ChartValues(ChartKeys.RIGHT, listOf(0f, 2.25f, 0.2f)),
+                        ),
+                    ),
+                ),
+            ),
         ),
         chartSettings = ChartSettings("Time", "Acceleration"),
         createdAt = now(),
-    )
-
-    private fun sample(sampleIndex: Long, accelX: Short, accelY: Short, accelZ: Short): ImuData = ImuData(
-        deviceId = "sensor-left",
-        controllerTimestampUs = sampleIndex * 1_000,
-        receptionTimestampUs = sampleIndex * 1_000 + 50,
-        refreshHz = 1_000,
-        accelRangeRaw = 1,
-        gyroRangeRaw = 2,
-        accelX = accelX,
-        accelY = accelY,
-        accelZ = accelZ,
-        gyroX = 25,
-        gyroY = -50,
-        gyroZ = 100,
     )
 
     private fun now(): Instant = Instant.fromEpochMilliseconds(Clock.System.now().toEpochMilliseconds())

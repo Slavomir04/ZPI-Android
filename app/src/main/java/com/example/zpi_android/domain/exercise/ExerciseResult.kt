@@ -44,7 +44,7 @@ data class SetRecord(
     val reps: List<RepRecord> = emptyList(),
     val symmetry: SymmetryRecord? = null,
     val trace: TraceRecord? = null,
-    /** Range of sample reception timestamps (µs) for this set in DATA.imu_samples. */
+    /** Range of sensor sample reception timestamps (µs) for this set. */
     val sampleRange: SampleRange? = null,
 ) {
     val effectiveReps: Int? get() = correctedReps ?: detectedReps

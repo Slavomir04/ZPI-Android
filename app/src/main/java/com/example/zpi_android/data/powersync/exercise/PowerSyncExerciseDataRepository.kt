@@ -45,7 +45,7 @@ class PowerSyncExerciseDataRepository(
         require(data.id.isNotBlank()) { "Exercise data ID must not be blank" }
         require(data.exerciseId.isNotBlank()) { "Exercise ID must not be blank" }
         require(data.createdAt <= data.updatedAt) { "Exercise data updatedAt must not precede createdAt" }
-        val samples = codec.imuSamplesToJson(data.imuSamples)
+        val charts = codec.chartsToJson(data.charts)
         val settings = codec.chartSettingsToJson(data.chartSettings)
         write(data.exerciseId) { transaction ->
             val existing = ExerciseDataQueries.findById(transaction, data.id)
@@ -58,7 +58,7 @@ class PowerSyncExerciseDataRepository(
             }
             val requestedUpdatedAt = data.updatedAt.toEpochMilliseconds()
             val updatedAt = if (existing != null && (
-                existing.imuSamples != samples || existing.chartSettings != settings ||
+                existing.charts != charts || existing.chartSettings != settings ||
                     existing.createdAt != data.createdAt.toEpochMilliseconds()
             )) {
                 maxOf(requestedUpdatedAt, existing.updatedAt + 1)
@@ -68,7 +68,7 @@ class PowerSyncExerciseDataRepository(
             val entity = DataEntity(
                 id = data.id,
                 exerciseId = data.exerciseId,
-                imuSamples = samples,
+                charts = charts,
                 chartSettings = settings,
                 createdAt = data.createdAt.toEpochMilliseconds(),
                 updatedAt = updatedAt,

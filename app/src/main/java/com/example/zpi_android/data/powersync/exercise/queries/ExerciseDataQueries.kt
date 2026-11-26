@@ -27,7 +27,7 @@ internal object ExerciseDataQueries {
 
     fun findById(context: ConnectionContext, id: String): DataEntity? = context.getOptional(
         """
-            SELECT id, exercise_id, imu_samples, chart_settings, created_at, updated_at
+            SELECT id, exercise_id, charts, chart_settings, created_at, updated_at
             FROM ${DataEntity.tableName} WHERE id = ?
         """.trimIndent(),
         listOf(id),
@@ -35,7 +35,7 @@ internal object ExerciseDataQueries {
 
     fun findByExerciseId(context: ConnectionContext, exerciseId: String): DataEntity? = context.getOptional(
         """
-            SELECT id, exercise_id, imu_samples, chart_settings, created_at, updated_at
+            SELECT id, exercise_id, charts, chart_settings, created_at, updated_at
             FROM ${DataEntity.tableName} WHERE exercise_id = ?
         """.trimIndent(),
         listOf(exerciseId),
@@ -45,11 +45,11 @@ internal object ExerciseDataQueries {
         context.execute(
             """
                 INSERT INTO ${DataEntity.tableName}
-                    (id, exercise_id, imu_samples, chart_settings, created_at, updated_at)
+                    (id, exercise_id, charts, chart_settings, created_at, updated_at)
                 VALUES (?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             listOf(
-                entity.id, entity.exerciseId, entity.imuSamples, entity.chartSettings,
+                entity.id, entity.exerciseId, entity.charts, entity.chartSettings,
                 entity.createdAt, entity.updatedAt,
             ),
         )
@@ -59,10 +59,10 @@ internal object ExerciseDataQueries {
         context.execute(
             """
                 UPDATE ${DataEntity.tableName}
-                SET imu_samples = ?, chart_settings = ?, created_at = ?, updated_at = ?
+                SET charts = ?, chart_settings = ?, created_at = ?, updated_at = ?
                 WHERE id = ?
             """.trimIndent(),
-            listOf(entity.imuSamples, entity.chartSettings, entity.createdAt, entity.updatedAt, entity.id),
+            listOf(entity.charts, entity.chartSettings, entity.createdAt, entity.updatedAt, entity.id),
         )
     }
 
@@ -71,7 +71,7 @@ internal object ExerciseDataQueries {
     }
 
     private val SELECT_ACCESSIBLE = """
-        SELECT data.id, data.exercise_id, data.imu_samples, data.chart_settings,
+        SELECT data.id, data.exercise_id, data.charts, data.chart_settings,
             data.created_at, data.updated_at
         FROM ${DataEntity.tableName} AS data
         INNER JOIN ${ExerciseEntity.tableName} AS exercise ON exercise.id = data.exercise_id
