@@ -394,7 +394,7 @@ private fun TrainingReadyPreview() {
                 templateName = "Martwy ciąg",
                 plan = TrainingPlan(sets = List(3) { SetStep(reps = 5, weightKg = 100.0) }),
                 nextSetNumber = 2,
-                lastSet = DeadLiftSetResult(0, 25_000, listOf(Repetition(1, 900, 3_100, 0.52, 0.81, 3.1)), emptyList(), null, null),
+                lastSet = DeadLiftSetResult(0, 25_000, listOf(Repetition(1, 900, 3_100, 0.52, 0.81, 3.1)), emptyList(), hadDataGap = false, velocity = null, acceleration = null),
             ),
             actions = TrainingActions(),
         )
