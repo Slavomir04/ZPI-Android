@@ -1,6 +1,5 @@
-package com.example.zpi_android.data.powersync.exercise
+package com.example.zpi_android.data.powersync.exercise_data
 
-import com.example.zpi_android.data.powersync.entity.DataEntity
 import com.example.zpi_android.data.powersync.uploadPayload
 import com.example.zpi_android.domain.exercise.ChartData
 import com.example.zpi_android.domain.exercise.ChartKeys
@@ -15,8 +14,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PowerSyncExerciseChartsTest {
-    private val codec = PowerSyncDataCodec()
-
     @Test
     fun shouldPreserveChartsThroughStorage() {
         val charts = ExerciseCharts(sets = listOf(
@@ -27,19 +24,19 @@ class PowerSyncExerciseChartsTest {
             ),
         ))
 
-        val stored = codec.chartsToJson(charts)
+        val stored = ExerciseDataCodec.chartsToJson(charts)
         val payload = uploadPayload(DataEntity, buildJsonObject { put("charts", stored) })
 
         assertEquals(Json.encodeToJsonElement(charts), payload["charts"])
-        assertEquals(charts, codec.jsonToCharts(stored))
+        assertEquals(charts, ExerciseDataCodec.jsonToCharts(stored))
     }
 
     @Test
     fun shouldReadLegacyRowsAsNoCharts() {
         val rawSamples = """[{"deviceId": "sensor", "controllerTimestampUs": 1, "accelX": 0}]"""
 
-        assertEquals(ExerciseCharts(), codec.jsonToCharts(rawSamples))
-        assertEquals(ExerciseCharts(), codec.jsonToCharts("[]"))
-        assertEquals(ExerciseCharts(), codec.jsonToCharts(null))
+        assertEquals(ExerciseCharts(), ExerciseDataCodec.jsonToCharts(rawSamples))
+        assertEquals(ExerciseCharts(), ExerciseDataCodec.jsonToCharts("[]"))
+        assertEquals(ExerciseCharts(), ExerciseDataCodec.jsonToCharts(null))
     }
 }

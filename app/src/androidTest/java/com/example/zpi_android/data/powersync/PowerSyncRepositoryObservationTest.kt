@@ -2,9 +2,9 @@ package com.example.zpi_android.data.powersync
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
-import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseDataRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
-import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseTemplateRepository
+import com.example.zpi_android.data.powersync.exercise_data.PowerSyncExerciseDataRepository
+import com.example.zpi_android.data.powersync.template.PowerSyncExerciseTemplateRepository
 import com.example.zpi_android.domain.auth.AuthState
 import com.example.zpi_android.domain.auth.AuthUser
 import com.example.zpi_android.domain.auth.IAuthRepository
@@ -640,12 +640,12 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(emptyList<Exercise>(), page.next().items)
         exercises.upsert(first)
         assertEquals(listOf(updated), page.next().items)
-        database.execute("UPDATE EXERCISE SET deleted_at = ? WHERE id = ?", listOf(1L, second.id))
+        exercises.deleteById(requireNotNull(second.id))
         assertEquals(emptyList<Exercise>(), page.next().items)
     }
 
     @Test
-    fun shouldRestrictSearchToCurrentUserAndActiveExercisesAndTemplates() = runBlocking {
+    fun shouldRestrictExerciseSearchToCurrentUserAndActiveTemplates() = runBlocking {
         val firstTemplate = template("first-template", "first")
         templates.upsert(firstTemplate)
         val first = exercise("first-exercise", firstTemplate)
@@ -672,7 +672,7 @@ class PowerSyncRepositoryObservationTest {
         assertTrue(exercises.search().items.isEmpty())
         auth.setUser("second")
         assertEquals(listOf(second), page.next().items)
-        database.execute("UPDATE EXERCISE SET deleted_at = ? WHERE id = ?", listOf(1L, second.id))
+        exercises.deleteById(requireNotNull(second.id))
         assertEquals(emptyList<Exercise>(), page.next().items)
         assertTrue(exercises.search().items.isEmpty())
     }
@@ -898,11 +898,6 @@ class PowerSyncRepositoryObservationTest {
         exerciseData.upsert(data)
         val changed = data.copy(chartSettings = ChartSettings("Time", "Acceleration"))
 
-        database.execute("UPDATE EXERCISE SET deleted_at = ? WHERE id = ?", listOf(1L, "exercise"))
-        assertDataWritesRejected("exercise", changed)
-        database.execute("UPDATE EXERCISE SET deleted_at = NULL WHERE id = ?", listOf("exercise"))
-        assertEquals(data, exerciseData.getByExerciseId("exercise"))
-
         database.execute("UPDATE EXERCISE_TEMPLATE SET deleted_at = ? WHERE id = ?", listOf(1L, template.id))
         assertDataWritesRejected("exercise", changed)
         database.execute("UPDATE EXERCISE_TEMPLATE SET deleted_at = NULL WHERE id = ?", listOf(template.id))
@@ -916,6 +911,10 @@ class PowerSyncRepositoryObservationTest {
         assertDataWritesRejected("exercise", changed)
         templates.upsert(template)
         assertEquals(data, exerciseData.getByExerciseId("exercise"))
+
+        exercises.deleteById("exercise")
+        assertDataWritesRejected("exercise", changed)
+        assertNull(exerciseData.getByExerciseId("exercise"))
     }
 
     @Test
@@ -1071,7 +1070,7 @@ class PowerSyncRepositoryObservationTest {
     }
 
     @Test
-    fun shouldHideDataOfSoftDeletedExerciseAndTemplate() = runBlocking {
+    fun shouldHideDataOfDeletedExerciseAndSoftDeletedTemplate() = runBlocking {
         val firstTemplate = template("first-template", "first")
         val secondTemplate = template("second-template", "first")
         templates.upsert(firstTemplate)
@@ -1085,7 +1084,7 @@ class PowerSyncRepositoryObservationTest {
         assertEquals(firstData, exerciseData.getByExerciseId("first"))
         assertEquals(secondData, exerciseData.getByExerciseId("second"))
 
-        database.execute("UPDATE EXERCISE SET deleted_at = ? WHERE id = ?", listOf(1L, "first"))
+        database.execute("DELETE FROM EXERCISE WHERE id = ?", listOf("first"))
         database.execute("UPDATE EXERCISE_TEMPLATE SET deleted_at = ? WHERE id = ?", listOf(1L, secondTemplate.id))
 
         assertNull(exerciseData.getByExerciseId("first"))
@@ -1102,7 +1101,7 @@ class PowerSyncRepositoryObservationTest {
         val second = exercise("second", template)
         val deleted = exercise("deleted", template)
         listOf(first, second, deleted).forEach { exercises.upsert(it) }
-        database.execute("UPDATE EXERCISE SET deleted_at = ? WHERE id = ?", listOf(1L, deleted.id))
+        exercises.deleteById(requireNotNull(deleted.id))
         auth.setUser("second")
         val foreignTemplate = template("foreign-template", "second")
         templates.upsert(foreignTemplate)
@@ -1159,7 +1158,7 @@ class PowerSyncRepositoryObservationTest {
         exercises.upsert(exercise("without-data", template))
         exercises.upsert(exercise("deleted", template))
         exerciseData.upsert(firstData.copy(id = "deleted-data", exerciseId = "deleted"))
-        database.execute("UPDATE EXERCISE SET deleted_at = ? WHERE id = ?", listOf(1L, "deleted"))
+        database.execute("DELETE FROM EXERCISE WHERE id = ?", listOf("deleted"))
         auth.setUser("second")
         val foreignTemplate = template("foreign-template", "second")
         templates.upsert(foreignTemplate)

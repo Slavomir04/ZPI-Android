@@ -7,10 +7,10 @@ import com.example.zpi_android.data.powersync.ZpiSchema
 import com.example.zpi_android.data.powersync.ZpiSupabaseConnector
 import com.example.zpi_android.data.powersync.auth.SupabaseAuthRepository
 import com.example.zpi_android.data.powersync.device.PowerSyncDeviceRepository
-import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseDataRepository
 import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseRepository
-import com.example.zpi_android.data.powersync.exercise.PowerSyncExerciseTemplateRepository
+import com.example.zpi_android.data.powersync.exercise_data.PowerSyncExerciseDataRepository
 import com.example.zpi_android.data.powersync.sync.PowerSyncRepository
+import com.example.zpi_android.data.powersync.template.PowerSyncExerciseTemplateRepository
 import com.example.zpi_android.domain.auth.AuthState
 import com.example.zpi_android.domain.auth.AuthUser
 import com.example.zpi_android.domain.auth.IAuthRepository

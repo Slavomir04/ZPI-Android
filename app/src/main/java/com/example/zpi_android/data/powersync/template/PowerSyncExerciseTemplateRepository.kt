@@ -1,6 +1,8 @@
-package com.example.zpi_android.data.powersync.exercise
+package com.example.zpi_android.data.powersync.template
 
-import com.example.zpi_android.data.powersync.exercise.queries.ExerciseTemplateQueries
+import com.example.zpi_android.data.powersync.device.queries.DeviceQueries
+import com.example.zpi_android.data.powersync.template.queries.ExerciseTemplateQueries
+import com.example.zpi_android.data.powersync.withDomainErrors
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.common.Page
 import com.example.zpi_android.domain.common.PageRequest
@@ -21,23 +23,21 @@ class PowerSyncExerciseTemplateRepository(
     private val database: PowerSyncDatabase,
     private val auth: IAuthRepository,
 ) : IExerciseTemplateRepository {
-    private val codec = PowerSyncDataCodec()
-
     override suspend fun upsert(entity: ExerciseTemplate) {
         require(entity.createdAt <= entity.updatedAt) {
             "Exercise template updatedAt must not precede createdAt"
         }
         val userId = auth.user.value?.id
-        requireOwner(entity, userId)
-        val sequence = codec.exerciseStepsToJson(entity.sequenceJson)
+        entity.requireOwner(userId)
+        val sequence = ExerciseTemplateCodec.encode(entity.sequenceJson)
         val requiredDeviceIds = entity.requiredDevices.map { it.id }.toSet()
         require(requiredDeviceIds.none { it.isBlank() }) { "Required device ID must not be blank" }
         withDomainErrors {
             database.writeTransaction { transaction ->
                 val existing = ExerciseTemplateQueries.findEntityById(transaction, entity.id)?.toDomain()
-                existing?.let { requireOwner(it, userId) }
+                existing?.requireOwner(userId)
                 if (requiredDeviceIds.isNotEmpty()) {
-                    val existingDeviceIds = ExerciseTemplateQueries.findExistingDeviceIds(transaction, requiredDeviceIds)
+                    val existingDeviceIds = DeviceQueries.findExistingIds(transaction, requiredDeviceIds)
                     require(existingDeviceIds == requiredDeviceIds) { "All required devices must exist" }
                 }
                 val existingLinks = ExerciseTemplateQueries.findDeviceLinks(transaction, entity.id)
@@ -108,15 +108,15 @@ class PowerSyncExerciseTemplateRepository(
                 val template = requireNotNull(ExerciseTemplateQueries.findEntityById(transaction, id)?.toDomain()) {
                     "Exercise template does not exist"
                 }
-                requireOwner(template, userId)
+                template.requireOwner(userId)
                 ExerciseTemplateQueries.deleteWithChildren(transaction, id)
             }
         }
     }
+}
 
-    private fun requireOwner(template: ExerciseTemplate, userId: String?) {
-        require(userId != null && template.userId == userId && template.deletedAt == null) {
-            "Only the owner can change an active exercise template"
-        }
+internal fun ExerciseTemplate.requireOwner(userId: String?) {
+    require(userId != null && this.userId == userId && deletedAt == null) {
+        "Only the owner can change an active exercise template"
     }
 }

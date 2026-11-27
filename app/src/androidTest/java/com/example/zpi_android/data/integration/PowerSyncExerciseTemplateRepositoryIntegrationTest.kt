@@ -14,6 +14,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -250,6 +251,32 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
         assertEquals(shared, first.templates.getById(shared.id))
         assertEquals(shared.name, admin.rows("EXERCISE_TEMPLATE", mapOf("id" to "eq.${shared.id}"))
             .single().getValue("name").jsonPrimitive.content)
+    }
+
+    @Test
+    fun shouldExcludeDeletedSharedTemplateAndItsDeviceLinksFromSynchronization() = runBlocking<Unit> {
+        val shared = seedSharedTemplate()
+        val existingClient = newClient()
+        existingClient.signUp()
+        existingClient.awaitSync()
+        eventually { assertEquals(shared, existingClient.templates.getById(shared.id)) }
+
+        val deletedAt = now().toEpochMilliseconds()
+        admin.update("EXERCISE_TEMPLATE", shared.id, buildJsonObject { put("deleted_at", deletedAt) })
+        eventually { assertTemplateAndLinksAbsentFromLocalDatabase(existingClient, shared.id) }
+
+        val active = seedSharedTemplate()
+        val freshClient = newClient()
+        freshClient.signUp()
+        freshClient.awaitSync()
+        eventually {
+            assertEquals(active, freshClient.templates.getById(active.id))
+            assertTemplateAndLinksAbsentFromLocalDatabase(freshClient, shared.id)
+        }
+
+        val serverTemplate = admin.rows("EXERCISE_TEMPLATE", mapOf("id" to "eq.${shared.id}")).single()
+        assertEquals(deletedAt, serverTemplate.getValue("deleted_at").jsonPrimitive.long)
+        assertEquals(shared.requiredDevices.map { it.id }.toSet(), deviceIdsFor(shared.id))
     }
 
     @Test
@@ -516,6 +543,17 @@ class PowerSyncExerciseTemplateRepositoryIntegrationTest : LocalBackendIntegrati
     private suspend fun deviceIdsFor(templateId: String): Set<String> = admin.rows(
         "EXERCISE_TEMPLATE_DEVICE", mapOf("id_exercise_template" to "eq.$templateId"),
     ).map { it.getValue("id_device").jsonPrimitive.content }.toSet()
+
+    private suspend fun assertTemplateAndLinksAbsentFromLocalDatabase(client: RepositoryTestClient, templateId: String) {
+        assertNull(client.database.getOptional("SELECT id FROM EXERCISE_TEMPLATE WHERE id = ?", listOf(templateId)) {
+            it.getString("id")
+        })
+        val linkIds = client.database.getAll(
+            "SELECT id FROM EXERCISE_TEMPLATE_DEVICE WHERE id_exercise_template = ?",
+            listOf(templateId),
+        ) { it.getString("id") }
+        assertTrue(linkIds.isEmpty())
+    }
 
     private fun now(): Instant = Instant.fromEpochMilliseconds(Clock.System.now().toEpochMilliseconds())
 }

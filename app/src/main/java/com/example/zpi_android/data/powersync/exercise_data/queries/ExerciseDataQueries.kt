@@ -1,9 +1,9 @@
-package com.example.zpi_android.data.powersync.exercise.queries
+package com.example.zpi_android.data.powersync.exercise_data.queries
 
-import com.example.zpi_android.data.powersync.entity.DataEntity
-import com.example.zpi_android.data.powersync.entity.DataEntity.Companion.toDataEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
+import com.example.zpi_android.data.powersync.exercise.ExerciseEntity
+import com.example.zpi_android.data.powersync.exercise_data.DataEntity
+import com.example.zpi_android.data.powersync.exercise_data.DataEntity.Companion.toDataEntity
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateEntity
 import com.powersync.db.Queries
 import com.powersync.db.internal.ConnectionContext
 
@@ -77,6 +77,6 @@ internal object ExerciseDataQueries {
         INNER JOIN ${ExerciseEntity.tableName} AS exercise ON exercise.id = data.exercise_id
         INNER JOIN ${ExerciseTemplateEntity.tableName} AS template ON template.id = exercise.template_id
         WHERE exercise.user_id = ? AND template.user_id = exercise.user_id
-            AND exercise.deleted_at IS NULL AND template.deleted_at IS NULL
+            AND template.deleted_at IS NULL
     """.trimIndent()
 }

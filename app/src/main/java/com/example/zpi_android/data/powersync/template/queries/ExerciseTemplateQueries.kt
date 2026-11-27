@@ -1,15 +1,15 @@
-package com.example.zpi_android.data.powersync.exercise.queries
+package com.example.zpi_android.data.powersync.template.queries
 
 import com.example.zpi_android.data.powersync.dateRangeSql
-import com.example.zpi_android.data.powersync.entity.DataEntity
-import com.example.zpi_android.data.powersync.entity.DeviceEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateDeviceEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateDeviceEntity.Companion.toExerciseTemplateDeviceEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity.Companion.toExerciseTemplateEntity
-import com.example.zpi_android.data.powersync.exercise.joinedDevice
-import com.example.zpi_android.data.powersync.exercise.toDomain
+import com.example.zpi_android.data.powersync.device.DeviceEntity
+import com.example.zpi_android.data.powersync.device.joinedDevice
+import com.example.zpi_android.data.powersync.exercise.ExerciseEntity
+import com.example.zpi_android.data.powersync.exercise_data.DataEntity
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateDeviceEntity
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateDeviceEntity.Companion.toExerciseTemplateDeviceEntity
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateEntity
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateEntity.Companion.toExerciseTemplateEntity
+import com.example.zpi_android.data.powersync.template.toDomain
 import com.example.zpi_android.data.powersync.toSql
 import com.example.zpi_android.domain.common.Page
 import com.example.zpi_android.domain.common.PageRequest
@@ -19,7 +19,6 @@ import com.example.zpi_android.domain.exercise.ExerciseTemplateFilter
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
 import com.powersync.db.getLong
-import com.powersync.db.getString
 import com.powersync.db.getStringOptional
 import com.powersync.db.internal.ConnectionContext
 import kotlinx.coroutines.flow.Flow
@@ -42,14 +41,6 @@ internal object ExerciseTemplateQueries {
             """.trimIndent(),
             listOf(exerciseId),
         ) { it.toExerciseTemplateEntity() }
-
-    fun findExistingDeviceIds(context: ConnectionContext, ids: Set<String>): Set<String> =
-        ids.chunked(ID_BATCH_SIZE).flatMap { batch ->
-            context.getAll(
-                "SELECT id FROM ${DeviceEntity.tableName} WHERE id IN (${batch.joinToString { "?" }})",
-                batch,
-            ) { it.getString("id") }
-        }.toSet()
 
     fun findDeviceLinks(context: ConnectionContext, templateId: String): List<ExerciseTemplateDeviceEntity> =
         context.getAll(

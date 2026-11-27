@@ -1,8 +1,8 @@
 package com.example.zpi_android.data.powersync.device.queries
 
+import com.example.zpi_android.data.powersync.device.DeviceEntity
+import com.example.zpi_android.data.powersync.device.DeviceEntity.Companion.toDeviceEntity
 import com.example.zpi_android.data.powersync.device.toDomain
-import com.example.zpi_android.data.powersync.entity.DeviceEntity
-import com.example.zpi_android.data.powersync.entity.DeviceEntity.Companion.toDeviceEntity
 import com.example.zpi_android.data.powersync.toSql
 import com.example.zpi_android.domain.common.Page
 import com.example.zpi_android.domain.common.PageRequest
@@ -11,11 +11,23 @@ import com.example.zpi_android.domain.device.DeviceFilter
 import com.powersync.db.Queries
 import com.powersync.db.SqlCursor
 import com.powersync.db.getLong
+import com.powersync.db.getString
 import com.powersync.db.getStringOptional
+import com.powersync.db.internal.ConnectionContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
 internal object DeviceQueries {
+    private const val ID_BATCH_SIZE = 900
+
+    fun findExistingIds(context: ConnectionContext, ids: Set<String>): Set<String> =
+        ids.chunked(ID_BATCH_SIZE).flatMap { batch ->
+            context.getAll(
+                "SELECT id FROM ${DeviceEntity.tableName} WHERE id IN (${batch.joinToString { "?" }})",
+                batch,
+            ) { it.getString("id") }
+        }.toSet()
+
     suspend fun findAll(queries: Queries): List<Device> = queries.getAll(
         SELECT_ALL,
         mapper = ::toDevice,

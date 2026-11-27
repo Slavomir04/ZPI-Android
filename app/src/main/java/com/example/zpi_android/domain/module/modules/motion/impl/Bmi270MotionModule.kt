@@ -50,12 +50,13 @@ class Bmi270MotionModule(
     }
 
     override fun calibrate(samples: List<ImuData>) {
-        val first = checkNotNull(samples.firstOrNull { it.controllerTimestampUs >= 0 }) {
-            "Calibration requires sensor samples"
-        }
-        require(samples.all { it.deviceId == first.deviceId }) { "Calibration requires samples from one device" }
+        if (samples.isEmpty()) return
+        val deviceId = lastSample?.deviceId ?: samples.first().deviceId
+        require(samples.all { it.deviceId == deviceId }) { "Calibration requires samples from device $deviceId" }
+        val first = samples.firstOrNull { it.controllerTimestampUs >= 0 } ?: return
         val window = ArrayDeque<ImuData>()
         for (sample in orderedSamples(samples, first.controllerTimestampUs)) {
+            if (sample.accelRangeRaw !in 0..3 || sample.gyroRangeRaw !in 0..4) continue
             if (sampleDeltaUs(sample, window.lastOrNull()) == null) continue
             window.addLast(sample)
             while (window.size > 1 && controllerDeltaUs(
@@ -64,13 +65,13 @@ class Bmi270MotionModule(
                 window.removeFirst()
             }
         }
+        val latest = window.lastOrNull() ?: return
         val acceleration = window.fold(Vector3()) { sum, sample -> sum + sample.acceleration() } *
             (1.0 / window.size)
         val magnitude = acceleration.length()
-        check(magnitude > 1e-9) { "Calibration requires a non-zero gravity reference" }
+        if (magnitude <= 1e-9) return
         val angularBias = window.fold(Vector3()) { sum, sample -> sum + sample.angularVelocity() } *
             (1.0 / window.size)
-        val latest = window.last()
         val angularVelocity = latest.angularVelocity() - angularBias
 
         axisY = acceleration * (1.0 / magnitude)

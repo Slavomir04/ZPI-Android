@@ -1,6 +1,5 @@
 package com.example.zpi_android.data.powersync.exercise
 
-import com.example.zpi_android.data.powersync.entity.ExerciseEntity
 import com.example.zpi_android.data.powersync.uploadPayload
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.ExerciseResult
@@ -27,7 +26,6 @@ import org.junit.Test
 import kotlin.time.Instant
 
 class PowerSyncExerciseResultTest {
-    private val codec = PowerSyncDataCodec()
     private val timestamp = Instant.fromEpochMilliseconds(1_700_000_000_000)
     private val template = ExerciseTemplate(
         id = "template",
@@ -66,7 +64,7 @@ class PowerSyncExerciseResultTest {
                 sampleRange = SampleRange(1_000_000, 6_000_000),
             )),
         )
-        val stored = codec.exerciseResultToJson(expected)
+        val stored = ExerciseResultCodec.encode(expected)
         val payload = uploadPayload(ExerciseEntity, buildJsonObject { put("result", stored) })
 
         assertEquals(Json.encodeToJsonElement(expected), payload["result"])
@@ -87,7 +85,24 @@ class PowerSyncExerciseResultTest {
             startedAtEpochMs = 1_000,
         )
 
-        assertEquals(expected, codec.jsonToExerciseResult(stored))
+        assertEquals(expected, ExerciseResultCodec.decode(stored))
+    }
+
+    @Test
+    fun shouldIgnoreFieldsAddedByNewerAppVersions() {
+        val stored = """
+            {
+                "template": {"templateId": "t", "name": "Squat", "settings": {}, "plannedSets": [], "addedLater": "x"},
+                "startedAtEpochMs": 1000,
+                "addedLater": [1, 2]
+            }
+        """.trimIndent()
+        val expected = ExerciseResult(
+            template = TemplateSnapshot("t", "Squat", TrackingSettingsStep(), emptyList()),
+            startedAtEpochMs = 1_000,
+        )
+
+        assertEquals(expected, ExerciseResultCodec.decode(stored))
     }
 
     @Test
@@ -100,7 +115,7 @@ class PowerSyncExerciseResultTest {
 
     @Test
     fun shouldPreserveNullResultInDatabaseMappingAndUpload() {
-        val stored = codec.exerciseResultToJson(null)
+        val stored = ExerciseResultCodec.encode(null)
         assertNull(stored)
         assertNull(entity(stored).toDomain().result)
         val payload = uploadPayload(ExerciseEntity, buildJsonObject { put("result", stored) })
@@ -114,12 +129,11 @@ class PowerSyncExerciseResultTest {
         nameSnapshot = template.name,
         description = null,
         result = result,
-        countedSets = codec.jsonToExerciseResult(result)?.sets?.size ?: 0,
+        countedSets = ExerciseResultCodec.decode(result)?.sets?.size ?: 0,
         startedAt = timestamp.toEpochMilliseconds(),
         endedAt = null,
         status = "CREATED",
         createdAt = timestamp.toEpochMilliseconds(),
         updatedAt = timestamp.toEpochMilliseconds(),
-        deletedAt = null,
     )
 }

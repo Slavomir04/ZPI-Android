@@ -60,8 +60,14 @@ class BarbellEndsTiltModule(
 
     override fun calibrate(samples: List<ImuData>) {
         val assigned = listOf(leftSensor, rightSensor).filter { it.state.configuration != null }
-        check(assigned.isNotEmpty()) { "Assign at least one device before calibrating" }
-        val offsets = assigned.map { sensor -> sensor to sensor.calibrationOffset(samples) }
+        val deviceIds = assigned.mapNotNull { it.state.configuration?.deviceId }
+        require(samples.all { it.deviceId in deviceIds }) {
+            "Calibration samples must come from the assigned devices"
+        }
+        val offsets = assigned.map { sensor ->
+            val offset = sensor.calibrationOffset(samples) ?: return
+            sensor to offset
+        }
         offsets.forEach { (sensor, offset) -> sensor.setCalibrationOffset(offset) }
     }
 

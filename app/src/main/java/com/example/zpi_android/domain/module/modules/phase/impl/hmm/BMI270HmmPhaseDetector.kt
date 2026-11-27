@@ -43,11 +43,12 @@ class BMI270HmmPhaseDetector internal constructor(
         val latencyUs: Long get() = availableAtTimestampUs - sampleTimestampUs
     }
 
-    private var calibrationOffsets = calibrationOffsets.copyOf().also {
+    private val initialCalibrationOffsets = calibrationOffsets.copyOf().also {
         require(it.size == 6 && it.all { offset -> offset.isFinite() })
     }
-    private var calibrationDevice: String? = null
+    private var calibrationOffsets = initialCalibrationOffsets
     private var calibrationRanges: Pair<Int, Int>? = null
+    private var modelRanges: Pair<Int, Int>? = null
     private var classifier: PhaseClassifier? = null
     private var config: HmmModelConfig? = null
     private var preprocessor: ImuPhasePreprocessor? = null
@@ -55,7 +56,6 @@ class BMI270HmmPhaseDetector internal constructor(
     private var decoder: FixedLagHmmDecoder? = null
     private var state = PhaseDetectorState(MovementPhase.REST)
     private var realtimeState = state
-    private var deviceId: String? = null
     private var lastSample: ImuData? = null
     private var timestampUs: Long? = null
     private var nextSampleTimestampUs: Long? = null
@@ -76,7 +76,11 @@ class BMI270HmmPhaseDetector internal constructor(
         val classifier = classifierFactory()
         try {
             val config = classifier.config.also { it.validate() }
-            calibrationRanges?.let { require(it == (config.accelRangeRaw to config.gyroRangeRaw)) }
+            modelRanges = config.accelRangeRaw to config.gyroRangeRaw
+            if (calibrationRanges != null && calibrationRanges != modelRanges) {
+                calibrationOffsets = initialCalibrationOffsets
+                calibrationRanges = null
+            }
             this.config = config
             this.classifier = classifier
             reset()
@@ -104,7 +108,6 @@ class BMI270HmmPhaseDetector internal constructor(
             },
         )
         for (sample in ordered) {
-            if (deviceId != null && sample.deviceId != deviceId) continue
             if (sample.accelRangeRaw != config.accelRangeRaw || sample.gyroRangeRaw != config.gyroRangeRaw) continue
             val previous = lastSample
             if (previous != null && sample.receptionTimestampUs < previous.receptionTimestampUs) continue
@@ -129,7 +132,6 @@ class BMI270HmmPhaseDetector internal constructor(
                     latestPrediction = Prediction(phase, sampleTimestampUs, currentTimestamp)
                 }
             }
-            deviceId = sample.deviceId
             lastSample = sample
             timestampUs = currentTimestamp
         }
@@ -164,7 +166,6 @@ class BMI270HmmPhaseDetector internal constructor(
         phaseEntryTimestampUs = null
         realtimePhaseEntryTimestampUs = null
         latestPrediction = null
-        deviceId = calibrationDevice
         finished = false
         state = PhaseDetectorState(MovementPhase.REST)
         realtimeState = state
@@ -172,21 +173,18 @@ class BMI270HmmPhaseDetector internal constructor(
     }
 
     override fun calibrate(samples: List<ImuData>) {
-        require(samples.isNotEmpty()) { "Calibration requires samples from one device" }
-        val first = samples.first()
-        require(samples.all {
-            it.deviceId == first.deviceId && it.accelRangeRaw == first.accelRangeRaw &&
-                it.gyroRangeRaw == first.gyroRangeRaw
-        }) { "Calibration requires one device and consistent sensor ranges" }
+        val first = samples.firstOrNull() ?: return
         val ranges = first.accelRangeRaw to first.gyroRangeRaw
-        config?.let { require(ranges == (it.accelRangeRaw to it.gyroRangeRaw)) }
+        if (first.accelRangeRaw !in 0..3 || first.gyroRangeRaw !in 0..4 ||
+            modelRanges?.let { it != ranges } == true ||
+            samples.any { it.accelRangeRaw != first.accelRangeRaw || it.gyroRangeRaw != first.gyroRangeRaw }
+        ) return
         val offsets = DoubleArray(6)
         for (sample in samples) {
             val values = sample.sensorValues()
             for (index in offsets.indices) offsets[index] += values[index]
         }
         calibrationOffsets = DoubleArray(6) { offsets[it] / samples.size }
-        calibrationDevice = first.deviceId
         calibrationRanges = ranges
         reset()
     }

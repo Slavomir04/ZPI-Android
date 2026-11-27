@@ -2,11 +2,12 @@ package com.example.zpi_android.data.integration
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.zpi_android.domain.device.Device
-import com.powersync.db.getLongOptional
 import com.powersync.db.getString
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.long
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -48,37 +49,38 @@ class PowerSyncDeviceRepositoryIntegrationTest : LocalBackendIntegrationTest() {
             Device(uniqueId(), "$prefix A", "1.0.0"),
             Device(uniqueId(), "$prefix A", "1.1.0"),
         )
-        expected.forEach { admin.insert("DEVICE", it.toRow()) }
         val deleted = Device(uniqueId(), "$prefix deleted", "0.0.1")
-        val deletedAt = System.currentTimeMillis()
-        admin.insert("DEVICE", deleted.toRow(deletedAt))
+        admin.insert("DEVICE", deleted.toRow(System.currentTimeMillis()))
+        expected.forEach { admin.insert("DEVICE", it.toRow()) }
         val client = newClient()
         client.signUp()
         client.awaitSync()
         val expectedIds = expected.map { it.id }.toSet()
 
         eventually {
-            assertDeviceTombstone(client, deleted.id, deletedAt)
             val actual = client.devices.getAll()
             assertEquals(
                 expected.sortedWith(compareBy<Device> { it.name }.thenBy { it.id }),
                 actual.filter { it.id in expectedIds },
             )
             assertFalse(actual.any { it.id == deleted.id })
+            assertDeviceAbsentFromLocalDatabase(client, deleted.id)
         }
     }
 
     @Test
-    fun shouldReturnNullWhenDeviceWasDeletedBeforeSynchronization() = runBlocking {
+    fun shouldSkipDeviceDeletedBeforeFirstSync() = runBlocking {
         val deleted = Device(uniqueId(), "Deleted ${uniqueId()}", "1.0.0")
-        val deletedAt = System.currentTimeMillis()
-        admin.insert("DEVICE", deleted.toRow(deletedAt))
+        val active = Device(uniqueId(), "Active ${uniqueId()}", "1.0.0")
+        admin.insert("DEVICE", deleted.toRow(System.currentTimeMillis()))
+        admin.insert("DEVICE", active.toRow())
         val client = newClient()
         client.signUp()
         client.awaitSync()
 
         eventually {
-            assertDeviceTombstone(client, deleted.id, deletedAt)
+            assertEquals(active, client.devices.getById(active.id))
+            assertDeviceAbsentFromLocalDatabase(client, deleted.id)
             assertNull(client.devices.getById(deleted.id))
         }
     }
@@ -107,7 +109,7 @@ class PowerSyncDeviceRepositoryIntegrationTest : LocalBackendIntegrationTest() {
     }
 
     @Test
-    fun shouldHideDeviceWhenAdminMarksItAsDeleted() = runBlocking {
+    fun shouldRemovePreviouslySyncedDeviceWhenAdminMarksItAsDeleted() = runBlocking {
         val device = Device(uniqueId(), "To delete ${uniqueId()}", "1.0.0")
         admin.insert("DEVICE", device.toRow())
         val client = newClient()
@@ -123,19 +125,19 @@ class PowerSyncDeviceRepositoryIntegrationTest : LocalBackendIntegrationTest() {
         })
 
         eventually {
-            assertDeviceTombstone(client, device.id, deletedAt)
+            assertDeviceAbsentFromLocalDatabase(client, device.id)
             assertNull(client.devices.getById(device.id))
             assertFalse(client.devices.getAll().any { it.id == device.id })
         }
+        val serverDevice = admin.rows("DEVICE", mapOf("id" to "eq.${device.id}")).single()
+        assertEquals(deletedAt, serverDevice.getValue("deleted_at").jsonPrimitive.long)
     }
 
-    private suspend fun assertDeviceTombstone(client: RepositoryTestClient, id: String, deletedAt: Long) {
-        assertEquals(
-            listOf(id to deletedAt),
-            client.database.getAll("SELECT id, deleted_at FROM DEVICE WHERE id = ?", listOf(id)) {
-                it.getString("id") to it.getLongOptional("deleted_at")
-            },
-        )
+    private suspend fun assertDeviceAbsentFromLocalDatabase(client: RepositoryTestClient, id: String) {
+        val localId = client.database.getOptional("SELECT id FROM DEVICE WHERE id = ?", listOf(id)) {
+            it.getString("id")
+        }
+        assertNull("DEVICE $id remains in the local database", localId)
     }
 
     private fun Device.toRow(deletedAt: Long? = null): JsonObject = buildJsonObject {

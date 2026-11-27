@@ -404,22 +404,27 @@ class PowerSyncExerciseRepositoryIntegrationTest : LocalBackendIntegrationTest()
     }
 
     @Test
-    fun shouldHideSoftDeletedExerciseAndRejectChangingIt() = runBlocking<Unit> {
+    fun shouldRemoveExerciseAndDataWhenDeletedInBackend() = runBlocking<Unit> {
         val client = newClient()
         val user = client.signUp()
         val template = template(user.id)
         client.templates.upsert(template)
         val exercise = exercise(template)
         val id = requireNotNull(exercise.id)
+        val data = sampleData(id)
         client.exercises.upsert(exercise)
+        client.exerciseData.upsert(data)
         client.awaitSync()
+        assertEquals(exercise, client.exercises.getById(id))
+        assertEquals(data, client.exerciseData.getByExerciseId(id))
 
-        admin.update("EXERCISE", id, buildJsonObject { put("deleted_at", now().toEpochMilliseconds()) })
+        admin.delete("EXERCISE", id)
         eventually {
             assertNull(client.exercises.getById(id))
+            assertNull(client.exerciseData.getByExerciseId(id))
             assertTrue(client.exercises.getAll().isEmpty())
         }
-        expectFailure<IllegalArgumentException> { client.exercises.upsert(exercise.copy(name = "Changed")) }
+        expectFailure<IllegalArgumentException> { client.exercises.updateResult(id, null) }
     }
 
     @Test

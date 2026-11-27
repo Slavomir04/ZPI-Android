@@ -1,11 +1,11 @@
 package com.example.zpi_android.data.powersync
 
-import com.example.zpi_android.data.powersync.entity.DataEntity
-import com.example.zpi_android.data.powersync.entity.DeviceEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateDeviceEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
+import com.example.zpi_android.data.powersync.device.DeviceEntity
 import com.example.zpi_android.data.powersync.entity.PowerSyncEntityDefinition
+import com.example.zpi_android.data.powersync.exercise.ExerciseEntity
+import com.example.zpi_android.data.powersync.exercise_data.DataEntity
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateDeviceEntity
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateEntity
 import com.powersync.PowerSyncDatabase
 import com.powersync.connectors.PowerSyncBackendConnector
 import com.powersync.connectors.PowerSyncCredentials

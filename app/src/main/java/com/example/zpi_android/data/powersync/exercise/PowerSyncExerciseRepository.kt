@@ -1,16 +1,17 @@
 package com.example.zpi_android.data.powersync.exercise
 
-import com.example.zpi_android.data.powersync.entity.ExerciseEntity
-import com.example.zpi_android.data.powersync.exercise.queries.ExerciseDataQueries
 import com.example.zpi_android.data.powersync.exercise.queries.ExerciseQueries
-import com.example.zpi_android.data.powersync.exercise.queries.ExerciseTemplateQueries
+import com.example.zpi_android.data.powersync.exercise_data.queries.ExerciseDataQueries
+import com.example.zpi_android.data.powersync.template.queries.ExerciseTemplateQueries
+import com.example.zpi_android.data.powersync.template.requireOwner
+import com.example.zpi_android.data.powersync.template.toDomain
+import com.example.zpi_android.data.powersync.withDomainErrors
 import com.example.zpi_android.domain.auth.IAuthRepository
 import com.example.zpi_android.domain.common.Page
 import com.example.zpi_android.domain.common.PageRequest
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseFilter
 import com.example.zpi_android.domain.exercise.ExerciseResult
-import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseRepository
 import com.powersync.PowerSyncDatabase
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -27,8 +28,6 @@ class PowerSyncExerciseRepository(
     private val database: PowerSyncDatabase,
     private val auth: IAuthRepository,
 ) : IExerciseRepository {
-    private val codec = PowerSyncDataCodec()
-
     override suspend fun upsert(exercise: Exercise): String {
         require(exercise.createdAt <= exercise.updatedAt) {
             "Exercise updatedAt must not precede createdAt"
@@ -40,14 +39,14 @@ class PowerSyncExerciseRepository(
         val userId = requireNotNull(auth.user.value?.id) { "Sign in before saving an exercise" }
         val templateId = exercise.templateId
         val id = exercise.id ?: UUID.randomUUID().toString()
-        val result = codec.exerciseResultToJson(exercise.result)
+        val result = ExerciseResultCodec.encode(exercise.result)
 
         withDomainErrors {
             database.writeTransaction { transaction ->
                 val template = requireNotNull(ExerciseTemplateQueries.findEntityById(transaction, templateId)) {
                     "Exercise template does not exist"
                 }.toDomain()
-                requireOwner(template, userId)
+                template.requireOwner(userId)
                 require(template.sequenceJson.isNotEmpty()) { "Exercise template must have at least one step" }
 
                 val existing = ExerciseQueries.findEntityById(transaction, id)
@@ -56,8 +55,7 @@ class PowerSyncExerciseRepository(
                     val previousTemplate = requireNotNull(
                         ExerciseTemplateQueries.findEntityById(transaction, existing.templateId),
                     ) { "Exercise template does not exist" }.toDomain()
-                    requireOwner(previousTemplate, userId)
-                    require(existing.deletedAt == null) { "Exercise has been deleted" }
+                    previousTemplate.requireOwner(userId)
                 }
 
                 val entity = ExerciseEntity(
@@ -73,7 +71,6 @@ class PowerSyncExerciseRepository(
                     status = exercise.status.name,
                     createdAt = exercise.createdAt.toEpochMilliseconds(),
                     updatedAt = exercise.updatedAt.toEpochMilliseconds(),
-                    deletedAt = existing?.deletedAt,
                 )
                 if (existing == null) {
                     ExerciseQueries.insert(transaction, entity)
@@ -88,18 +85,17 @@ class PowerSyncExerciseRepository(
 
     override suspend fun updateResult(exerciseId: String, result: ExerciseResult?) {
         val userId = auth.user.value?.id
-        val json = codec.exerciseResultToJson(result)
+        val json = ExerciseResultCodec.encode(result)
         withDomainErrors {
             database.writeTransaction { transaction ->
                 val existing = requireNotNull(ExerciseQueries.findEntityById(transaction, exerciseId)) {
                     "Exercise does not exist"
                 }
                 require(existing.userId == userId) { "Only the owner can change an exercise" }
-                require(existing.deletedAt == null) { "Exercise has been deleted" }
                 val template = requireNotNull(ExerciseTemplateQueries.findEntityForExercise(transaction, exerciseId)) {
                     "Exercise template does not exist"
                 }.toDomain()
-                requireOwner(template, userId)
+                template.requireOwner(userId)
                 val updatedAt = maxOf(Clock.System.now().toEpochMilliseconds(), existing.updatedAt)
                 ExerciseQueries.updateResult(transaction, exerciseId, json, result?.sets?.size ?: 0, updatedAt)
             }
@@ -172,16 +168,10 @@ class PowerSyncExerciseRepository(
                 val template = requireNotNull(ExerciseTemplateQueries.findEntityForExercise(transaction, id)) {
                     "Exercise template does not exist"
                 }.toDomain()
-                requireOwner(template, userId)
+                template.requireOwner(userId)
                 ExerciseDataQueries.deleteByExerciseId(transaction, id)
                 ExerciseQueries.deleteById(transaction, id)
             }
-        }
-    }
-
-    fun requireOwner(template: ExerciseTemplate, userId: String?) {
-        require(userId != null && template.userId == userId && template.deletedAt == null) {
-            "Only the owner can change an active exercise template"
         }
     }
 
