@@ -10,7 +10,6 @@ internal data class MotionSample(
     val accelerationX: Double,
     val accelerationY: Double,
     val accelerationZ: Double,
-    val reliable: Boolean,
 )
 
 internal data class SetSnapshot(
@@ -26,16 +25,22 @@ internal data class SetSnapshot(
  *
  * Phases arrive late, but carry the time at which they started. Velocity comes from the motion module,
  * which is calibrated again during every still stop, and its remaining drift is removed afterwards for every
- * movement between two stops: the velocity is set to 0 at both ends and the difference is removed linearly. Upward velocity statistics use only
- * positive velocities, so a stop near a phase boundary does not lower the mean.
+ * movement between two stops: the velocity is set to 0 at both ends and the difference is removed linearly.
+ * The barbell stands still at both ends, so the velocity the module shows there is its real error; a movement
+ * whose error exceeds [MAX_MOVEMENT_DRIFT] stays unmeasured. Upward statistics use only positive velocities of
+ * the pull and downward ones only negative velocities of the lowering, so a stop near a phase boundary does not
+ * lower the means.
  */
 internal class DeadLiftSetTracker(val startedAtMs: Long) {
 
     private class RepetitionDraft(val startMs: Long) {
         var endMs = startMs
         val pulls = mutableListOf<LongRange>()
+        val lowerings = mutableListOf<LongRange>()
         val pullVelocities = mutableListOf<Double>()
-        var velocityUnknown = false
+        val loweringSpeeds = mutableListOf<Double>()
+        var pullUnknown = false
+        var loweringUnknown = false
         var peakAcceleration = 0.0
     }
 
@@ -148,7 +153,12 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
                 lastMovement = MovementPhase.OUTBOUND
             }
             MovementPhase.RETURN -> {
-                if (lowering) current?.endMs = atMs
+                if (lowering) {
+                    current?.let {
+                        it.lowerings += phaseStartMs..atMs
+                        it.endMs = atMs
+                    }
+                }
                 lastMovement = MovementPhase.RETURN
             }
             MovementPhase.REST -> if (newPhase == MovementPhase.OUTBOUND && lastMovement == MovementPhase.RETURN) {
@@ -192,21 +202,23 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
             val inMovement = movementSamples.filter { it.timeMs in draft.startMs..draft.endMs }
             if (inMovement.isEmpty()) continue
             draft.peakAcceleration = maxOf(draft.peakAcceleration, inMovement.maxOf { abs(it.accelerationY) })
+            val pulls = draft.pulls.filter { it.first >= startMs && it.last <= endMs }
+            val lowerings = draft.lowerings.filter { it.first >= startMs && it.last <= endMs }
             if (corrected == null) {
-                draft.velocityUnknown = true
+                if (pulls.isNotEmpty()) draft.pullUnknown = true
+                if (lowerings.isNotEmpty()) draft.loweringUnknown = true
                 continue
             }
-            for (pull in draft.pulls.filter { it.first >= startMs && it.last <= endMs }) {
-                corrected.times.indices
-                    .filter { corrected.times[it] in pull }
-                    .map { corrected.velocities[it] }
-                    .filterTo(draft.pullVelocities) { it > 0.0 }
-            }
+            for (pull in pulls) corrected.velocitiesIn(pull).filterTo(draft.pullVelocities) { it > 0.0 }
+            for (lowering in lowerings) corrected.velocitiesIn(lowering).filter { it < 0.0 }.mapTo(draft.loweringSpeeds) { -it }
         }
     }
 
+    private fun CorrectedMovement.velocitiesIn(range: LongRange): List<Double> =
+        times.indices.filter { times[it] in range }.map { velocities[it] }
+
     private fun correctedMovement(startMs: Long, endMs: Long, movementSamples: List<MotionSample>): CorrectedMovement? {
-        if (movementSamples.size < 2 || movementSamples.any { !it.reliable }) return null
+        if (movementSamples.size < 2) return null
         if (movementSamples.first().timeMs - startMs > DATA_GAP_MS || endMs - movementSamples.last().timeMs > DATA_GAP_MS) {
             return null
         }
@@ -214,6 +226,7 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
         if (unmeasuredSinceMs?.let { it < endMs } == true) return null
         val startVelocity = velocityAt(startMs)
         val endVelocity = velocityAt(endMs)
+        if (abs(endVelocity - startVelocity) > MAX_MOVEMENT_DRIFT) return null
         val spanMs = maxOf(endMs - startMs, 1L).toDouble()
         return CorrectedMovement(
             times = LongArray(movementSamples.size) { movementSamples[it].timeMs },
@@ -244,14 +257,17 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
     }
 
     private fun RepetitionDraft.toRepetition(number: Int): Repetition {
-        val known = !velocityUnknown && pullVelocities.isNotEmpty()
+        val pullKnown = !pullUnknown && pullVelocities.isNotEmpty()
+        val loweringKnown = !loweringUnknown && loweringSpeeds.isNotEmpty()
         return Repetition(
             number = number,
             startOffsetMs = startMs - startedAtMs,
             endOffsetMs = endMs - startedAtMs,
-            meanConcentricVelocityMetersPerSecond = pullVelocities.average().takeIf { known },
-            peakConcentricVelocityMetersPerSecond = pullVelocities.maxOrNull()?.takeIf { known },
+            meanConcentricVelocityMetersPerSecond = pullVelocities.average().takeIf { pullKnown },
+            peakConcentricVelocityMetersPerSecond = pullVelocities.maxOrNull()?.takeIf { pullKnown },
             peakAccelerationMetersPerSecondSquared = peakAcceleration,
+            meanEccentricVelocityMetersPerSecond = loweringSpeeds.average().takeIf { loweringKnown },
+            peakEccentricVelocityMetersPerSecond = loweringSpeeds.maxOrNull()?.takeIf { loweringKnown },
         )
     }
 
@@ -266,5 +282,11 @@ internal class DeadLiftSetTracker(val startedAtMs: Long) {
 
         /** A longer break between motion states means the module sent no data; movements across it are not measured. */
         const val DATA_GAP_MS = 500L
+
+        /**
+         * Largest velocity error in m/s that the module may gather during one movement, seen as its velocity at the
+         * stop that ends it. The linear correction removes it, but a larger one means the module lost its orientation.
+         */
+        const val MAX_MOVEMENT_DRIFT = 1.0
     }
 }

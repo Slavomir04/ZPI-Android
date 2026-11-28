@@ -74,6 +74,9 @@ data class RepRecord(
     /** Mean upward barbell velocity in m/s; null when it was not measured. */
     val meanConcentricVelocityMetersPerSecond: Double? = null,
     val peakConcentricVelocityMetersPerSecond: Double? = null,
+    /** Mean speed of lowering the barbell in m/s, positive; null when it was not measured. */
+    val meanEccentricVelocityMetersPerSecond: Double? = null,
+    val peakEccentricVelocityMetersPerSecond: Double? = null,
 )
 
 @Serializable

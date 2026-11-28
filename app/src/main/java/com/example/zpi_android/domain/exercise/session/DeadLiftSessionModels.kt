@@ -13,8 +13,8 @@ import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 
 /**
  * One deadlift repetition: pulling the barbell up from the floor and lowering it back.
- * Times are in ms from the start of the set. Velocities describe the upward part and are
- * null until the movement has ended or when the motion estimate was unreliable.
+ * Times are in ms from the start of the set. Velocities are null until the movement has ended
+ * and when it could not be measured.
  */
 data class Repetition(
     val number: Int,
@@ -23,6 +23,9 @@ data class Repetition(
     val meanConcentricVelocityMetersPerSecond: Double?,
     val peakConcentricVelocityMetersPerSecond: Double?,
     val peakAccelerationMetersPerSecondSquared: Double,
+    /** Speed of lowering the barbell in m/s, positive; null as the upward velocities. */
+    val meanEccentricVelocityMetersPerSecond: Double? = null,
+    val peakEccentricVelocityMetersPerSecond: Double? = null,
 )
 
 /** Rest on the floor between lowering the barbell and the next pull, in ms from the start of the set. */
@@ -40,6 +43,7 @@ data class DeadLiftSessionState(
     val currentBottomPauseStartOffsetMs: Long? = null,
     /** Current vertical barbell velocity from the motion module, upwards positive. */
     val velocityMetersPerSecond: Double = 0.0,
+    /** False before the motion module is calibrated and when it has not been calibrated at a stop for long. */
     val isMotionReliable: Boolean = false,
     /** Epoch ms of the last data from the module when none has arrived for [DeadLiftSetTracker.DATA_GAP_MS]. */
     val dataMissingSinceMs: Long? = null,
@@ -85,6 +89,8 @@ fun DeadLiftSetResult.toSetRecord(
             peakAccelerationMs2 = it.peakAccelerationMetersPerSecondSquared.toFloat(),
             meanConcentricVelocityMetersPerSecond = it.meanConcentricVelocityMetersPerSecond,
             peakConcentricVelocityMetersPerSecond = it.peakConcentricVelocityMetersPerSecond,
+            meanEccentricVelocityMetersPerSecond = it.meanEccentricVelocityMetersPerSecond,
+            peakEccentricVelocityMetersPerSecond = it.peakEccentricVelocityMetersPerSecond,
         )
     },
 )

@@ -85,14 +85,34 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
-    fun leavesVelocityUnknownWhenTheMotionEstimateWasUnreliable() {
-        val lift = Lift(threeRepetitions(), unreliableBetween = 1_000L..1_800L)
+    fun measuresLoweringSpeedDespiteDriftOfTheMotionModule() {
+        val result = Lift(threeRepetitions(), driftPerSecond = 0.1).run()
+
+        for (repetition in result.repetitions) {
+            assertEquals(2 / PI * LOWER_VELOCITY, repetition.meanEccentricVelocityMetersPerSecond!!, 0.02)
+            assertEquals(LOWER_VELOCITY, repetition.peakEccentricVelocityMetersPerSecond!!, 0.02)
+        }
+    }
+
+    @Test
+    fun leavesAMovementWithImplausibleDriftUnmeasured() {
+        val lift = Lift(threeRepetitions(), driftBurst = 1_000L..1_800L)
         val result = lift.run()
 
         assertEquals(3, result.repetitions.size)
         assertNull(result.repetitions.first().meanConcentricVelocityMetersPerSecond)
         assertNull(result.velocity)
         assertEquals(2 / PI * PULL_VELOCITY, result.repetitions.last().meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertEquals(2 / PI * LOWER_VELOCITY, result.repetitions.first().meanEccentricVelocityMetersPerSecond!!, 0.02)
+    }
+
+    @Test
+    fun measuresASlowRepetitionWithoutAStopAtTheTop() {
+        val slow = listOf(Segment(REST, 1_000), Segment(OUTBOUND, 2_500), Segment(RETURN, 2_500), Segment(REST, 1_500))
+        val repetition = Lift(slow, driftPerSecond = 0.15).run().repetitions.single()
+
+        assertEquals(2 / PI * PULL_VELOCITY, repetition.meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertEquals(2 / PI * LOWER_VELOCITY, repetition.meanEccentricVelocityMetersPerSecond!!, 0.02)
     }
 
     @Test
@@ -112,7 +132,8 @@ class DeadLiftSetTrackerTest {
         val result = Lift(threeRepetitions(), unmeasuredFrom = 2_496L).run()
 
         assertTrue(result.hadDataGap)
-        assertNull(result.repetitions[0].meanConcentricVelocityMetersPerSecond)
+        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertNull(result.repetitions[0].meanEccentricVelocityMetersPerSecond)
         assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[1].meanConcentricVelocityMetersPerSecond!!, 0.02)
     }
 
@@ -156,6 +177,10 @@ class DeadLiftSetTrackerTest {
             result.repetitions.map { it.meanConcentricVelocityMetersPerSecond },
             full.reps.map { it.meanConcentricVelocityMetersPerSecond },
         )
+        assertEquals(
+            result.repetitions.map { it.peakEccentricVelocityMetersPerSecond },
+            full.reps.map { it.peakEccentricVelocityMetersPerSecond },
+        )
 
         val minimal = result.toSetRecord(2, planned, TrackingSettingsStep(repCounting = false, pauseTracking = false))
         assertNull(minimal.detectedReps)
@@ -184,7 +209,8 @@ class DeadLiftSetTrackerTest {
     private class Lift(
         private val segments: List<Segment>,
         private val driftPerSecond: Double = 0.0,
-        private val unreliableBetween: LongRange = LongRange.EMPTY,
+        /** The module's velocity error grows by [DRIFT_BURST_PER_SECOND] in this range and then stays. */
+        private val driftBurst: LongRange = LongRange.EMPTY,
         private val missingBetween: LongRange = LongRange.EMPTY,
         private val unmeasuredFrom: Long? = null,
         val startedAtMs: Long = 1_000_000,
@@ -243,11 +269,10 @@ class DeadLiftSetTrackerTest {
                 tracker.onMotion(
                     MotionSample(
                         timeMs = timeMs,
-                        velocity = trueVelocity(timeMs) + driftPerSecond * offsetMs / 1_000.0,
+                        velocity = trueVelocity(timeMs) + driftPerSecond * offsetMs / 1_000.0 + burstDrift(offsetMs),
                         accelerationX = 0.0,
                         accelerationY = trueAcceleration(timeMs),
                         accelerationZ = 0.0,
-                        reliable = offsetMs !in unreliableBetween,
                     ),
                 )
                 if (tracker.isStillAtRest) stillTimes += timeMs
@@ -255,6 +280,11 @@ class DeadLiftSetTrackerTest {
                 timeMs += SAMPLE_PERIOD_MS
             }
             return tracker.finish(endMs)
+        }
+
+        private fun burstDrift(offsetMs: Long): Double {
+            if (driftBurst.isEmpty() || offsetMs < driftBurst.first) return 0.0
+            return DRIFT_BURST_PER_SECOND * (minOf(offsetMs, driftBurst.last) - driftBurst.first) / 1_000.0
         }
     }
 
@@ -273,5 +303,6 @@ class DeadLiftSetTrackerTest {
         const val LOWER_VELOCITY = 0.6
         const val LAG_MS = 700L
         const val SAMPLE_PERIOD_MS = 16L
+        const val DRIFT_BURST_PER_SECOND = 2.0
     }
 }

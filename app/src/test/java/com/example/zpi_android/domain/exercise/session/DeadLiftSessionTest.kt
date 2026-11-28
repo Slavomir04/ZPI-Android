@@ -141,6 +141,20 @@ class DeadLiftSessionTest {
     }
 
     @Test
+    fun trustsTheLiveVelocityAfterACalibrationDespiteTheModuleErrorEstimate() = runBlocking {
+        session.open("sensor-1", scope)
+        assertTrue(session.startSet())
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        movingFor(steps = 3)
+        assertTrue(session.state.value.isMotionReliable)
+
+        movingFor(steps = 70)
+        assertTrue(nowMs - 100_000L > DeadLiftSession.LIVE_VELOCITY_TRUST_MS)
+        assertTrue(!session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
     fun ignoresDataOfOtherModules() = runBlocking {
         session.open("sensor-1", scope)
         nowMs += 2_000
@@ -174,6 +188,15 @@ class DeadLiftSessionTest {
                 estimationStatus = MotionStatus.TRACKING,
             )
             service.emit(session.motionModuleId, motion.current)
+        }
+    }
+
+    /** Barbell in motion without stops; the module marks its velocity unreliable, as it does during a repetition. */
+    private suspend fun movingFor(steps: Int) {
+        repeat(steps) { step ->
+            nowMs += 150
+            sensorSample()
+            service.emit(session.motionModuleId, MotionState(velY = 0.4 + step * 1e-3, estimationStatus = MotionStatus.UNRELIABLE))
         }
     }
 
