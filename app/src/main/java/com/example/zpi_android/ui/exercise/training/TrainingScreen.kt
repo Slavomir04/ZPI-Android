@@ -218,7 +218,9 @@ private fun LastSetPanel(result: DeadLiftSetResult, savedSets: Int) {
     AppPanel(contentSpacing = 6.dp) {
         PanelTitle("Ostatnia seria", "Zapisano serii: $savedSets")
         Text("${result.repetitions.size} powt. · ${formatClock(result.durationMs)}", color = Slate200, fontWeight = FontWeight.Bold)
-        result.repetitions.meanConcentricVelocity()?.let { Text("Średnia prędkość w górę: ${formatVelocity(it)} m/s", color = Slate300, fontSize = 13.sp) }
+        velocityText(result.repetitions.meanConcentricVelocity(), result.repetitions.meanEccentricVelocity())?.let {
+            Text("Średnia prędkość: $it", color = Slate300, fontSize = 13.sp)
+        }
         if (result.bottomPauses.isNotEmpty()) {
             Text("Pauzy na dole: ${result.bottomPauses.size}, łącznie ${formatPause(result.bottomPauses.sumOf { it.durationMs })}", color = Slate300, fontSize = 13.sp)
         }
@@ -312,13 +314,11 @@ private fun VelocityPanel(live: DeadLiftSessionState) {
             valueText = if (live.isMotionReliable) formatVelocity(abs(live.velocityMetersPerSecond)) else "—",
             modifier = Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally),
         )
-        live.repetitions.lastOrNull { it.meanConcentricVelocityMetersPerSecond != null }?.let { last ->
-            Text(
-                "Powtórzenie ${last.number}: średnio ${formatVelocity(last.meanConcentricVelocityMetersPerSecond!!)} m/s w górę",
-                color = Slate300,
-                fontSize = 13.sp,
-                modifier = Modifier.align(Alignment.CenterHorizontally),
-            )
+        live.repetitions.asReversed().firstNotNullOfOrNull { repetition ->
+            velocityText(repetition.meanConcentricVelocityMetersPerSecond, repetition.meanEccentricVelocityMetersPerSecond)
+                ?.let { "Powtórzenie ${repetition.number}, średnio: $it" }
+        }?.let { text ->
+            Text(text, color = Slate300, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }
@@ -433,6 +433,12 @@ private const val TICK_MS = 200L
 private const val CONNECTION_LOST_MS = 5_000L
 private const val GAUGE_MAX_METERS_PER_SECOND = 1.5f
 
+/** "↑ 0.52 · ↓ 0.41 m/s", with the directions that were measured. */
+private fun velocityText(up: Double?, down: Double?): String? {
+    val parts = listOfNotNull(up?.let { "↑ ${formatVelocity(it)}" }, down?.let { "↓ ${formatVelocity(it)}" })
+    return if (parts.isEmpty()) null else parts.joinToString(" · ") + " m/s"
+}
+
 @Preview
 @Composable
 private fun TrainingInSetPreview() {
@@ -485,9 +491,9 @@ private fun TrainingSavedSetPreview() {
         startedAtMs = 0,
         durationMs = 9_500,
         repetitions = listOf(
-            Repetition(1, 900, 3_100, 0.62, 0.95, 3.4),
-            Repetition(2, 3_900, 6_100, 0.57, 0.88, 3.1),
-            Repetition(3, 6_900, 9_100, 0.49, 0.79, 2.8),
+            Repetition(1, 900, 3_100, 0.62, 0.95, 3.4, 0.45, 0.71),
+            Repetition(2, 3_900, 6_100, 0.57, 0.88, 3.1, 0.47, 0.74),
+            Repetition(3, 6_900, 9_100, 0.49, 0.79, 2.8, 0.52, 0.80),
         ),
         bottomPauses = listOf(BottomPause(3_100, 3_900), BottomPause(6_100, 6_900)),
         hadDataGap = false,

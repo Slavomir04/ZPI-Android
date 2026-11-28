@@ -162,12 +162,21 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
         if (settings.movementDynamics || settings.symmetryTracking) {
             record.peakAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
-            record.meanConcentricVelocity?.let { mean ->
-                add { m ->
-                    StatTile("Śr. prędkość w górę", "${formatVelocity(mean)} m/s", m, note = "z ${record.measuredVelocityReps} powtórzeń", highlight = true)
+            for (direction in LiftDirection.entries) {
+                val stats = record.velocityStats(direction)
+                stats.mean?.let { mean ->
+                    add { m ->
+                        StatTile(
+                            "Śr. prędkość ${direction.label}",
+                            "${formatVelocity(mean)} m/s",
+                            m,
+                            note = "z ${stats.measuredReps} powtórzeń",
+                            highlight = direction == LiftDirection.UP,
+                        )
+                    }
                 }
+                stats.peak?.let { peak -> add { m -> StatTile("Maks. prędkość ${direction.label}", "${formatVelocity(peak)} m/s", m) } }
             }
-            record.peakConcentricVelocity?.let { peak -> add { m -> StatTile("Maks. prędkość w górę", "${formatVelocity(peak)} m/s", m) } }
         }
         record.symmetry?.let { symmetry ->
             add { m ->
@@ -187,32 +196,64 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
 @Composable
 private fun SetMotionCharts(record: SetRecord, settings: TrackingSettingsStep, charts: SetCharts?) {
     if (!settings.movementDynamics && !settings.symmetryTracking) return
-    charts?.velocity?.takeIf { it.isDrawable }?.let { velocity ->
-        MotionChartPanel("Prędkość sztangi", "W górę dodatnia, dryf usunięty po każdym ruchu", velocity, "m/s")
-    }
+    val velocity = charts?.velocity?.takeIf { it.isDrawable }
+    velocity?.let { MotionChartPanel("Prędkość sztangi", "Dodatnia w górę, ujemna w dół; dryf usunięty po każdym ruchu", it, "m/s") }
     charts?.acceleration?.takeIf { it.isDrawable }?.let { acceleration ->
+        if (velocity == null) {
+            Text("Brak wykresu prędkości: część ruchów tej serii nie została zmierzona.", color = Slate500, fontSize = 12.sp)
+        }
         MotionChartPanel("Przyspieszenie sztangi", "W pionie, bez grawitacji", acceleration, "m/s²")
     }
-    val velocities = record.reps.map { it.meanConcentricVelocityMetersPerSecond }
-    if (velocities.count { it != null } >= 2) {
+    val byRepetition = LiftDirection.entries.associateWith { direction -> record.reps.map { it.meanVelocity(direction) } }
+    if (record.reps.count { rep -> LiftDirection.entries.any { rep.meanVelocity(it) != null } } >= 2) {
         AppPanel {
-            PanelTitle("Średnia prędkość w górę w powtórzeniach", "Spadek pod koniec serii pokazuje zmęczenie")
-            GimuBarChart(series = listOf(ChartSeries("Prędkość", velocities.map { it ?: 0.0 }, ChartColors.Primary)), yUnit = "m/s")
+            PanelTitle("Średnia prędkość w powtórzeniach", velocityBarsSubtitle("Spadek pod koniec serii pokazuje zmęczenie", byRepetition))
+            VelocityBars(byRepetition)
         }
     }
+}
+
+/** Grouped bars of both directions; a missing measurement is drawn as 0, which the subtitle explains. */
+@Composable
+private fun VelocityBars(values: Map<LiftDirection, List<Double?>>) {
+    val series = values.filterValues { list -> list.any { it != null } }.map { (direction, list) ->
+        ChartSeries(direction.label.replaceFirstChar(Char::uppercase), list.map { it ?: 0.0 }, directionColor(direction))
+    }
+    GimuBarChart(series = series, yUnit = "m/s")
+    if (series.size > 1) ChartLegend(series)
+}
+
+private fun velocityBarsSubtitle(text: String, values: Map<LiftDirection, List<Double?>>): String {
+    val shown = values.values.filter { list -> list.any { it != null } }
+    return if (shown.any { list -> list.any { it == null } }) "$text · 0 = brak pomiaru" else text
+}
+
+private fun directionColor(direction: LiftDirection): Color = when (direction) {
+    LiftDirection.UP -> ChartColors.Primary
+    LiftDirection.DOWN -> ChartColors.Right
 }
 
 @Composable
 private fun MotionChartPanel(title: String, subtitle: String, chart: ChartData, unit: String) {
     val x = chart.timesMs.map { it / 1000.0 }
     val series = chart.series.map { item ->
-        ChartSeries(chartLabel(item.key), item.values.map(Float::toDouble), chartColor(item.key))
+        ChartSeries(
+            chartLabel(item.key),
+            item.values.map(Float::toDouble),
+            chartColor(item.key),
+            negativeColor = directionColor(LiftDirection.DOWN).takeIf { item.key == ChartKeys.VELOCITY },
+        )
+    }
+    val legend = if (chart.series.any { it.key == ChartKeys.VELOCITY }) {
+        LiftDirection.entries.map { ChartSeries(it.label.replaceFirstChar(Char::uppercase), emptyList(), directionColor(it)) }
+    } else {
+        series.takeIf { it.size > 1 }.orEmpty()
     }
     val zoomHint = if ((x.lastOrNull() ?: 0.0) > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
     AppPanel {
         PanelTitle(title, subtitle + zoomHint)
         GimuLineChart(x = x, series = series, yUnit = unit, xUnit = "s", minY = null, minVisibleX = TRACE_MIN_VISIBLE_SECONDS)
-        if (series.size > 1) ChartLegend(series)
+        if (legend.isNotEmpty()) ChartLegend(legend)
     }
 }
 
@@ -430,10 +471,21 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
             add { m -> StatTile("Pauzy", totals.totalPauseMs?.let(::formatPause) ?: "—", m, note = "łączny czas") }
         }
         if (settings.movementDynamics || settings.symmetryTracking) {
-            result.meanConcentricVelocity?.let { mean ->
-                add { m -> StatTile("Śr. prędkość w górę", "${formatVelocity(mean)} m/s", m, note = "wszystkie powtórzenia", highlight = true) }
+            for (direction in LiftDirection.entries) {
+                val stats = result.velocityStats(direction)
+                stats.mean?.let { mean ->
+                    add { m ->
+                        StatTile(
+                            "Śr. prędkość ${direction.label}",
+                            "${formatVelocity(mean)} m/s",
+                            m,
+                            note = "z ${stats.measuredReps} powtórzeń",
+                            highlight = direction == LiftDirection.UP,
+                        )
+                    }
+                }
+                stats.peak?.let { peak -> add { m -> StatTile("Maks. prędkość ${direction.label}", "${formatVelocity(peak)} m/s", m) } }
             }
-            result.peakConcentricVelocity?.let { peak -> add { m -> StatTile("Maks. prędkość w górę", "${formatVelocity(peak)} m/s", m) } }
         }
         totals.maxAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
         if (settings.symmetryTracking) {
@@ -462,10 +514,11 @@ private fun ExerciseCharts(result: ExerciseResult) {
             GimuBarChart(series = listOf(ChartSeries("Powtórzenia", sets.map { it.effectiveReps?.toDouble() ?: 0.0 }, ChartColors.Primary)), yUnit = "")
         }
     }
-    if (sets.any { it.meanConcentricVelocity != null }) {
+    val bySet = LiftDirection.entries.associateWith { direction -> sets.map { it.velocityStats(direction).mean } }
+    if (bySet.values.any { list -> list.any { it != null } }) {
         AppPanel {
-            PanelTitle("Średnia prędkość w górę w seriach", "Średnia z powtórzeń każdej serii")
-            GimuBarChart(series = listOf(ChartSeries("Prędkość", sets.map { it.meanConcentricVelocity ?: 0.0 }, ChartColors.Primary)), yUnit = "m/s")
+            PanelTitle("Średnia prędkość w seriach", velocityBarsSubtitle("Średnia z powtórzeń każdej serii", bySet))
+            VelocityBars(bySet)
         }
     }
     if (sets.any { it.volumeKg != null }) {

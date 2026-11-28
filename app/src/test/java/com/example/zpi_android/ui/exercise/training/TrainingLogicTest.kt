@@ -67,13 +67,15 @@ class TrainingLogicTest {
     @Test
     fun averagesOnlyMeasuredRepetitionVelocities() {
         val repetitions = listOf(
-            Repetition(1, 0, 2_000, 0.5, 0.8, 3.0),
-            Repetition(2, 3_000, 5_000, null, null, 2.5),
+            Repetition(1, 0, 2_000, 0.5, 0.8, 3.0, meanEccentricVelocityMetersPerSecond = 0.3),
+            Repetition(2, 3_000, 5_000, null, null, 2.5, meanEccentricVelocityMetersPerSecond = 0.5),
             Repetition(3, 6_000, 8_000, 0.4, 0.7, 2.8),
         )
 
         assertEquals(0.45, repetitions.meanConcentricVelocity()!!, 1e-9)
+        assertEquals(0.4, repetitions.meanEccentricVelocity()!!, 1e-9)
         assertNull(repetitions.take(0).meanConcentricVelocity())
+        assertNull(repetitions.take(0).meanEccentricVelocity())
     }
 
     @Test

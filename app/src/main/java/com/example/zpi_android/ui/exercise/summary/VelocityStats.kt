@@ -1,22 +1,42 @@
 package com.example.zpi_android.ui.exercise.summary
 
 import com.example.zpi_android.domain.exercise.ExerciseResult
+import com.example.zpi_android.domain.exercise.RepRecord
 import com.example.zpi_android.domain.exercise.SetRecord
 
-/** Mean of the measured repetitions' mean upward velocities; null when none was measured. */
-val SetRecord.meanConcentricVelocity: Double?
-    get() = reps.mapNotNull { it.meanConcentricVelocityMetersPerSecond }.takeIf { it.isNotEmpty() }?.average()
+/** Direction of the barbell: pulling it up or lowering it. */
+enum class LiftDirection(val label: String) {
+    UP("w górę"),
+    DOWN("w dół"),
+}
 
-val SetRecord.peakConcentricVelocity: Double?
-    get() = reps.mapNotNull { it.peakConcentricVelocityMetersPerSecond }.maxOrNull()
+/** Speeds in m/s, positive in both directions; null when no repetition was measured. */
+data class VelocityStats(
+    val mean: Double?,
+    val peak: Double?,
+    val measuredReps: Int,
+)
 
-val SetRecord.measuredVelocityReps: Int
-    get() = reps.count { it.meanConcentricVelocityMetersPerSecond != null }
+fun RepRecord.meanVelocity(direction: LiftDirection): Double? = when (direction) {
+    LiftDirection.UP -> meanConcentricVelocityMetersPerSecond
+    LiftDirection.DOWN -> meanEccentricVelocityMetersPerSecond
+}
+
+fun RepRecord.peakVelocity(direction: LiftDirection): Double? = when (direction) {
+    LiftDirection.UP -> peakConcentricVelocityMetersPerSecond
+    LiftDirection.DOWN -> peakEccentricVelocityMetersPerSecond
+}
+
+fun SetRecord.velocityStats(direction: LiftDirection): VelocityStats = reps.velocityStats(direction)
 
 /** Mean over all measured repetitions of the exercise, so longer sets weigh more. */
-val ExerciseResult.meanConcentricVelocity: Double?
-    get() = sets.flatMap { set -> set.reps.mapNotNull { it.meanConcentricVelocityMetersPerSecond } }
-        .takeIf { it.isNotEmpty() }?.average()
+fun ExerciseResult.velocityStats(direction: LiftDirection): VelocityStats = sets.flatMap { it.reps }.velocityStats(direction)
 
-val ExerciseResult.peakConcentricVelocity: Double?
-    get() = sets.mapNotNull { it.peakConcentricVelocity }.maxOrNull()
+private fun List<RepRecord>.velocityStats(direction: LiftDirection): VelocityStats {
+    val means = mapNotNull { it.meanVelocity(direction) }
+    return VelocityStats(
+        mean = means.takeIf { it.isNotEmpty() }?.average(),
+        peak = mapNotNull { it.peakVelocity(direction) }.maxOrNull(),
+        measuredReps = means.size,
+    )
+}

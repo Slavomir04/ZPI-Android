@@ -61,5 +61,9 @@ fun SetRecord.withCorrection(reps: Int?, weightKg: Double?): SetRecord =
 fun List<Repetition>.meanConcentricVelocity(): Double? =
     mapNotNull { it.meanConcentricVelocityMetersPerSecond }.takeIf { it.isNotEmpty() }?.average()
 
+/** Mean of the repetitions' mean lowering speeds, when at least one was measured. */
+fun List<Repetition>.meanEccentricVelocity(): Double? =
+    mapNotNull { it.meanEccentricVelocityMetersPerSecond }.takeIf { it.isNotEmpty() }?.average()
+
 private fun laterOf(instant: Instant, epochMs: Long): Instant =
     maxOf(instant, Instant.fromEpochMilliseconds(epochMs))
