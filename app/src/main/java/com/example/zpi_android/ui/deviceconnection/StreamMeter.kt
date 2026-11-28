@@ -3,15 +3,23 @@ package com.example.zpi_android.ui.deviceconnection
 import com.example.zpi_android.data.ImuData
 
 data class StreamStats(
+    /** BLE notifications from the module; the firmware sends one every 15 ms. */
+    val framesPerSecond: Int,
+    /** IMU readings in them; one frame carries all readings collected since the previous one. */
     val samplesPerSecond: Int,
     val lastSampleAgeMs: Long,
 )
 
-// Liczy próbki na sekundę w oknie [windowMs] i czas od ostatniej próbki.
+/**
+ * Counts frames and samples per second in [windowMs] and the time since the last sample.
+ * Samples of one frame share its reception time, so a new reception time starts a new frame.
+ */
 class StreamMeter(private val windowMs: Long = 1_000) {
 
     private class Track {
-        val receivedAt = ArrayDeque<Long>()
+        val samplesAt = ArrayDeque<Long>()
+        val framesAt = ArrayDeque<Long>()
+        var lastFrameReceptionUs: Long? = null
         var lastAtMs = 0L
     }
 
@@ -21,7 +29,11 @@ class StreamMeter(private val windowMs: Long = 1_000) {
     fun record(sample: ImuData, nowMs: Long) {
         val track = tracks.getOrPut(sample.deviceId) { Track() }
         track.lastAtMs = nowMs
-        track.receivedAt.addLast(nowMs)
+        track.samplesAt.addLast(nowMs)
+        if (sample.receptionTimestampUs != track.lastFrameReceptionUs) {
+            track.lastFrameReceptionUs = sample.receptionTimestampUs
+            track.framesAt.addLast(nowMs)
+        }
         trim(track, nowMs)
     }
 
@@ -29,7 +41,8 @@ class StreamMeter(private val windowMs: Long = 1_000) {
     fun snapshot(nowMs: Long): Map<String, StreamStats> = tracks.mapValues { (_, track) ->
         trim(track, nowMs)
         StreamStats(
-            samplesPerSecond = (track.receivedAt.size * 1_000 / windowMs).toInt(),
+            framesPerSecond = (track.framesAt.size * 1_000 / windowMs).toInt(),
+            samplesPerSecond = (track.samplesAt.size * 1_000 / windowMs).toInt(),
             lastSampleAgeMs = nowMs - track.lastAtMs,
         )
     }
@@ -40,6 +53,8 @@ class StreamMeter(private val windowMs: Long = 1_000) {
     }
 
     private fun trim(track: Track, nowMs: Long) {
-        while (track.receivedAt.isNotEmpty() && track.receivedAt.first() <= nowMs - windowMs) track.receivedAt.removeFirst()
+        for (times in listOf(track.samplesAt, track.framesAt)) {
+            while (times.isNotEmpty() && times.first() <= nowMs - windowMs) times.removeFirst()
+        }
     }
 }
