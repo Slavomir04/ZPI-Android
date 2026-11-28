@@ -172,7 +172,7 @@ fun AppNavigation(
             ) {
                 TrainingRoute(
                     onBack = { navController.popBackStack() },
-                    onOpenDevices = { navController.navigate(AppDestination.DEVICE_CONNECTION.route) },
+                    onOpenDevices = { navController.navigate(AppDestination.TRAINING_DEVICES.route) },
                     onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) },
                     onFinished = { exerciseId ->
                         if (exerciseId == null) {
@@ -187,6 +187,12 @@ fun AppNavigation(
             }
             composable(AppDestination.DEVICE_CONNECTION.route) {
                 DeviceConnectionRoute(onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) })
+            }
+            composable(AppDestination.TRAINING_DEVICES.route) {
+                DeviceConnectionRoute(
+                    onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) },
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(AppDestination.MOUNTING_GUIDE.route) {
                 MountingGuideRoute(onBack = { navController.popBackStack() })

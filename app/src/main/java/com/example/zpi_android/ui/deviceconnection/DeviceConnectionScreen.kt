@@ -59,6 +59,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.EmptyState
 import com.example.zpi_android.ui.common.components.PanelTitle
+import com.example.zpi_android.ui.common.components.BackTopBar
 import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Red400
@@ -76,6 +77,7 @@ private val BLUETOOTH_PERMISSIONS = arrayOf(Manifest.permission.BLUETOOTH_SCAN, 
 @Composable
 fun DeviceConnectionRoute(
     onOpenMountingGuide: () -> Unit,
+    onBack: (() -> Unit)? = null,
     viewModel: DeviceConnectionViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -138,6 +140,7 @@ fun DeviceConnectionRoute(
         onOpenAppSettings = openAppSettings,
         onEnableBluetooth = enableBluetooth,
         onOpenMountingGuide = onOpenMountingGuide,
+        onBack = onBack,
     )
 }
 
@@ -171,6 +174,7 @@ fun DeviceConnectionScreen(
     onOpenAppSettings: () -> Unit,
     onEnableBluetooth: () -> Unit,
     onOpenMountingGuide: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val snackbarHostState = remember { SnackbarHostState() }
     val message = state.message
@@ -183,6 +187,7 @@ fun DeviceConnectionScreen(
 
     Scaffold(
         containerColor = Slate950,
+        topBar = { if (onBack != null) BackTopBar(onBack) },
         snackbarHost = {
             SnackbarHost(snackbarHostState) { data ->
                 Snackbar(

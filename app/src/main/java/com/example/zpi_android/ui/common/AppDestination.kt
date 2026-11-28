@@ -7,6 +7,9 @@ enum class AppDestination(val route: String) {
     EXERCISE_TEMPLATES("exercise_templates"),
     TEMPLATE_EDITOR("template_editor"),
     DEVICE_CONNECTION("device_connection"),
+
+    /** Devices opened from a training: with a way back to it and without the bottom bar. */
+    TRAINING_DEVICES("training_devices"),
     MOUNTING_GUIDE("mounting_guide"),
     HISTORY("history"),
     STATISTICS("statistics"),
