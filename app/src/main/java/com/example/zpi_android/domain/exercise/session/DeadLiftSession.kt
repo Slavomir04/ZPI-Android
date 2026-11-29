@@ -30,6 +30,7 @@ import kotlin.time.Clock
  * Repetitions follow the phase detector of one module and switch to the other one when it stops sending data.
  * With sides assigned for a set, two modules also give experimental symmetry of every pull.
  * Raw [sensorData] shows whether each module still sends data; after a break its modules start again.
+ * A [recorder] receives everything the session analyses, for diagnostics.
  * Create one per training and call [close] when it ends.
  */
 class DeadLiftSession(
@@ -66,6 +67,10 @@ class DeadLiftSession(
 
     private val _state = MutableStateFlow(DeadLiftSessionState())
     val state: StateFlow<DeadLiftSessionState> = _state.asStateFlow()
+
+    /** Receives the data and events of the session for diagnostics; nothing is recorded while null. */
+    @Volatile
+    var recorder: SessionRecorder? = null
 
     fun phaseModuleIdOf(deviceId: String): String = "$MODULE_ID_PREFIX/$sessionId/$deviceId/phase"
 
@@ -116,7 +121,12 @@ class DeadLiftSession(
                 launch { motions.filterNotNull().collect { mutex.withLock { onMotion(channel, it, clock()) } } }
             }
             launch {
-                sensorData.collect { data -> byDevice[data.deviceId]?.let { mutex.withLock { onData(it, clock()) } } }
+                sensorData.collect { data ->
+                    byDevice[data.deviceId]?.let { channel ->
+                        recorder?.onImu(data)
+                        mutex.withLock { onData(channel, clock()) }
+                    }
+                }
             }
             launch {
                 while (true) {
@@ -151,6 +161,7 @@ class DeadLiftSession(
             tracker.beginUnmeasured(tracker.startedAtMs, channel.deviceId)
         }
         this.tracker = tracker
+        recorder?.onEvent(SessionEvent.SET_STARTED, tracker.startedAtMs)
         if (calibrated.none { it === phaseSource }) switchPhaseSource(calibrated.first())
         publish()
         true
@@ -165,6 +176,7 @@ class DeadLiftSession(
         return mutex.withLock {
             val result = tracker?.finish(clock())
             tracker = null
+            result?.let { recorder?.onSetFinished(it) }
             publish()
             result
         }
@@ -175,7 +187,10 @@ class DeadLiftSession(
         val nowMs = clock()
         val silent = channels.filter { !it.dataMissing && nowMs - it.lastDataAtMs > DeadLiftSetTracker.DATA_GAP_MS }
         if (silent.isEmpty()) return@withLock
-        silent.forEach { it.dataMissing = true }
+        silent.forEach {
+            it.dataMissing = true
+            recorder?.onEvent(SessionEvent.DATA_MISSING, nowMs, it.deviceId)
+        }
         followSendingModule()
         publish()
     }
@@ -197,6 +212,7 @@ class DeadLiftSession(
     }
 
     private fun onPhase(channel: Channel, state: PhaseDetectorState) {
+        recorder?.onPhase(channel.deviceId, state, followed = channel === phaseSource, receivedAtMs = clock())
         channel.lastPhase = state
         if (channel === phaseSource) tracker?.onPhase(state.phase, state.timestamp)
         publish()
@@ -207,6 +223,7 @@ class DeadLiftSession(
         channel.lastDataAtMs = receivedAtMs
         if (channel.dataMissing || receivedAtMs - previousAtMs > DeadLiftSetTracker.DATA_GAP_MS) {
             channel.dataMissing = false
+            recorder?.onEvent(SessionEvent.DATA_RESUMED, receivedAtMs, channel.deviceId)
             restartModulesAfterDataGap(channel, previousAtMs)
             followSendingModule()
             publish()
@@ -217,6 +234,7 @@ class DeadLiftSession(
     }
 
     private suspend fun onMotion(channel: Channel, state: MotionState, receivedAtMs: Long) {
+        recorder?.onMotion(channel.deviceId, state, receivedAtMs)
         channel.lastMotion = state
         val tracker = tracker
         if (tracker != null) {
@@ -237,6 +255,7 @@ class DeadLiftSession(
                     modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.zeroVelocityUpdate() }
                 }
                 channel.calibratedAtMs = receivedAtMs
+                recorder?.onEvent(SessionEvent.REST_CALIBRATED, receivedAtMs, channel.deviceId)
             }
         }
         publish()
@@ -249,6 +268,7 @@ class DeadLiftSession(
             modules.modifyModule(channel.phaseModuleId, PhaseDetectorState::class) { channel.phaseDetector.calibrate() }
             channel.phaseCalibrated = true
         }
+        recorder?.onEvent(if (phaseDetectorToo) SessionEvent.CALIBRATED else SessionEvent.MOTION_CALIBRATED, clock(), channel.deviceId)
         true
     } catch (error: IllegalStateException) {
         false
@@ -278,6 +298,7 @@ class DeadLiftSession(
     private fun switchPhaseSource(channel: Channel) {
         if (channel === phaseSource) return
         phaseSource = channel
+        recorder?.onEvent(SessionEvent.PHASE_SOURCE_CHANGED, clock(), channel.deviceId)
         channel.lastPhase?.let { tracker?.onPhase(it.phase, it.timestamp) }
     }
 

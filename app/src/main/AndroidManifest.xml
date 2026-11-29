@@ -38,6 +38,17 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Udostępnianie nagrań serii do diagnostyki. -->
+        <provider
+            android:name=".data.diagnostics.RecordingsFileProvider"
+            android:authorities="${applicationId}.recordings"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/recordings_paths" />
+        </provider>
     </application>
 
 </manifest>
