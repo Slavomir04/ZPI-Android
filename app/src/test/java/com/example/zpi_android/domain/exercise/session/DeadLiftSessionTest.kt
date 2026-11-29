@@ -142,6 +142,25 @@ class DeadLiftSessionTest {
     }
 
     @Test
+    fun trustsTheLiveVelocityAfterABreakOnlyOnceTheModuleIsLevelledAtAStop() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+        sensorSample()
+        nowMs += 2_000
+        session.checkData()
+
+        sensorSample()
+        movingFor(steps = 2)
+        assertEquals(2, motion.calibrations)
+        assertTrue(!session.state.value.isMotionReliable)
+
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(3, motion.calibrations)
+        assertTrue(session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
     fun trustsTheLiveVelocityAfterACalibrationDespiteTheModuleErrorEstimate() = runBlocking {
         session.open("sensor-1", scope)
         assertTrue(session.startSet())
@@ -263,7 +282,7 @@ class DeadLiftSessionTest {
     }
 
     @Test
-    fun averagesTheLiveVelocityOfCalibratedModules() = runBlocking {
+    fun averagesTheLiveVelocityOfModulesLevelledAtAStop() = runBlocking {
         val pair = TwoModules()
         val session = pair.session
         session.open(listOf("sensor-1", "sensor-2"), scope)
@@ -276,6 +295,12 @@ class DeadLiftSessionTest {
 
         pair.motions[1].failCalibration = false
         sensorSample(deviceId = "sensor-2")
+        service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 0.4, estimationStatus = MotionStatus.UNRELIABLE))
+        assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-9)
+
+        pair.stillFor(durationMs = 700, deviceId = "sensor-2")
+        assertEquals(listOf(1, 2), pair.motions.map { it.calibrations })
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
         service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 0.4, estimationStatus = MotionStatus.UNRELIABLE))
         assertEquals(0.5, session.state.value.velocityMetersPerSecond, 1e-9)
         session.close()
@@ -295,6 +320,15 @@ class DeadLiftSessionTest {
             finishDelayMs = 0,
             watchdogPeriodMs = 3_600_000,
         )
+
+        /** Barbell standing still at the module [deviceId]. */
+        fun stillFor(durationMs: Long, deviceId: String) {
+            val endMs = nowMs + durationMs
+            while (nowMs < endMs) {
+                nowMs += 16
+                service.emit(session.motionModuleIdOf(deviceId), MotionState(velY = nowMs % 1_000 * 1e-9, estimationStatus = MotionStatus.TRACKING))
+            }
+        }
     }
 
     private fun motionFor(durationMs: Long, velocity: Double, acceleration: Double) {
