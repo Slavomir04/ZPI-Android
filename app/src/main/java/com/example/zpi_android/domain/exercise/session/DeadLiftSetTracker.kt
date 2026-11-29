@@ -14,7 +14,8 @@ internal data class SetSnapshot(
 /**
  * Deadlift rules for one set. OUTBOUND is the pull up from the floor, RETURN the lowering, REST a stop.
  * A repetition starts with a pull and is counted when lowering starts; a pull still in progress when the
- * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull.
+ * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull; a barbell
+ * lying there cannot be lowered, so a lowering reported during a pause does not interrupt it.
  *
  * Phases arrive late, but carry the time at which they started. Velocity of every module is tracked
  * separately in a [MotionTrack], which also measures the live velocity error of its module at every still stop.
@@ -77,8 +78,18 @@ internal class DeadLiftSetTracker(
     fun onPhase(newPhase: MovementPhase, timestampMs: Long) {
         if (newPhase == MovementPhase.UNKNOWN || newPhase == phase) return
         if (timestampMs < startedAtMs - STALE_PHASE_MS) return
-        changePhase(newPhase, maxOf(timestampMs, phaseStartMs))
+        val atMs = maxOf(timestampMs, phaseStartMs)
+        if (isLoweringOnTheFloor(newPhase, atMs)) return
+        changePhase(newPhase, atMs)
     }
+
+    /**
+     * The phase detector can mistake a small movement of a barbell lying on the floor, e.g. setting up for the next
+     * pull, for a lowering. A stop shorter than [MIN_FLOOR_STOP_MS] may still be a pause in the middle of lowering.
+     */
+    private fun isLoweringOnTheFloor(newPhase: MovementPhase, atMs: Long): Boolean =
+        newPhase == MovementPhase.RETURN && phase == MovementPhase.REST && lastMovement == MovementPhase.RETURN &&
+            atMs - phaseStartMs >= MIN_FLOOR_STOP_MS
 
     fun onMotion(sample: MotionSample, deviceId: String = primaryId) {
         tracks[deviceId]?.add(sample, phaseStartMs, atRest = phase == MovementPhase.REST)
@@ -337,6 +348,9 @@ internal class DeadLiftSetTracker(
 
         /** Phases older than the set start by more than this come from before calibration. */
         const val STALE_PHASE_MS = 500L
+
+        /** After a stop this long following a lowering the barbell lies on the floor. */
+        const val MIN_FLOOR_STOP_MS = 500L
 
         /** Longer than the calibration window of the motion module, so it averages only a still barbell. */
         const val STILL_WINDOW_MS = 600L
