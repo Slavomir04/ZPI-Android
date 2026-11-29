@@ -42,8 +42,10 @@ import androidx.compose.ui.unit.sp
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.ChartData
 import com.example.zpi_android.domain.exercise.ChartKeys
+import com.example.zpi_android.domain.exercise.ChartRange
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTotals
+import com.example.zpi_android.domain.exercise.RepRecord
 import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
@@ -173,7 +175,7 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
                             "Śr. prędkość ${direction.label}",
                             "${formatVelocity(mean)} m/s",
                             m,
-                            note = "z ${stats.measuredReps} powtórzeń",
+                            note = stats.repsNote,
                             highlight = direction == LiftDirection.UP,
                         )
                     }
@@ -244,13 +246,25 @@ private fun SetMotionCharts(record: SetRecord, settings: TrackingSettingsStep, c
         }
         MotionChartPanel("Przyspieszenie sztangi", "W pionie, bez grawitacji", acceleration, "m/s²")
     }
-    val byRepetition = LiftDirection.entries.associateWith { direction -> record.reps.map { it.meanVelocity(direction) } }
     if (record.reps.count { rep -> LiftDirection.entries.any { rep.meanVelocity(it) != null } } >= 2) {
+        val means = LiftDirection.entries.associateWith { direction -> record.reps.map { it.meanVelocity(direction) } }
+        val peaks = LiftDirection.entries.associateWith { direction -> record.reps.map { it.peakVelocity(direction) } }
         AppPanel {
-            PanelTitle("Średnia prędkość w powtórzeniach", velocityBarsSubtitle("Spadek pod koniec serii pokazuje zmęczenie", byRepetition))
-            VelocityBars(byRepetition)
+            PanelTitle("Średnia prędkość w powtórzeniach", velocityBarsSubtitle("Spadek pod koniec serii pokazuje zmęczenie", means))
+            VelocityBars(means)
+            ApproximateRepsNote(record.reps)
+        }
+        AppPanel {
+            PanelTitle("Maksymalna prędkość w powtórzeniach", velocityBarsSubtitle("Najszybszy moment każdego ruchu", peaks))
+            VelocityBars(peaks)
+            ApproximateRepsNote(record.reps)
         }
     }
+}
+
+@Composable
+private fun ApproximateRepsNote(reps: List<RepRecord>) {
+    reps.approximateVelocityReps()?.let { Text("Przybliżona prędkość w powtórzeniach – $it", color = ChartColors.Caution, fontSize = 12.sp) }
 }
 
 /** Grouped bars of both directions; a missing measurement is drawn as 0, which the subtitle explains. */
@@ -284,18 +298,41 @@ private fun MotionChartPanel(title: String, subtitle: String, chart: ChartData, 
             negativeColor = directionColor(LiftDirection.DOWN).takeIf { item.key == ChartKeys.VELOCITY },
         )
     }
+    val approximate = velocitySegments(chart, x, chart.approximateRanges, "Przybliżona", ChartColors.Caution)
+    val missing = velocitySegments(chart, x, chart.missingRanges, "Brak pomiaru", Slate500)
     val legend = if (chart.series.any { it.key == ChartKeys.VELOCITY }) {
-        LiftDirection.entries.map { ChartSeries(it.label.replaceFirstChar(Char::uppercase), emptyList(), directionColor(it)) }
+        LiftDirection.entries.map { ChartSeries(it.label.replaceFirstChar(Char::uppercase), emptyList(), directionColor(it)) } +
+            listOfNotNull(approximate.firstOrNull(), missing.firstOrNull()).map { it.copy(values = emptyList(), x = null) }
     } else {
         series.takeIf { it.size > 1 }.orEmpty()
     }
     val zoomHint = if ((x.lastOrNull() ?: 0.0) > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
     AppPanel {
         PanelTitle(title, subtitle + zoomHint)
-        GimuLineChart(x = x, series = series, yUnit = unit, xUnit = "s", minY = null, minVisibleX = TRACE_MIN_VISIBLE_SECONDS)
+        GimuLineChart(
+            x = x,
+            series = series + approximate + missing,
+            yUnit = unit,
+            xUnit = "s",
+            minY = null,
+            minVisibleX = TRACE_MIN_VISIBLE_SECONDS,
+        )
         if (legend.isNotEmpty()) ChartLegend(legend)
+        velocityQualityText(approximate.isNotEmpty(), missing.isNotEmpty())?.let { Text(it, color = Slate500, fontSize = 12.sp) }
     }
 }
+
+/** Parts of the velocity line in [ranges], drawn over it in [color]. */
+private fun velocitySegments(chart: ChartData, x: List<Double>, ranges: List<ChartRange>, label: String, color: Color): List<ChartSeries> {
+    val values = chart.valuesOf(ChartKeys.VELOCITY)?.map(Float::toDouble) ?: return emptyList()
+    return ranges.mapNotNull(chart::pointsCovering).map { points -> ChartSeries(label, values.slice(points), color, x = x.slice(points)) }
+}
+
+private fun velocityQualityText(approximate: Boolean, missing: Boolean): String? = listOfNotNull(
+    "Przybliżona: błąd modułu w tym ruchu był za duży do pełnej korekty albo moduł nie był jeszcze wypoziomowany po przerwie w danych."
+        .takeIf { approximate },
+    "Brak pomiaru: zabrakło danych z modułu albo przybliżenie dawało niemożliwe prędkości; linia jest wtedy na 0.".takeIf { missing },
+).takeIf { it.isNotEmpty() }?.joinToString(" ")
 
 private fun chartLabel(key: String): String = when (key) {
     ChartKeys.LEFT -> "Lewe"
@@ -519,7 +556,7 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
                             "Śr. prędkość ${direction.label}",
                             "${formatVelocity(mean)} m/s",
                             m,
-                            note = "z ${stats.measuredReps} powtórzeń",
+                            note = stats.repsNote,
                             highlight = direction == LiftDirection.UP,
                         )
                     }
