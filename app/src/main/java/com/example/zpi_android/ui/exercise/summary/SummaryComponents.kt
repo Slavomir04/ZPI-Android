@@ -58,6 +58,7 @@ import com.example.zpi_android.ui.exercise.formatAcceleration
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatPercent
+import com.example.zpi_android.ui.exercise.formatSeconds
 import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatVolume
 import com.example.zpi_android.ui.exercise.formatWeight
@@ -125,6 +126,7 @@ fun SetSummaryContent(
         }
     }
     SetStatistics(record, settings)
+    PauseBarsPanel(record, settings)
     SetMotionCharts(record, settings, charts)
     SetChartPanels(record, settings, showTrace = charts?.acceleration?.isDrawable != true)
     if (editable) SetCorrectionPanel(record, onCorrect)
@@ -191,6 +193,30 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
     }
     StatGrid(tiles)
+}
+
+/** Length of every bottom pause, with the ones that reached the threshold marked. */
+@Composable
+private fun PauseBarsPanel(record: SetRecord, settings: TrackingSettingsStep) {
+    if (!settings.pauseTracking) return
+    val bars = record.pauseBars(settings.pauseThresholdMillis)
+    if (bars.isEmpty()) return
+    val series = listOf(
+        ChartSeries("Poniżej progu", bars.map { if (it.exceeded) 0.0 else it.durationMs / 1000.0 }, ChartColors.Secondary),
+        ChartSeries("Ponad próg", bars.map { if (it.exceeded) it.durationMs / 1000.0 else 0.0 }, ChartColors.Warning),
+    )
+    AppPanel {
+        PanelTitle("Pauzy na dole", "Słupek n: pauza po n. powtórzeniu · próg ${formatSeconds(settings.pauseThresholdMillis)} s")
+        GimuBarChart(series = series, yUnit = "s", stacked = true, xLabels = bars.map { "${it.afterRep}" })
+        ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        bars.forEach { bar ->
+            Text(
+                "Po ${bar.afterRep}. powtórzeniu: ${formatPause(bar.durationMs)}" + if (bar.exceeded) " · ponad próg" else "",
+                color = if (bar.exceeded) ChartColors.Warning else Slate400,
+                fontSize = 13.sp,
+            )
+        }
+    }
 }
 
 @Composable
