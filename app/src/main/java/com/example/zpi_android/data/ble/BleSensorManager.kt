@@ -46,6 +46,9 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     val READS_PER_FRAME_UUID:      UUID =  UUID.fromString("7A200002-2A1B-4C3D-8E5F-123456789ABC");
     val CCCD_UUID:      UUID =  UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
+    // 3 probki co 15 ms: firmware ustawia wtedy ODR 200 Hz, czyli ok. 66 ramek/s i 200 probek/s.
+    private val READS_PER_FRAME: Byte = 3
+
     private var bluetoothManager: BluetoothManager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
 
@@ -62,7 +65,8 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     private var _connectionStatesFlow: MutableStateFlow<HashMap<String, DeviceConnectionState>> = MutableStateFlow(hashMapOf())
     override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> = _connectionStatesFlow.asStateFlow()
 
-    private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 64)
+    // Zapas na ok. 2,5 s przy 200 probkach/s z dwoch modulow, zeby wolniejszy odbiorca nie gubil probek.
+    private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 1024)
     override val imuDataFlow: SharedFlow<ImuData> = _imuDataFlow.asSharedFlow()
 
     private val _receivedReadsPerFrameFlow = MutableStateFlow<HashMap<String, Int>>(hashMapOf())
@@ -220,6 +224,9 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             if(status == BluetoothGatt.GATT_SUCCESS)
             {
                 Log.d("BLE_MTU", "${gatt.device.address}: wynegocjowane MTU=$mtu")
+                // Dopiero po negocjacji MTU firmware przyjmuje wiecej niz 1 probke w ramce,
+                // a zadna inna operacja GATT juz nie trwa. Przy kazdym polaczeniu firmware wraca do 1.
+                this@BleSensorManager.setReadsPerFrame(gatt.device.address, READS_PER_FRAME)
             }
         }
 
