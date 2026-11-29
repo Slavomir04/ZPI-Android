@@ -141,6 +141,25 @@ class DeadLiftSessionTest {
     }
 
     @Test
+    fun trustsTheLiveVelocityAfterABreakOnlyOnceTheModuleIsLevelledAtAStop() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+        sensorSample()
+        nowMs += 2_000
+        session.checkData()
+
+        sensorSample()
+        movingFor(steps = 2)
+        assertEquals(2, motion.calibrations)
+        assertTrue(!session.state.value.isMotionReliable)
+
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(3, motion.calibrations)
+        assertTrue(session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
     fun trustsTheLiveVelocityAfterACalibrationDespiteTheModuleErrorEstimate() = runBlocking {
         session.open("sensor-1", scope)
         assertTrue(session.startSet())
