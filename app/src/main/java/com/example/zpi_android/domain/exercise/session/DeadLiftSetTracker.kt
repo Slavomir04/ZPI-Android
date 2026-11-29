@@ -21,7 +21,7 @@ internal data class SetSnapshot(
  * Upward statistics use only positive velocities of the pull and downward ones only
  * negative velocities of the lowering, so a stop near a phase boundary does not lower the means. With two modules the velocity of a repetition is the mean of the modules that
  * measured it, and with [sides] assigned its [RepetitionSymmetry] compares both ends of the barbell; a repetition
- * that one of them did not measure has no symmetry.
+ * that one of them did not measure, or only approximated, has no symmetry.
  */
 internal class DeadLiftSetTracker(
     val startedAtMs: Long,
@@ -39,6 +39,8 @@ internal class DeadLiftSetTracker(
         val loweringSpeeds = mutableListOf<Double>()
         var pullUnknown = false
         var loweringUnknown = false
+        var pullApproximate = false
+        var loweringApproximate = false
         var peakAcceleration = 0.0
         val upward: List<Double> get() = pullVelocities.filter { it > 0.0 }
         val isMeasured: Boolean get() = !pullUnknown && upward.isNotEmpty()
@@ -123,7 +125,7 @@ internal class DeadLiftSetTracker(
             repetitions = snapshot.repetitions,
             bottomPauses = snapshot.bottomPauses,
             hadDataGap = tracks.values.any { it.hadDataGap },
-            velocity = averageCurve(tracks.values.mapNotNull { it.velocityCurve(atMs)?.takeIf { curve -> curve.covers(times) } }, times),
+            velocity = averageVelocity(tracks.values.map { it.velocityCurve(atMs) }.filter { it.covers(times) }, times),
             acceleration = if (bySide == null) averageCurve(tracks.values.map { it.accelerationCurve(atMs) }, times) else null,
             accelerationLeft = bySide?.get(BodySide.LEFT)?.let { resample(it, times) },
             accelerationRight = bySide?.get(BodySide.RIGHT)?.let { resample(it, times) },
@@ -199,6 +201,10 @@ internal class DeadLiftSetTracker(
                     if (lowerings.isNotEmpty()) stats.loweringUnknown = true
                     continue
                 }
+                if (corrected.approximate) {
+                    if (pulls.isNotEmpty()) stats.pullApproximate = true
+                    if (lowerings.isNotEmpty()) stats.loweringApproximate = true
+                }
                 for (pull in pulls) {
                     corrected.times.indices.filter { corrected.times[it] in pull }.forEach {
                         stats.pullTimes += corrected.times[it]
@@ -215,8 +221,8 @@ internal class DeadLiftSetTracker(
     }
 
     private fun RepetitionDraft.measureSymmetry(sides: SideAssignment): RepetitionSymmetry? {
-        val left = bySide[sides.leftDeviceId]?.takeIf { it.isMeasured } ?: return null
-        val right = bySide[sides.rightDeviceId]?.takeIf { it.isMeasured } ?: return null
+        val left = bySide[sides.leftDeviceId]?.takeIf { it.isMeasured && !it.pullApproximate } ?: return null
+        val right = bySide[sides.rightDeviceId]?.takeIf { it.isMeasured && !it.pullApproximate } ?: return null
         return RepetitionSymmetry.of(TimedVelocities(left.pullTimes, left.pullVelocities), TimedVelocities(right.pullTimes, right.pullVelocities))
     }
 
@@ -232,8 +238,59 @@ internal class DeadLiftSetTracker(
             peakAccelerationMetersPerSecondSquared = bySide.values.maxOfOrNull { it.peakAcceleration } ?: 0.0,
             meanEccentricVelocityMetersPerSecond = lowering.map { it.loweringSpeeds.average() }.takeIf { it.isNotEmpty() }?.average(),
             peakEccentricVelocityMetersPerSecond = lowering.map { it.loweringSpeeds.max() }.takeIf { it.isNotEmpty() }?.average(),
+            concentricApproximate = pulling.any { it.pullApproximate },
+            eccentricApproximate = lowering.any { it.loweringApproximate },
             symmetry = symmetry,
         )
+    }
+
+    /**
+     * Velocity of the set as the mean of the modules that measured each moment; a moment is approximate when
+     * any of them only approximated it and missing when none measured it.
+     */
+    private fun averageVelocity(curves: List<VelocityCurve>, times: LongArray): MotionCurve? {
+        val usable = curves.filter { it.times.size >= 2 }
+        if (usable.isEmpty() || times.size < 2) return null
+        val values = usable.map { resample(it.times to it.values, times).values }
+        val quality = usable.map { qualityAt(it, times) }
+        val approximate = BooleanArray(times.size)
+        val missing = BooleanArray(times.size)
+        val average = times.indices.map { index ->
+            val measuring = usable.indices.filter { quality[it][index] != VelocityQuality.MISSING }
+            missing[index] = measuring.isEmpty()
+            approximate[index] = measuring.any { quality[it][index] == VelocityQuality.APPROXIMATE }
+            if (measuring.isEmpty()) 0.0 else measuring.map { values[it][index] }.average()
+        }
+        return MotionCurve(
+            timesOffsetMs = times.map { it - startedAtMs },
+            values = average,
+            approximateRangesMs = rangesWhere(approximate, times),
+            missingRangesMs = rangesWhere(missing, times),
+        )
+    }
+
+    /** Quality of [curve] at each of [times], taken from its last sample at or before it. */
+    private fun qualityAt(curve: VelocityCurve, times: LongArray): List<VelocityQuality> {
+        var current = 0
+        return times.map { time ->
+            while (current + 1 < curve.times.size && curve.times[current + 1] <= time) current++
+            curve.quality[current]
+        }
+    }
+
+    /** Ranges, in ms from the set start, of the consecutive [times] at which [flags] is set. */
+    private fun rangesWhere(flags: BooleanArray, times: LongArray): List<LongRange> {
+        val ranges = mutableListOf<LongRange>()
+        var start = -1
+        for (index in 0..flags.size) {
+            val set = index < flags.size && flags[index]
+            if (set && start == -1) start = index
+            if (!set && start != -1) {
+                ranges += (times[start] - startedAtMs)..(times[index - 1] - startedAtMs)
+                start = -1
+            }
+        }
+        return ranges
     }
 
     /** True when the curve spans [times], so resampling it does not invent values for a module that stopped. */
@@ -241,6 +298,8 @@ internal class DeadLiftSetTracker(
         if (first.size < 2 || times.isEmpty()) return false
         return first.first() - times.first() <= DATA_GAP_MS && times.last() - first.last() <= DATA_GAP_MS
     }
+
+    private fun VelocityCurve.covers(times: LongArray): Boolean = (this.times to values).covers(times)
 
     private fun averageCurve(curves: List<Pair<LongArray, DoubleArray>>, times: LongArray): MotionCurve? {
         val usable = curves.filter { it.first.size >= 2 }
@@ -295,8 +354,16 @@ internal class DeadLiftSetTracker(
 
         /**
          * Largest velocity error in m/s that a module may gather during one movement, seen as its velocity at the
-         * stop that ends it. The linear correction removes it, but a larger one means the module lost its orientation.
+         * stop that ends it. The linear correction removes it; a larger one means the module lost its orientation or
+         * the stop was not a real one, so the movement is only approximated.
          */
         const val MAX_MOVEMENT_DRIFT = 1.0
+
+        /** A still stop at most this far from a movement anchors the velocity of the movement when it is approximated. */
+        const val STILL_ANCHOR_REACH_MS = 400L
+
+        /** Mean and highest speed in m/s that an approximated movement of a deadlift can plausibly have. */
+        val PLAUSIBLE_MEAN_SPEED = 0.05..2.5
+        const val MAX_PLAUSIBLE_SPEED = 3.5
     }
 }
