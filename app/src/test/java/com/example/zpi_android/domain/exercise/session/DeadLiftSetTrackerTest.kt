@@ -70,6 +70,72 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
+    fun measuresTheVelocityErrorAtStopsShorterThanThePhaseDelay() {
+        val segments = shortStops()
+        val lift = Lift(segments, driftPerSecond = 0.1)
+        lift.run()
+
+        val stops = segments.filter { it.phase == REST && it.durationMs < DeadLiftSetTracker.STILL_WINDOW_MS }
+        assertTrue(lift.calibrationTimes.none { time -> stops.any { time in it.startMs until it.startMs + it.durationMs } })
+        for (stop in stops) assertTrue(lift.zeroPoints.any { it.atMs in stop.startMs until stop.startMs + stop.durationMs })
+        for (point in lift.zeroPoints) {
+            assertEquals(REST, lift.segmentAt(point.atMs).phase)
+            if (point.atMs !in lift.calibrationTimes) {
+                assertEquals(0.1 * (point.atMs - lift.startedAtMs) / 1_000.0, point.velocity, 0.02)
+            }
+        }
+    }
+
+    @Test
+    fun setsTheZeroPointToZeroAtEveryRestCalibration() {
+        val lift = Lift(threeRepetitions(), driftPerSecond = 0.1)
+        lift.run()
+
+        assertEquals(lift.calibrationTimes.map { ZeroPoint(0.0, it) }, lift.calibrationZeroPoints)
+    }
+
+    @Test
+    fun takesNoZeroPointWhileTheBarbellKeepsMoving() {
+        val tracker = DeadLiftSetTracker(0)
+        var timeMs = 0L
+        fun moveFor(durationMs: Long) {
+            val endMs = timeMs + durationMs
+            while (timeMs < endMs) {
+                timeMs += SAMPLE_PERIOD_MS
+                tracker.onMotion(MotionSample(timeMs, 0.3, 0.0, 2.0 * sin(timeMs / 50.0), 0.0))
+            }
+        }
+        tracker.onPhase(OUTBOUND, 0)
+        moveFor(1_000)
+        tracker.onPhase(REST, timeMs - LAG_MS)
+        moveFor(500)
+
+        assertNull(tracker.zeroPoint())
+    }
+
+    @Test
+    fun forgetsTheZeroPointAfterABreakInData() {
+        val tracker = DeadLiftSetTracker(0)
+        var timeMs = 0L
+        fun standFor(durationMs: Long, velocity: Double) {
+            val endMs = timeMs + durationMs
+            while (timeMs < endMs) {
+                timeMs += SAMPLE_PERIOD_MS
+                tracker.onMotion(MotionSample(timeMs, velocity, 0.0, 0.0, 0.0))
+            }
+        }
+        standFor(300, velocity = 0.2)
+        assertEquals(0.2, tracker.zeroPoint()!!.velocity, 1e-9)
+
+        tracker.beginUnmeasured(timeMs)
+        assertNull(tracker.zeroPoint())
+        standFor(100, velocity = 0.5)
+        assertNull(tracker.zeroPoint())
+        standFor(200, velocity = 0.5)
+        assertEquals(0.5, tracker.zeroPoint()!!.velocity, 1e-9)
+    }
+
+    @Test
     fun reportsStillnessOnlyDuringAConfirmedStop() {
         val lift = Lift(threeRepetitions())
         lift.run()
@@ -306,6 +372,8 @@ class DeadLiftSetTrackerTest {
         val startedAtMs: Long = 1_000_000,
     ) {
         val calibrationTimes = mutableListOf<Long>()
+        val calibrationZeroPoints = mutableListOf<ZeroPoint?>()
+        val zeroPoints = mutableListOf<ZeroPoint>()
         val rightCalibrationTimes = mutableListOf<Long>()
         val stillTimes = mutableListOf<Long>()
 
@@ -369,7 +437,11 @@ class DeadLiftSetTrackerTest {
                 }
                 tracker.onMotion(sample(timeMs, 1.0), leftId)
                 if (tracker.isStillAtRest) stillTimes += timeMs
-                if (tracker.takeRestCalibration(leftId)) calibrationTimes += timeMs
+                if (tracker.takeRestCalibration(leftId)) {
+                    calibrationTimes += timeMs
+                    calibrationZeroPoints += tracker.zeroPoint(leftId)
+                }
+                tracker.zeroPoint(leftId)?.takeIf { it != zeroPoints.lastOrNull() }?.let { zeroPoints += it }
                 timeMs += SAMPLE_PERIOD_MS
             }
             return tracker.finish(endMs)
@@ -399,6 +471,17 @@ class DeadLiftSetTrackerTest {
                 Segment(REST, 400),
                 Segment(RETURN, 1_000),
                 Segment(REST, if (it == 3) 2_000 else 800),
+            )
+        }
+
+    /** Repetitions whose stops are shorter than the phase delay and than the still window of a rest calibration. */
+    private fun shortStops(): List<Segment> = listOf(Segment(REST, 1_000)) +
+        (1..3).flatMap {
+            listOf(
+                Segment(OUTBOUND, 800),
+                Segment(REST, 300),
+                Segment(RETURN, 1_000),
+                Segment(REST, if (it == 3) 2_000 else 300),
             )
         }
 
