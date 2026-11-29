@@ -42,6 +42,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -144,7 +145,8 @@ class TrainingViewModel @Inject constructor(
                         _uiState.update { it.copy(sessionDeviceIds = emptyList()) }
                     }
                     withContext(Dispatchers.Default) {
-                        session.open(deviceIds, viewModelScope)
+                        // Module data is analysed off the main thread, so a busy screen cannot delay or drop it.
+                        session.open(deviceIds, viewModelScope + Dispatchers.Default)
                         _uiState.update { it.copy(sessionDeviceIds = deviceIds) }
                     }
                 }
