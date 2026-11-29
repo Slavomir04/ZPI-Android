@@ -205,22 +205,35 @@ private fun PauseBarsPanel(record: SetRecord, settings: TrackingSettingsStep) {
     val bars = record.pauseBars(settings.pauseThresholdMillis)
     if (bars.isEmpty()) return
     val series = PauseDeviation.entries.map { level ->
-        ChartSeries(pauseDeviationLabel(level), bars.map { if (it.deviation == level) it.durationMs / 1000.0 else 0.0 }, pauseDeviationColor(level))
+        ChartSeries(
+            pauseDeviationLabel(level),
+            bars.map { if (it.deviation == level) (it.durationMs ?: 0L) / 1000.0 else 0.0 },
+            pauseDeviationColor(level),
+        )
     }
     AppPanel {
         PanelTitle("Pauzy na dole", "Słupek n: pauza po n. powtórzeniu · w planie ${formatSeconds(settings.pauseThresholdMillis)} s")
         GimuBarChart(series = series, yUnit = "s", stacked = true, xLabels = bars.map { "${it.afterRep}" })
         ChartLegend(series.filter { s -> s.values.any { it > 0 } })
-        bars.forEach { bar ->
-            val difference = if (bar.deviation == PauseDeviation.CLOSE) "" else
-                " (${if (bar.deviationMs > 0) "+" else "−"}${formatPause(abs(bar.deviationMs))})"
-            Text(
-                "Po ${bar.afterRep}. powtórzeniu: ${formatPause(bar.durationMs)}$difference",
-                color = if (bar.deviation == PauseDeviation.CLOSE) Slate400 else pauseDeviationColor(bar.deviation),
-                fontSize = 13.sp,
-            )
-        }
+        bars.forEach { bar -> PauseBarText(bar) }
     }
+}
+
+@Composable
+private fun PauseBarText(bar: PauseBar) {
+    val duration = bar.durationMs
+    val deviationMs = bar.deviationMs
+    val deviation = bar.deviation
+    if (duration == null || deviationMs == null || deviation == null) {
+        Text("Po ${bar.afterRep}. powtórzeniu: brak zapisanej pauzy", color = Slate500, fontSize = 13.sp)
+        return
+    }
+    val difference = if (deviation == PauseDeviation.CLOSE) "" else " (${if (deviationMs > 0) "+" else "−"}${formatPause(abs(deviationMs))})"
+    Text(
+        "Po ${bar.afterRep}. powtórzeniu: ${formatPause(duration)}$difference",
+        color = if (deviation == PauseDeviation.CLOSE) Slate400 else pauseDeviationColor(deviation),
+        fontSize = 13.sp,
+    )
 }
 
 private fun pauseDeviationLabel(level: PauseDeviation): String = when (level) {
