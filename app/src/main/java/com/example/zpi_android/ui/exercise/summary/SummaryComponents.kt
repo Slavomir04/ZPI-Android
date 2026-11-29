@@ -70,6 +70,7 @@ import com.example.zpi_android.ui.theme.Slate500
 import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate900
 import com.example.zpi_android.ui.theme.Slate950
+import kotlin.math.abs
 
 private val TestAccent = Color(0xFFFBBF24)
 
@@ -195,28 +196,41 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
     StatGrid(tiles)
 }
 
-/** Length of every bottom pause, with the ones that reached the threshold marked. */
+/** Length of every bottom pause, coloured by how far it was from the pause time of the plan. */
 @Composable
 private fun PauseBarsPanel(record: SetRecord, settings: TrackingSettingsStep) {
     if (!settings.pauseTracking) return
     val bars = record.pauseBars(settings.pauseThresholdMillis)
     if (bars.isEmpty()) return
-    val series = listOf(
-        ChartSeries("Poniżej progu", bars.map { if (it.exceeded) 0.0 else it.durationMs / 1000.0 }, ChartColors.Secondary),
-        ChartSeries("Ponad próg", bars.map { if (it.exceeded) it.durationMs / 1000.0 else 0.0 }, ChartColors.Warning),
-    )
+    val series = PauseDeviation.entries.map { level ->
+        ChartSeries(pauseDeviationLabel(level), bars.map { if (it.deviation == level) it.durationMs / 1000.0 else 0.0 }, pauseDeviationColor(level))
+    }
     AppPanel {
-        PanelTitle("Pauzy na dole", "Słupek n: pauza po n. powtórzeniu · próg ${formatSeconds(settings.pauseThresholdMillis)} s")
+        PanelTitle("Pauzy na dole", "Słupek n: pauza po n. powtórzeniu · w planie ${formatSeconds(settings.pauseThresholdMillis)} s")
         GimuBarChart(series = series, yUnit = "s", stacked = true, xLabels = bars.map { "${it.afterRep}" })
         ChartLegend(series.filter { s -> s.values.any { it > 0 } })
         bars.forEach { bar ->
+            val difference = if (bar.deviation == PauseDeviation.CLOSE) "" else
+                " (${if (bar.deviationMs > 0) "+" else "−"}${formatPause(abs(bar.deviationMs))})"
             Text(
-                "Po ${bar.afterRep}. powtórzeniu: ${formatPause(bar.durationMs)}" + if (bar.exceeded) " · ponad próg" else "",
-                color = if (bar.exceeded) ChartColors.Warning else Slate400,
+                "Po ${bar.afterRep}. powtórzeniu: ${formatPause(bar.durationMs)}$difference",
+                color = if (bar.deviation == PauseDeviation.CLOSE) Slate400 else pauseDeviationColor(bar.deviation),
                 fontSize = 13.sp,
             )
         }
     }
+}
+
+private fun pauseDeviationLabel(level: PauseDeviation): String = when (level) {
+    PauseDeviation.CLOSE -> "Do 1 s od planu"
+    PauseDeviation.NOTICEABLE -> "1–2 s od planu"
+    PauseDeviation.LARGE -> "Ponad 2 s od planu"
+}
+
+private fun pauseDeviationColor(level: PauseDeviation): Color = when (level) {
+    PauseDeviation.CLOSE -> ChartColors.Secondary
+    PauseDeviation.NOTICEABLE -> ChartColors.Caution
+    PauseDeviation.LARGE -> ChartColors.Warning
 }
 
 @Composable
