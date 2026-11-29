@@ -296,7 +296,7 @@ class DeadLiftSession(
             velocityMetersPerSecond = when {
                 tracker?.isStillAtRest == true -> 0.0
                 velocitySources.isEmpty() -> 0.0
-                else -> velocitySources.map { it.lastMotion.velY }.average()
+                else -> velocitySources.map { it.liveVelocity() }.average()
             },
             isMotionReliable = trusted.isNotEmpty(),
             dataMissingSinceMs = channels.takeIf { it.isNotEmpty() && sending.isEmpty() }?.maxOf { it.lastDataAtMs },
@@ -304,20 +304,26 @@ class DeadLiftSession(
         )
     }
 
+    /** Velocity of the module without its error measured at the last still stop. */
+    private fun Channel.liveVelocity(): Double = lastMotion.velY - (tracker?.zeroPoint(deviceId)?.velocity ?: 0.0)
+
     /**
      * The motion module marks its velocity unreliable from a worst-case error of the sensor taken from its datasheet,
      * which passes 1 m/s within 2–3 s of calibration, in the middle of a repetition. Drift is removed per movement
-     * anyway, so the live velocity of a module is trusted while it was calibrated at a recent stop.
+     * anyway, so the live velocity of a module is trusted while the module was levelled after its last break in data
+     * and its velocity error, subtracted from the live velocity, was measured at a recent still stop.
      */
     private fun Channel.isLiveVelocityTrusted(nowMs: Long): Boolean {
         val calibrated = calibratedAtMs ?: return false
-        return !calibrationPending && nowMs - calibrated <= LIVE_VELOCITY_TRUST_MS
+        if (calibrationPending) return false
+        val measuredAtMs = maxOf(calibrated, tracker?.zeroPoint(deviceId)?.atMs ?: calibrated)
+        return nowMs - measuredAtMs <= LIVE_VELOCITY_TRUST_MS
     }
 
     companion object {
         const val MODULE_ID_PREFIX = "deadlift-session"
 
-        /** Without a stop for longer than this the live velocity may have drifted noticeably. */
+        /** Without a still stop for longer than this the live velocity may have drifted noticeably. */
         const val LIVE_VELOCITY_TRUST_MS = 10_000L
 
         /** Fixed lag of the HMM phase detector (7 samples at 10 Hz) with a margin. */

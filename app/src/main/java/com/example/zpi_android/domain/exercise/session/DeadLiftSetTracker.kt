@@ -17,7 +17,8 @@ internal data class SetSnapshot(
  * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull.
  *
  * Phases arrive late, but carry the time at which they started. Velocity of every module is tracked
- * separately in a [MotionTrack]. Upward statistics use only positive velocities of the pull and downward ones only
+ * separately in a [MotionTrack], which also measures the live velocity error of its module at every still stop.
+ * Upward statistics use only positive velocities of the pull and downward ones only
  * negative velocities of the lowering, so a stop near a phase boundary does not lower the means. With two modules the velocity of a repetition is the mean of the modules that
  * measured it, and with [sides] assigned its [RepetitionSymmetry] compares both ends of the barbell; a repetition
  * that one of them did not measure has no symmetry.
@@ -93,6 +94,12 @@ internal class DeadLiftSetTracker(
         tracks[deviceId]?.beginUnmeasured(sinceMs)
     }
 
+    /**
+     * Live velocity error of the module of [deviceId] at its last still stop, zero at its last rest calibration;
+     * null before the first one and after a break in its data.
+     */
+    fun zeroPoint(deviceId: String = primaryId): ZeroPoint? = tracks[deviceId]?.zeroPoint
+
     fun snapshot(): SetSnapshot = SetSnapshot(
         repetitions = repetitions.mapIndexed { index, draft -> draft.toRepetition(index + 1) },
         bottomPauses = pauses.toList(),
@@ -151,7 +158,7 @@ internal class DeadLiftSetTracker(
             MovementPhase.REST -> {
                 movementStartMs?.let { closeMovement(it, atMs) }
                 movementStartMs = null
-                tracks.values.forEach { it.onRestStarted() }
+                tracks.values.forEach { it.onRestStarted(atMs) }
             }
             MovementPhase.OUTBOUND -> {
                 if (movementStartMs == null) movementStartMs = atMs
@@ -276,6 +283,12 @@ internal class DeadLiftSetTracker(
         const val STILL_WINDOW_MS = 600L
         const val STILL_ACCELERATION_RANGE = 0.5
         const val RECALIBRATION_INTERVAL_MS = 1_000L
+
+        /** Shortest stillness at a stop that measures the live velocity error of a module. */
+        const val ZERO_POINT_WINDOW_MS = 200L
+
+        /** The phase detector may report the start of a stop this much late, so stillness is searched from earlier. */
+        const val ZERO_POINT_LOOKBACK_MS = 200L
 
         /** A longer break between motion states means the module sent no data; movements across it are not measured. */
         const val DATA_GAP_MS = 500L
