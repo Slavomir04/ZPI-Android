@@ -41,12 +41,19 @@ data class SetCharts(
 data class ChartData(
     val timesMs: List<Int> = emptyList(),
     val series: List<ChartValues> = emptyList(),
+    /** Time ranges in ms from the set start in which the values are only approximated. */
+    val approximateRanges: List<ChartRange> = emptyList(),
+    /** Time ranges with no measurement, drawn as 0. */
+    val missingRanges: List<ChartRange> = emptyList(),
 ) {
     val isDrawable: Boolean
         get() = timesMs.size >= 2 && series.isNotEmpty() && series.all { it.values.size == timesMs.size }
 
     fun valuesOf(key: String): List<Float>? = series.firstOrNull { it.key == key }?.values
 }
+
+@Serializable
+data class ChartRange(val startMs: Int, val endMs: Int)
 
 @Serializable
 data class ChartValues(
