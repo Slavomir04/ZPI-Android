@@ -129,7 +129,8 @@ class DeadLiftSession(
 
     /**
      * Calibrates the modules with the barbell resting on the floor and starts a new set. A module that cannot be
-     * calibrated yet is calibrated on its next data and measured only from its next still stop.
+     * calibrated yet is calibrated on its next data, but measured and its live velocity trusted only from its next
+     * still stop.
      * @param sides sides of the two modules, for symmetry; null to measure without it
      * @return false when no module has data to calibrate on yet
      * @throws IllegalStateException if the session is not open
@@ -143,8 +144,10 @@ class DeadLiftSession(
         val calibrated = channels.filter { calibrate(it, phaseDetectorToo = true) }
         if (calibrated.isEmpty()) return@withLock false
         val tracker = DeadLiftSetTracker(clock(), channels.map { it.deviceId }, sides)
+        calibrated.forEach { it.calibratedAtMs = tracker.startedAtMs }
         for (channel in channels - calibrated.toSet()) {
             channel.calibrationPending = true
+            channel.calibratedAtMs = null
             tracker.beginUnmeasured(tracker.startedAtMs, channel.deviceId)
         }
         this.tracker = tracker
@@ -242,7 +245,6 @@ class DeadLiftSession(
     /** @return false when the module has no data to calibrate on yet */
     private suspend fun calibrate(channel: Channel, phaseDetectorToo: Boolean): Boolean = try {
         modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.calibrate() }
-        channel.calibratedAtMs = clock()
         if (phaseDetectorToo) {
             modules.modifyModule(channel.phaseModuleId, PhaseDetectorState::class) { channel.phaseDetector.calibrate() }
             channel.phaseCalibrated = true
@@ -255,7 +257,8 @@ class DeadLiftSession(
     /**
      * After a break the modules would interpolate and integrate over the missing time, and after a module
      * restart its clock starts from zero, so both are reset. The motion module is calibrated on the first data
-     * again, but movements are measured only after it is levelled at the next still stop.
+     * again, possibly in motion, so its movements are measured and its live velocity trusted only after it is
+     * levelled at the next still stop.
      */
     private suspend fun restartModulesAfterDataGap(channel: Channel, lastDataAtMs: Long) {
         modules.resetModule(channel.phaseModuleId)
