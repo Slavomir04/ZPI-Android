@@ -64,6 +64,8 @@ data class ChartSeries(
     val color: Color,
     /** Color of the line below zero, e.g. velocity downwards; null draws the whole line in [color]. */
     val negativeColor: Color? = null,
+    /** Own x values of a line chart series drawn over a part of the chart; null uses the x of the chart. */
+    val x: List<Double>? = null,
 )
 
 object ChartColors {
@@ -87,13 +89,13 @@ fun GimuLineChart(
     minVisibleX: Double? = null,
     height: Dp = DEFAULT_HEIGHT,
 ) {
-    val visible = series.filter { it.values.isNotEmpty() && it.values.size == x.size }
+    val visible = series.filter { it.values.isNotEmpty() && it.values.size == (it.x ?: x).size }
     if (x.isEmpty() || visible.isEmpty()) {
         NoChartData(modifier, height)
         return
     }
     val model = remember(x, visible) {
-        CartesianChartModel(LineCartesianLayerModel.build { visible.forEach { series(x, it.values) } })
+        CartesianChartModel(LineCartesianLayerModel.build { visible.forEach { series(it.x ?: x, it.values) } })
     }
     val rangeProvider = remember(minY, maxY) { CartesianLayerRangeProvider.fixed(minY = minY, maxY = maxY) }
     val zoomable = minVisibleX != null

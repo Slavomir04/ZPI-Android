@@ -11,8 +11,17 @@ internal data class MotionSample(
     val accelerationZ: Double,
 )
 
-/** Velocity of one movement after drift removal, at the times of the samples taken during it. */
-internal class CorrectedMovement(val times: LongArray, val velocities: DoubleArray)
+/**
+ * Velocity of one movement after drift removal, at the times of the samples taken during it; [approximate] when
+ * the drift could not be removed at both ends.
+ */
+internal class CorrectedMovement(val times: LongArray, val velocities: DoubleArray, val approximate: Boolean = false)
+
+/** How the velocity at a sample of the set was measured; outside movements the barbell rests, so it is [MEASURED]. */
+internal enum class VelocityQuality { MEASURED, APPROXIMATE, MISSING }
+
+/** Corrected velocity of a module at its samples, with the quality of each. */
+internal class VelocityCurve(val times: LongArray, val values: DoubleArray, val quality: List<VelocityQuality>)
 
 /** Velocity a motion module showed while the barbell stood still, so its live velocity error, at [atMs]. */
 internal data class ZeroPoint(val velocity: Double, val atMs: Long)
@@ -21,8 +30,12 @@ internal data class ZeroPoint(val velocity: Double, val atMs: Long)
  * Data of one measuring module during a set: its samples, breaks in its data and the movements whose velocity
  * could be corrected. Drift is removed for every movement between two stops: the velocity is set to 0 at both
  * ends and the difference is removed linearly. The barbell stands still at both ends, so the velocity the module
- * shows there is its real error; a movement whose error exceeds [DeadLiftSetTracker.MAX_MOVEMENT_DRIFT], a movement
- * during a break, or before the module was levelled again after one, stays unmeasured instead of being guessed.
+ * shows there is its real error.
+ *
+ * When the error exceeds [DeadLiftSetTracker.MAX_MOVEMENT_DRIFT], or the module was not levelled again after a
+ * break, the velocity is only approximated: from the end at which the barbell really stood still, or from both
+ * ends when both or neither did. An approximation with speeds a deadlift cannot have, and a movement during a
+ * break, stay unmeasured.
  *
  * The same error is measured live as a [zeroPoint] at every stop in which the barbell stands still for
  * [DeadLiftSetTracker.ZERO_POINT_WINDOW_MS]. Stops are reported late, so a stop is searched from shortly before
@@ -31,8 +44,7 @@ internal data class ZeroPoint(val velocity: Double, val atMs: Long)
 internal class MotionTrack(private val startedAtMs: Long) {
     val samples = ArrayList<MotionSample>()
     val movements = mutableListOf<CorrectedMovement>()
-    var hasUncorrectedMovement = false
-        private set
+    private val missingMovements = mutableListOf<LongRange>()
     var isStill = false
         private set
     var zeroPoint: ZeroPoint? = null
@@ -58,7 +70,7 @@ internal class MotionTrack(private val startedAtMs: Long) {
         }
         samples += sample
         isStill = atRest && stillSince(phaseStartMs)
-        if (atRest) stillWindowEndingAt(samples.lastIndex)?.let(::takeZeroPoint)
+        if (atRest) stillWindowEndingAt(samples.lastIndex, zeroPointSearchFromMs)?.let(::takeZeroPoint)
     }
 
     fun onPhaseChanged() {
@@ -70,7 +82,7 @@ internal class MotionTrack(private val startedAtMs: Long) {
         zeroPointSearchFromMs = maxOf(restStartMs - DeadLiftSetTracker.ZERO_POINT_LOOKBACK_MS, zeroPointFloorMs)
         for (end in samples.indices.reversed()) {
             if (samples[end].timeMs - DeadLiftSetTracker.ZERO_POINT_WINDOW_MS < zeroPointSearchFromMs) break
-            val point = stillWindowEndingAt(end) ?: continue
+            val point = stillWindowEndingAt(end, zeroPointSearchFromMs) ?: continue
             takeZeroPoint(point)
             break
         }
@@ -107,20 +119,28 @@ internal class MotionTrack(private val startedAtMs: Long) {
     /** Corrects the movement between [startMs] and [endMs]; null when it cannot be measured. */
     fun closeMovement(startMs: Long, endMs: Long): CorrectedMovement? {
         val corrected = correctedMovement(startMs, endMs, samplesIn(startMs..endMs))
-        if (corrected == null) hasUncorrectedMovement = true else movements += corrected
+        if (corrected == null) missingMovements += startMs..endMs else movements += corrected
         return corrected
     }
 
     fun samplesIn(range: LongRange): List<MotionSample> = samples.filter { it.timeMs in range }
 
-    /** Corrected velocity at every sample until [endMs], zero outside movements; null if a movement was not measured. */
-    fun velocityCurve(endMs: Long): Pair<LongArray, DoubleArray>? {
-        if (hasUncorrectedMovement) return null
-        val corrected = HashMap<Long, Double>()
-        for (movement in movements) movement.times.indices.forEach { corrected[movement.times[it]] = movement.velocities[it] }
+    /** Corrected velocity at every sample until [endMs]; zero outside movements and in movements without data. */
+    fun velocityCurve(endMs: Long): VelocityCurve {
+        val corrected = HashMap<Long, Pair<Double, VelocityQuality>>()
+        for (movement in movements) {
+            val quality = if (movement.approximate) VelocityQuality.APPROXIMATE else VelocityQuality.MEASURED
+            movement.times.indices.forEach { corrected[movement.times[it]] = movement.velocities[it] to quality }
+        }
         val setSamples = samples.filter { it.timeMs <= endMs }
-        return LongArray(setSamples.size) { setSamples[it].timeMs } to
-            DoubleArray(setSamples.size) { corrected[setSamples[it].timeMs] ?: 0.0 }
+        return VelocityCurve(
+            times = LongArray(setSamples.size) { setSamples[it].timeMs },
+            values = DoubleArray(setSamples.size) { corrected[setSamples[it].timeMs]?.first ?: 0.0 },
+            quality = setSamples.map { sample ->
+                corrected[sample.timeMs]?.second
+                    ?: if (missingMovements.any { sample.timeMs in it }) VelocityQuality.MISSING else VelocityQuality.MEASURED
+            },
+        )
     }
 
     fun accelerationCurve(endMs: Long): Pair<LongArray, DoubleArray> {
@@ -142,10 +162,10 @@ internal class MotionTrack(private val startedAtMs: Long) {
      * stands still in it. A short window can also catch a steady movement, so the vertical acceleration must be near
      * zero too.
      */
-    private fun stillWindowEndingAt(end: Int): ZeroPoint? {
+    private fun stillWindowEndingAt(end: Int, fromMs: Long): ZeroPoint? {
         val endMs = samples[end].timeMs
         val startMs = endMs - DeadLiftSetTracker.ZERO_POINT_WINDOW_MS
-        if (startMs < zeroPointSearchFromMs) return null
+        if (startMs < fromMs) return null
         var start = end
         while (start > 0 && samples[start - 1].timeMs >= startMs) start--
         val window = samples.subList(start, end + 1)
@@ -173,10 +193,36 @@ internal class MotionTrack(private val startedAtMs: Long) {
             return null
         }
         if (dataGaps.any { it.first < endMs && it.last > startMs }) return null
-        if (unmeasuredSinceMs?.let { it < endMs } == true) return null
         val startVelocity = velocityAt(startMs)
         val endVelocity = velocityAt(endMs)
-        if (abs(endVelocity - startVelocity) > DeadLiftSetTracker.MAX_MOVEMENT_DRIFT) return null
+        val levelled = unmeasuredSinceMs?.let { it >= endMs } ?: true
+        if (levelled && abs(endVelocity - startVelocity) <= DeadLiftSetTracker.MAX_MOVEMENT_DRIFT) {
+            return correct(movementSamples, startMs, endMs, startVelocity, endVelocity, approximate = false)
+        }
+        val before = stillBefore(startMs)?.velocity
+        val after = stillAfter(endMs)?.velocity
+        return correct(
+            movementSamples, startMs, endMs,
+            startVelocity = before ?: after ?: startVelocity,
+            endVelocity = after ?: before ?: endVelocity,
+            approximate = true,
+        ).takeIf { it.isPlausible() }
+    }
+
+    private fun CorrectedMovement.isPlausible(): Boolean {
+        val speeds = velocities.map(::abs)
+        return speeds.average() in DeadLiftSetTracker.PLAUSIBLE_MEAN_SPEED &&
+            speeds.max() <= DeadLiftSetTracker.MAX_PLAUSIBLE_SPEED
+    }
+
+    private fun correct(
+        movementSamples: List<MotionSample>,
+        startMs: Long,
+        endMs: Long,
+        startVelocity: Double,
+        endVelocity: Double,
+        approximate: Boolean,
+    ): CorrectedMovement {
         val spanMs = maxOf(endMs - startMs, 1L).toDouble()
         return CorrectedMovement(
             times = LongArray(movementSamples.size) { movementSamples[it].timeMs },
@@ -184,7 +230,32 @@ internal class MotionTrack(private val startedAtMs: Long) {
                 val sample = movementSamples[index]
                 sample.velocity - (startVelocity + (endVelocity - startVelocity) * (sample.timeMs - startMs) / spanMs)
             },
+            approximate = approximate,
         )
+    }
+
+    /** Barbell standing still just before a movement starting at [startMs], as reported by the phase detector. */
+    private fun stillBefore(startMs: Long): ZeroPoint? {
+        val fromMs = maxOf(startMs - DeadLiftSetTracker.STILL_ANCHOR_REACH_MS - DeadLiftSetTracker.ZERO_POINT_WINDOW_MS, zeroPointFloorMs)
+        for (end in samples.indices.reversed()) {
+            val windowEndMs = samples[end].timeMs
+            if (windowEndMs > startMs + DeadLiftSetTracker.ZERO_POINT_LOOKBACK_MS) continue
+            if (windowEndMs < startMs - DeadLiftSetTracker.STILL_ANCHOR_REACH_MS) break
+            stillWindowEndingAt(end, fromMs)?.let { return it }
+        }
+        return null
+    }
+
+    /** Barbell standing still just after a movement ending at [endMs]; the stop is reported late, so its samples exist. */
+    private fun stillAfter(endMs: Long): ZeroPoint? {
+        val fromMs = maxOf(endMs - DeadLiftSetTracker.ZERO_POINT_LOOKBACK_MS, zeroPointFloorMs)
+        for (end in samples.indices) {
+            val windowEndMs = samples[end].timeMs
+            if (windowEndMs - DeadLiftSetTracker.ZERO_POINT_WINDOW_MS < fromMs) continue
+            if (windowEndMs > endMs + DeadLiftSetTracker.STILL_ANCHOR_REACH_MS + DeadLiftSetTracker.ZERO_POINT_WINDOW_MS) break
+            stillWindowEndingAt(end, fromMs)?.let { return it }
+        }
+        return null
     }
 
     private fun velocityAt(timeMs: Long): Double {

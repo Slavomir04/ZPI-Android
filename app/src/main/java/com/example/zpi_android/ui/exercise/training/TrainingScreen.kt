@@ -369,8 +369,12 @@ private fun VelocityPanel(live: DeadLiftSessionState) {
             modifier = Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally),
         )
         live.repetitions.asReversed().firstNotNullOfOrNull { repetition ->
-            velocityText(repetition.meanConcentricVelocityMetersPerSecond, repetition.meanEccentricVelocityMetersPerSecond)
-                ?.let { "Powtórzenie ${repetition.number}, średnio: $it" }
+            velocityText(
+                repetition.meanConcentricVelocityMetersPerSecond,
+                repetition.meanEccentricVelocityMetersPerSecond,
+                upApproximate = repetition.concentricApproximate,
+                downApproximate = repetition.eccentricApproximate,
+            )?.let { "Powtórzenie ${repetition.number}, średnio: $it" }
         }?.let { text ->
             Text(text, color = Slate300, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
@@ -509,9 +513,10 @@ private fun moduleName(state: TrainingUiState, deviceId: String): String =
 
 private fun dataGapText(result: DeadLiftSetResult): String = if (result.sides != null) {
     "W trakcie serii zabrakło danych z modułu. Powtórzenia z tego czasu nie mają symetrii, " +
-        "a ich prędkość pochodzi z drugiego modułu albo nie została zmierzona."
+        "a ich prędkość pochodzi z drugiego modułu, jest przybliżona albo nie została zmierzona."
 } else {
-    "W trakcie serii zabrakło danych z modułu. Prędkość ruchów z tego czasu nie została zmierzona, a liczba powtórzeń może być niepełna."
+    "W trakcie serii zabrakło danych z modułu. Prędkość ruchów z tego czasu jest przybliżona albo nie została zmierzona, " +
+        "a liczba powtórzeń może być niepełna."
 }
 
 private fun phaseLabel(phase: MovementPhase): String = when (phase) {
@@ -525,9 +530,13 @@ private const val TICK_MS = 200L
 private const val CONNECTION_LOST_MS = 5_000L
 private const val GAUGE_MAX_METERS_PER_SECOND = 1.5f
 
-/** "↑ 0.52 · ↓ 0.41 m/s", with the directions that were measured. */
-private fun velocityText(up: Double?, down: Double?): String? {
-    val parts = listOfNotNull(up?.let { "↑ ${formatVelocity(it)}" }, down?.let { "↓ ${formatVelocity(it)}" })
+/** "↑ 0.52 · ↓ ≈0.41 m/s", with the directions that were measured; "≈" marks a velocity that was only approximated. */
+private fun velocityText(up: Double?, down: Double?, upApproximate: Boolean = false, downApproximate: Boolean = false): String? {
+    fun mark(approximate: Boolean) = if (approximate) "≈" else ""
+    val parts = listOfNotNull(
+        up?.let { "↑ ${mark(upApproximate)}${formatVelocity(it)}" },
+        down?.let { "↓ ${mark(downApproximate)}${formatVelocity(it)}" },
+    )
     return if (parts.isEmpty()) null else parts.joinToString(" · ") + " m/s"
 }
 
