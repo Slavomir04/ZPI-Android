@@ -31,11 +31,11 @@ data class Repetition(
     /** Speed of lowering the barbell in m/s, positive; null as the upward velocities. */
     val meanEccentricVelocityMetersPerSecond: Double? = null,
     val peakEccentricVelocityMetersPerSecond: Double? = null,
+    /** Experimental; null with one module or when either module did not measure the pull. */
+    val symmetry: RepetitionSymmetry? = null,
     /** True when the upward or downward velocities were only approximated, see [MotionTrack]. */
     val concentricApproximate: Boolean = false,
     val eccentricApproximate: Boolean = false,
-    /** Experimental; null with one module or when either module did not measure the pull. */
-    val symmetry: RepetitionSymmetry? = null,
 )
 
 /** Rest on the floor between lowering the barbell and the next pull, in ms from the start of the set. */
