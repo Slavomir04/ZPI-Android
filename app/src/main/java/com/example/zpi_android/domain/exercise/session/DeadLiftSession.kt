@@ -164,7 +164,6 @@ class DeadLiftSession(
             try {
                 modules.modifyModule(motionModuleId, MotionState::class) { motion.calibrate() }
                 calibrationPending = false
-                calibratedAtMs = receivedAtMs
             } catch (error: IllegalStateException) {
                 return
             }
@@ -200,7 +199,8 @@ class DeadLiftSession(
     /**
      * After a break the modules would interpolate and integrate over the missing time, and after a module
      * restart its clock starts from zero, so both are reset. The motion module is calibrated on the first data
-     * again, but movements are measured only after it is levelled at the next still stop.
+     * again, possibly in motion, so its movements are measured and its live velocity trusted only after it is
+     * levelled at the next still stop.
      */
     private suspend fun restartModulesAfterDataGap(lastDataAtMs: Long) {
         modules.resetModule(phaseModuleId)
