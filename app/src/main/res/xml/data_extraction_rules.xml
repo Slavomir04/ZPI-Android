@@ -9,6 +9,9 @@
         <include .../>
         <exclude .../>
         -->
+        <exclude
+            domain="file"
+            path="recordings/" />
     </cloud-backup>
     <!--
     <device-transfer>

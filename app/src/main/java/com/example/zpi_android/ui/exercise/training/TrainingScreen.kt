@@ -27,6 +27,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
@@ -69,6 +70,7 @@ import com.example.zpi_android.ui.theme.Slate400
 import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate950
 import com.example.zpi_android.ui.theme.ZpiandroidTheme
+import java.io.File
 import kotlinx.coroutines.delay
 import kotlin.math.abs
 
@@ -81,6 +83,7 @@ fun TrainingRoute(
     viewModel: TrainingViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     LaunchedEffect(state.stage) {
         if (state.stage == TrainingStage.FINISHED) onFinished(state.finishedExerciseId)
     }
@@ -100,6 +103,9 @@ fun TrainingRoute(
             onCorrectSet = viewModel::correctLastSet,
             onReconnect = viewModel::reconnect,
             onDismissMessage = viewModel::dismissMessage,
+            onRecordSetsChange = viewModel::setRecordSets,
+            onShareRecordings = { files -> shareRecordings(context, files) },
+            onDeleteRecordings = viewModel::deleteRecordings,
         ),
     )
 }
@@ -118,6 +124,9 @@ data class TrainingActions(
     val onCorrectSet: (reps: Int?, weightKg: Double?) -> Unit = { _, _ -> },
     val onReconnect: () -> Unit = {},
     val onDismissMessage: () -> Unit = {},
+    val onRecordSetsChange: (Boolean) -> Unit = {},
+    val onShareRecordings: (List<File>) -> Unit = {},
+    val onDeleteRecordings: () -> Unit = {},
 )
 
 @Composable
@@ -205,6 +214,7 @@ private fun ReadyContent(state: TrainingUiState, actions: TrainingActions) {
     if (state.recordedSets.isNotEmpty()) {
         OutlinedButton(onClick = actions.onFinishTraining, modifier = Modifier.fillMaxWidth()) { Text("Zakończ trening") }
     }
+    DiagnosticsPanel(state.diagnostics, actions)
 }
 
 @Composable
@@ -332,6 +342,7 @@ private fun SetContent(state: TrainingUiState, actions: TrainingActions) {
             fontWeight = FontWeight.Black,
         )
         Text("${phaseLabel(live.phase)} · ${formatClock(now - startedAt)}", color = Slate300, fontSize = 14.sp)
+        if (state.diagnostics.isRecording) Text("● Nagrywanie do diagnostyki", color = Red400, fontSize = 12.sp)
     }
     if (state.settings.movementDynamics || state.settings.symmetryTracking) VelocityPanel(live)
     if (state.settings.symmetryTracking) SymmetryPanel(state)
@@ -425,6 +436,7 @@ private fun SavedSetContent(state: TrainingUiState, actions: TrainingActions) {
         onCorrect = actions.onCorrectSet,
         charts = state.lastCharts,
     )
+    state.diagnostics.lastRecording?.let { SetRecordingPanel(it, actions) }
     Button(onClick = actions.onContinue, modifier = Modifier.fillMaxWidth().height(52.dp)) {
         Text(
             if (nextSet <= state.plannedSetCount) "Następna seria ($nextSet z ${state.plannedSetCount})" else "Seria dodatkowa",
@@ -519,7 +531,7 @@ private fun dataGapText(result: DeadLiftSetResult): String = if (result.sides !=
         "a liczba powtórzeń może być niepełna."
 }
 
-private fun phaseLabel(phase: MovementPhase): String = when (phase) {
+internal fun phaseLabel(phase: MovementPhase): String = when (phase) {
     MovementPhase.OUTBOUND -> "W górę"
     MovementPhase.RETURN -> "W dół"
     MovementPhase.REST -> "Postój"

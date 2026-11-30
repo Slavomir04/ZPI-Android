@@ -21,6 +21,7 @@ import kotlinx.coroutines.runBlocking
 import kotlin.reflect.KClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -98,6 +99,26 @@ class DeadLiftSessionTest {
         assertEquals(nowMs - startMs, result.durationMs)
         assertTrue(!session.state.value.isSetInProgress)
         assertNull(session.finishSet())
+        close()
+    }
+
+    @Test
+    fun givesTheRecorderWhatTheSetAnalyses() = runBlocking {
+        val recorder = RecorderSpy()
+        session.recorder = recorder
+        session.open("sensor-1", scope)
+        sensorSample()
+        session.startSet()
+        val startMs = nowMs
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 100))
+        motionFor(durationMs = 32, velocity = 0.4, acceleration = 1.0)
+        val result = session.finishSet()!!
+
+        assertEquals(1, recorder.imu.size)
+        assertEquals(listOf(SessionEvent.CALIBRATED to "sensor-1", SessionEvent.SET_STARTED to null), recorder.events)
+        assertEquals(PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 100) to true, recorder.phases.last())
+        assertEquals(0.4, recorder.motions.last().velY, 1e-5)
+        assertSame(result, recorder.finished)
         close()
     }
 
@@ -402,6 +423,34 @@ class DeadLiftSessionTest {
     private suspend fun close() {
         session.close()
         scope.cancel()
+    }
+
+    private class RecorderSpy : SessionRecorder {
+        val imu = mutableListOf<ImuData>()
+        val phases = mutableListOf<Pair<PhaseDetectorState, Boolean>>()
+        val motions = mutableListOf<MotionState>()
+        val events = mutableListOf<Pair<SessionEvent, String?>>()
+        var finished: DeadLiftSetResult? = null
+
+        override fun onImu(data: ImuData) {
+            imu += data
+        }
+
+        override fun onPhase(deviceId: String, state: PhaseDetectorState, followed: Boolean, receivedAtMs: Long) {
+            phases += state to followed
+        }
+
+        override fun onMotion(deviceId: String, state: MotionState, receivedAtMs: Long) {
+            motions += state
+        }
+
+        override fun onEvent(event: SessionEvent, atMs: Long, deviceId: String?) {
+            events += event to deviceId
+        }
+
+        override fun onSetFinished(result: DeadLiftSetResult) {
+            finished = result
+        }
     }
 
     private class FakeModuleService : IModuleService {
