@@ -1,9 +1,9 @@
 package com.example.zpi_android.ui.exercise.mounting
 
-import androidx.compose.foundation.background
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -19,11 +19,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.zpi_android.R
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.BackTopBar
 import com.example.zpi_android.ui.common.components.PanelTitle
@@ -31,7 +34,6 @@ import com.example.zpi_android.ui.common.components.ScreenHeader
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Slate200
 import com.example.zpi_android.ui.theme.Slate400
-import com.example.zpi_android.ui.theme.Slate500
 import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate950
 
@@ -56,18 +58,18 @@ object MountingGuideTexts {
 }
 
 @Composable
-fun MountingPhotoPlaceholder(caption: String) {
+fun MountingPhoto(@DrawableRes photo: Int, caption: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(
-            Modifier
+        Image(
+            painterResource(photo),
+            contentDescription = caption,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .background(Slate800.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                .clip(RoundedCornerShape(16.dp))
                 .border(1.dp, Slate800, RoundedCornerShape(16.dp)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text("Zdjęcie montażu\n(do uzupełnienia)", color = Slate500, fontSize = 13.sp, textAlign = TextAlign.Center)
-        }
+        )
         Text(caption, color = Slate400, fontSize = 12.sp)
     }
 }
@@ -102,12 +104,12 @@ fun MountingGuideRoute(onBack: () -> Unit) {
             ScreenHeader("Jak założyć moduł", "Poprawny montaż jest potrzebny, żeby powtórzenia, pauzy i prędkość liczyły się dobrze.")
             AppPanel(contentSpacing = 12.dp) {
                 PanelTitle("Jeden moduł", "Ćwiczenie bez pomiaru symetrii")
-                MountingPhotoPlaceholder("Przykład montażu jednego modułu")
+                MountingPhoto(R.drawable.mounting_single_module, "Przykład montażu jednego modułu")
                 MountingSteps(MountingGuideTexts.SINGLE_MODULE)
             }
             AppPanel(contentSpacing = 12.dp) {
                 PanelTitle("Dwa moduły", "Ćwiczenie z pomiarem symetrii")
-                MountingPhotoPlaceholder("Przykład montażu dwóch modułów")
+                MountingPhoto(R.drawable.mounting_two_modules, "Przykład montażu dwóch modułów")
                 MountingSteps(MountingGuideTexts.TWO_MODULES)
             }
         }
