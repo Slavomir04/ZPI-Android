@@ -50,6 +50,8 @@ data class GimuDeviceUi(
     val shortId: String,
     val status: DeviceStatus,
     val stream: StreamStats? = null,
+    /** Time between connection events with the module in ms, as Android last reported it. */
+    val connectionIntervalMs: Double? = null,
     val failureReason: String? = null,
 )
 
@@ -109,6 +111,7 @@ class DeviceConnectionViewModel @Inject constructor(
     private val failures = HashMap<String, String>()
     private val connectStartedAt = HashMap<String, Long>()
     private var streamStats: Map<String, StreamStats> = emptyMap()
+    private var connectionIntervals: Map<String, Double> = emptyMap()
     private val meter = StreamMeter()
     private var scanJob: Job? = null
     private var messageCounter = 0L
@@ -116,6 +119,12 @@ class DeviceConnectionViewModel @Inject constructor(
     init {
         viewModelScope.launch { sensors.availableDevicesFlow.collect { onAvailable(it) } }
         viewModelScope.launch { sensors.connectionStatesFlow.collect { onStates(it) } }
+        viewModelScope.launch {
+            sensors.connectionIntervalsMsFlow.collect {
+                connectionIntervals = it
+                publish()
+            }
+        }
         // Pomijamy stan zastany (np. błąd z poprzedniego wejścia na ekran).
         viewModelScope.launch { sensors.scanStateFlow.drop(1).collect { onScanState(it) } }
         // Kilkaset próbek/s – liczymy poza wątkiem głównym, wynik odbieramy raz na sekundę.
@@ -344,6 +353,7 @@ class DeviceConnectionViewModel @Inject constructor(
                 shortId = shortId(id),
                 status = status,
                 stream = if (status == DeviceStatus.CONNECTED) streamStats[id] else null,
+                connectionIntervalMs = if (status == DeviceStatus.CONNECTED) connectionIntervals[id] else null,
                 failureReason = failures[id],
             )
         }
