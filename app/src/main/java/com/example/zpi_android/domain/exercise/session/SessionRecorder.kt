@@ -22,7 +22,7 @@ interface SessionRecorder {
 }
 
 enum class SessionEvent {
-    /** A set started; the time is the start of the set. */
+    /** A set started; the time is the start of the set and the module the one leading it. */
     SET_STARTED,
 
     /** The motion module was levelled and the phase detector calibrated on the latest data. */
