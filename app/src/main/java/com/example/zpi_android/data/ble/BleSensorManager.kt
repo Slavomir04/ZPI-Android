@@ -247,8 +247,11 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             if(characteristic.uuid == DATA_UUID && value.size >= 6)
             {
                 // Naglowek main.c: u32 timestampUs, u8 readsPerFrame, u8 sensorRanges.
+                // readsPerFrame to ustawiona liczba probek, od ktorej zalezy ODR. Po opoznieniu lacza
+                // firmware wysyla w jednej ramce wiecej zaleglych probek, wiec ich liczba wynika z dlugosci.
                 var readsPerFrame: Int = value[4].toInt() and 0xFF
-                if(readsPerFrame == 0 || value.size != 6 + readsPerFrame * 12)
+                val samplesInFrame: Int = (value.size - 6) / 12
+                if(readsPerFrame == 0 || samplesInFrame == 0 || value.size != 6 + samplesInFrame * 12)
                 {
                     Log.w("BLE_IMU", "Niepoprawna ramka: ${value.size} B, readsPerFrame=$readsPerFrame")
                     return
@@ -285,7 +288,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 }
                 val sampleIntervalUs = 1_000_000L / odrHz
 
-                for(readIdx in 0 until readsPerFrame)
+                for(readIdx in 0 until samplesInFrame)
                 {
                     // Kolejnosc w FIFO BMI270/main.c: gyroX,Y,Z, potem accelX,Y,Z.
                     var gyroX: Short = buffer.short
@@ -298,7 +301,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                     // Timestamp w naglowku jest przyblizonym punktem odniesienia dla ostatniej
                     // probki. Starsze probki cofamy o rowne odstepy wynikajace z ODR BMI270.
                     // Maska zachowuje 32-bitowe zawijanie micros() po stronie mikrokontrolera.
-                    val sampleOffsetUs = (readsPerFrame - 1 - readIdx).toLong() * sampleIntervalUs
+                    val sampleOffsetUs = (samplesInFrame - 1 - readIdx).toLong() * sampleIntervalUs
                     val sampleControllerTimestampUs =
                         (controllerTimestampUs - sampleOffsetUs) and 0xFFFFFFFFL
 
@@ -328,7 +331,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                             "Device: ${parsedData.deviceId}\n" +
                                     "controllerTimestampUs: ${parsedData.controllerTimestampUs} us (czas odczytu FIFO)\n" +
                                     "receptionTimestampUs: ${parsedData.receptionTimestampUs} us\n" +
-                                    "readsPerFrame: $readsPerFrame\n" +
+                                    "readsPerFrame: $readsPerFrame, probek w ramce: $samplesInFrame\n" +
                                     "BLE refreshHz (stala): ${parsedData.refreshHz} Hz\n" +
                                     "Accel: X=${parsedData.accelX}, Y=${parsedData.accelY}, Z=${parsedData.accelZ}\n" +
                                     "Gyro:  X=${parsedData.gyroX}, Y=${parsedData.gyroY}, Z=${parsedData.gyroZ}\n" +
