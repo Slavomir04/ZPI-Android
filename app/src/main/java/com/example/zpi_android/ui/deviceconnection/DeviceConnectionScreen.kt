@@ -372,12 +372,17 @@ internal fun statusText(device: GimuDeviceUi): Pair<String, Color> = when (devic
             stream == null -> "Połączony · czekam na dane…" to Cyan400
             stream.lastSampleAgeMs > NO_DATA_WARNING_MS ->
                 "Połączony · brak danych od ${stream.lastSampleAgeMs / 1_000} s" to Red400
-            else -> "Aktywny · ${stream.framesPerSecond} ramek/s · ${stream.samplesPerSecond} próbek/s" to ConnectedGreen
+            else -> "Aktywny · ${stream.framesPerSecond} ramek/s · ${stream.samplesPerSecond} próbek/s" +
+                device.connectionIntervalMs?.let { " · odstęp łącza ${formatInterval(it)} ms" }.orEmpty() to ConnectedGreen
         }
     }
 }
 
 private const val NO_DATA_WARNING_MS = 2_000L
+
+/** 15.0 as "15", 7.5 as "7,5". */
+private fun formatInterval(intervalMs: Double): String =
+    if (intervalMs % 1.0 == 0.0) intervalMs.toInt().toString() else intervalMs.toString().replace('.', ',')
 
 @Preview(showBackground = true, backgroundColor = 0xFF020617)
 @Composable
@@ -385,6 +390,7 @@ private fun DeviceConnectionScreenPreview() {
     val connected = GimuDeviceUi(
         id = "D4:8A:FC:12:3F:A1", name = "czujnik", shortId = "…3F:A1", status = DeviceStatus.CONNECTED,
         stream = StreamStats(framesPerSecond = 66, samplesPerSecond = 100, lastSampleAgeMs = 20),
+        connectionIntervalMs = 15.0,
     )
     val lost = GimuDeviceUi(id = "D4:8A:FC:12:40:07", name = "czujnik", shortId = "…40:07", status = DeviceStatus.LOST)
     val found = GimuDeviceUi(id = "D4:8A:FC:12:41:B2", name = "czujnik", shortId = "…41:B2", status = DeviceStatus.AVAILABLE)

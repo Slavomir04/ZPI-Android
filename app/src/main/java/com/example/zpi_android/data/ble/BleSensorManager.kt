@@ -75,6 +75,9 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     private val _scanState = MutableStateFlow(BleScanState())
     override val scanStateFlow = _scanState.asStateFlow()
 
+    private val _connectionIntervalsMs = MutableStateFlow<Map<String, Double>>(emptyMap())
+    override val connectionIntervalsMsFlow: StateFlow<Map<String, Double>> = _connectionIntervalsMs.asStateFlow()
+
     var maxDeviceCount = 2
     var deviceCount = 0
 
@@ -156,7 +159,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         }
     }
 
-    private var gattCallback: BluetoothGattCallback = object : BluetoothGattCallback()
+    private var gattCallback: BluetoothGattCallback = object : ConnectionUpdateGattCallback()
     {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int)
         {
@@ -177,11 +180,20 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 this@BleSensorManager._receivedReadsPerFrameFlow.update { current ->
                     HashMap(current).apply { remove(address) }
                 }
+                this@BleSensorManager._connectionIntervalsMs.update { current -> current - address }
 
                 this@BleSensorManager.connectionsStatesMap.put(address, DeviceConnectionState.DEVICE_STATE_DISCONNECTED)
                 this@BleSensorManager._connectionStatesFlow.value = HashMap(this@BleSensorManager.connectionsStatesMap)
             }
             return
+        }
+
+        override fun onConnectionIntervalChanged(gatt: BluetoothGatt, intervalMs: Double, status: Int)
+        {
+            if(status == BluetoothGatt.GATT_SUCCESS)
+            {
+                this@BleSensorManager._connectionIntervalsMs.update { current -> current + (gatt.device.address to intervalMs) }
+            }
         }
 
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int)

@@ -1,6 +1,7 @@
 package com.example.zpi_android.data.ble
 
 import com.example.zpi_android.data.ImuData
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 
@@ -12,6 +13,10 @@ interface IBleSensorManager
     val imuDataFlow: SharedFlow<ImuData>
     val receivedReadsPerFrameFlow: StateFlow<HashMap<String, Int>>
 
+    /** Time between connection events with every connected module in ms, as Android last reported it; for diagnostics. */
+    val connectionIntervalsMsFlow: StateFlow<Map<String, Double>>
+        get() = NO_CONNECTION_INTERVALS
+
     fun startScanning()
     fun stopScanning()
     fun connect(deviceId: String)
@@ -19,6 +24,8 @@ interface IBleSensorManager
     fun disconnectAll()
     fun setReadsPerFrame(deviceId: String, readsPerFrame: Byte)
 }
+
+private val NO_CONNECTION_INTERVALS: StateFlow<Map<String, Double>> = MutableStateFlow(emptyMap())
 
 enum class DeviceConnectionState
 {
