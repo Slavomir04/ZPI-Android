@@ -18,8 +18,7 @@ import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 /**
  * One deadlift repetition: pulling the barbell up from the floor and lowering it back.
  * Times are in ms from the start of the set. Velocities are null until the movement has ended
- * and when it could not be measured; with two modules they are the mean of both ends of the
- * barbell, or of the one that was measured.
+ * and when it could not be measured; with two modules they come from the module leading the set.
  */
 data class Repetition(
     val number: Int,
