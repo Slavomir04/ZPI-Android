@@ -155,7 +155,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
         }
     }
 
-    private var gattCallback: BluetoothGattCallback = object : ConnectionUpdateGattCallback()
+    private var gattCallback: BluetoothGattCallback = object : BluetoothGattCallback()
     {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int)
         {
@@ -184,11 +184,14 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             return
         }
 
-        override fun onConnectionIntervalChanged(gatt: BluetoothGatt, intervalMs: Double, status: Int)
+        // Callback Androida ukryty w SDK 37 (publiczny od 37.2), wiec bez override; system wywoluje go
+        // po kazdej zmianie parametrow polaczenia. interval w jednostkach 1,25 ms.
+        @Suppress("unused")
+        fun onConnectionUpdated(gatt: BluetoothGatt, interval: Int, latency: Int, timeout: Int, status: Int)
         {
             if(status == BluetoothGatt.GATT_SUCCESS)
             {
-                this@BleSensorManager._connectionIntervalsMs.update { current -> current + (gatt.device.address to intervalMs) }
+                this@BleSensorManager._connectionIntervalsMs.update { current -> current + (gatt.device.address to interval * 1.25) }
             }
         }
 
