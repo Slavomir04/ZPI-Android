@@ -20,18 +20,22 @@ internal data class SetSnapshot(
  * Phases arrive late, but carry the time at which they started. Velocity of every module is tracked
  * separately in a [MotionTrack], which also measures the live velocity error of its module at every still stop.
  * Upward statistics use only positive velocities of the pull and downward ones only
- * negative velocities of the lowering, so a stop near a phase boundary does not lower the means. With two modules the velocity of a repetition is the mean of the modules that
- * measured it, and with [sides] assigned its [RepetitionSymmetry] compares both ends of the barbell; a repetition
- * that one of them did not measure, or only approximated, has no symmetry.
+ * negative velocities of the lowering, so a stop near a phase boundary does not lower the means. With two modules
+ * the velocities, accelerations and curves of the set come from the module leading it, whose phases the set follows,
+ * see [changeLeader]. Data of the other module may arrive later, so the phase boundaries of the leader would cut its
+ * movements in the wrong places. With [sides] assigned [RepetitionSymmetry] compares both ends of the barbell;
+ * a repetition that one of them did not measure, or only approximated, has no symmetry.
  */
 internal class DeadLiftSetTracker(
     val startedAtMs: Long,
     deviceIds: List<String> = listOf(SINGLE_DEVICE),
     private val sides: SideAssignment? = null,
+    leaderId: String = deviceIds.first(),
 ) {
     init {
         require(deviceIds.size in 1..MAX_DEVICES && deviceIds.distinct().size == deviceIds.size) { "One or two different modules required" }
         require(sides == null || deviceIds.toSet() == setOf(sides.leftDeviceId, sides.rightDeviceId)) { "Sides must name the modules" }
+        require(leaderId in deviceIds) { "The leading module must be one of the modules" }
     }
 
     private class SideStats {
@@ -58,6 +62,10 @@ internal class DeadLiftSetTracker(
 
     private val tracks: Map<String, MotionTrack> = deviceIds.associateWith { MotionTrack(startedAtMs) }
     private val primaryId = deviceIds.first()
+
+    /** Leading module from each time on, in order. */
+    private val leaders = mutableListOf(startedAtMs to leaderId)
+
     private var phase = MovementPhase.REST
     private var phaseStartMs = startedAtMs
     private var lastMovement: MovementPhase? = null
@@ -93,6 +101,16 @@ internal class DeadLiftSetTracker(
 
     fun onMotion(sample: MotionSample, deviceId: String = primaryId) {
         tracks[deviceId]?.add(sample, phaseStartMs, atRest = phase == MovementPhase.REST)
+    }
+
+    /**
+     * From [atMs] the module [deviceId] leads the set: values of repetitions ending later and the curves of the set
+     * from then on come from it.
+     */
+    fun changeLeader(deviceId: String, atMs: Long) {
+        require(deviceId in tracks) { "The leading module must be one of the modules" }
+        if (leaders.last().second == deviceId) return
+        leaders += maxOf(atMs, leaders.last().first) to deviceId
     }
 
     /**
@@ -136,8 +154,12 @@ internal class DeadLiftSetTracker(
             repetitions = snapshot.repetitions,
             bottomPauses = snapshot.bottomPauses,
             hadDataGap = tracks.values.any { it.hadDataGap },
-            velocity = averageVelocity(tracks.values.map { it.velocityCurve(atMs) }.filter { it.covers(times) }, times),
-            acceleration = if (bySide == null) averageCurve(tracks.values.map { it.accelerationCurve(atMs) }, times) else null,
+            velocity = leadingVelocity(tracks.mapValues { (_, track) -> track.velocityCurve(atMs) }, times),
+            acceleration = if (bySide == null) {
+                leadingCurve(tracks.mapValues { (_, track) -> track.accelerationCurve(atMs) }, times)
+            } else {
+                null
+            },
             accelerationLeft = bySide?.get(BodySide.LEFT)?.let { resample(it, times) },
             accelerationRight = bySide?.get(BodySide.RIGHT)?.let { resample(it, times) },
             sides = sides,
@@ -237,48 +259,59 @@ internal class DeadLiftSetTracker(
         return RepetitionSymmetry.of(TimedVelocities(left.pullTimes, left.pullVelocities), TimedVelocities(right.pullTimes, right.pullVelocities))
     }
 
+    /** Values of the module that led the set when the repetition ended. */
     private fun RepetitionDraft.toRepetition(number: Int): Repetition {
-        val pulling = tracks.keys.mapNotNull { id -> bySide[id]?.takeIf { it.isMeasured } }
-        val lowering = tracks.keys.mapNotNull { id -> bySide[id]?.takeIf { it.isLoweringMeasured } }
+        val leading = bySide[leaderAt(endMs)]
+        val pulling = leading?.takeIf { it.isMeasured }
+        val lowering = leading?.takeIf { it.isLoweringMeasured }
         return Repetition(
             number = number,
             startOffsetMs = startMs - startedAtMs,
             endOffsetMs = endMs - startedAtMs,
-            meanConcentricVelocityMetersPerSecond = pulling.map { it.upward.average() }.takeIf { it.isNotEmpty() }?.average(),
-            peakConcentricVelocityMetersPerSecond = pulling.map { it.upward.max() }.takeIf { it.isNotEmpty() }?.average(),
-            peakAccelerationMetersPerSecondSquared = bySide.values.maxOfOrNull { it.peakAcceleration } ?: 0.0,
-            meanEccentricVelocityMetersPerSecond = lowering.map { it.loweringSpeeds.average() }.takeIf { it.isNotEmpty() }?.average(),
-            peakEccentricVelocityMetersPerSecond = lowering.map { it.loweringSpeeds.max() }.takeIf { it.isNotEmpty() }?.average(),
-            concentricApproximate = pulling.any { it.pullApproximate },
-            eccentricApproximate = lowering.any { it.loweringApproximate },
+            meanConcentricVelocityMetersPerSecond = pulling?.upward?.average(),
+            peakConcentricVelocityMetersPerSecond = pulling?.upward?.max(),
+            peakAccelerationMetersPerSecondSquared = leading?.peakAcceleration ?: 0.0,
+            meanEccentricVelocityMetersPerSecond = lowering?.loweringSpeeds?.average(),
+            peakEccentricVelocityMetersPerSecond = lowering?.loweringSpeeds?.max(),
+            concentricApproximate = pulling?.pullApproximate == true,
+            eccentricApproximate = lowering?.loweringApproximate == true,
             symmetry = symmetry,
         )
     }
 
+    private fun leaderAt(timeMs: Long): String = (leaders.lastOrNull { it.first <= timeMs } ?: leaders.first()).second
+
     /**
-     * Velocity of the set as the mean of the modules that measured each moment; a moment is approximate when
-     * any of them only approximated it and missing when none measured it.
+     * Velocity of the set from the module leading it at each moment; a moment is approximate when that module only
+     * approximated it and missing when it did not measure it or sent no data around it.
      */
-    private fun averageVelocity(curves: List<VelocityCurve>, times: LongArray): MotionCurve? {
-        val usable = curves.filter { it.times.size >= 2 }
+    private fun leadingVelocity(curves: Map<String, VelocityCurve>, times: LongArray): MotionCurve? {
+        val usable = curves.filterValues { it.times.size >= 2 }
         if (usable.isEmpty() || times.size < 2) return null
-        val values = usable.map { resample(it.times to it.values, times).values }
-        val quality = usable.map { qualityAt(it, times) }
+        val values = usable.mapValues { (_, curve) -> resample(curve.times to curve.values, times).values }
+        val quality = usable.mapValues { (_, curve) -> qualityAt(curve, times) }
         val approximate = BooleanArray(times.size)
         val missing = BooleanArray(times.size)
-        val average = times.indices.map { index ->
-            val measuring = usable.indices.filter { quality[it][index] != VelocityQuality.MISSING }
-            missing[index] = measuring.isEmpty()
-            approximate[index] = measuring.any { quality[it][index] == VelocityQuality.APPROXIMATE }
-            if (measuring.isEmpty()) 0.0 else measuring.map { values[it][index] }.average()
+        val velocities = times.indices.map { index ->
+            val id = leaderAt(times[index])
+            val curve = usable[id]
+            val measured = curve != null && curve.isAround(times[index]) &&
+                quality.getValue(id)[index] != VelocityQuality.MISSING
+            missing[index] = !measured
+            approximate[index] = measured && quality.getValue(id)[index] == VelocityQuality.APPROXIMATE
+            if (measured) values.getValue(id)[index] else 0.0
         }
         return MotionCurve(
             timesOffsetMs = times.map { it - startedAtMs },
-            values = average,
+            values = velocities,
             approximateRangesMs = rangesWhere(approximate, times),
             missingRangesMs = rangesWhere(missing, times),
         )
     }
+
+    /** True when the module sent data within [DATA_GAP_MS] of [timeMs], so its curve is not extended over a break. */
+    private fun VelocityCurve.isAround(timeMs: Long): Boolean =
+        timeMs >= times.first() - DATA_GAP_MS && timeMs <= times.last() + DATA_GAP_MS
 
     /** Quality of [curve] at each of [times], taken from its last sample at or before it. */
     private fun qualityAt(curve: VelocityCurve, times: LongArray): List<VelocityQuality> {
@@ -310,15 +343,16 @@ internal class DeadLiftSetTracker(
         return first.first() - times.first() <= DATA_GAP_MS && times.last() - first.last() <= DATA_GAP_MS
     }
 
-    private fun VelocityCurve.covers(times: LongArray): Boolean = (this.times to values).covers(times)
-
-    private fun averageCurve(curves: List<Pair<LongArray, DoubleArray>>, times: LongArray): MotionCurve? {
-        val usable = curves.filter { it.first.size >= 2 }
+    /** Values of the module leading the set at each of [times], or of another one when it has too few samples. */
+    private fun leadingCurve(curves: Map<String, Pair<LongArray, DoubleArray>>, times: LongArray): MotionCurve? {
+        val usable = curves.filterValues { it.first.size >= 2 }
         if (usable.isEmpty() || times.size < 2) return null
-        val resampled = usable.map { resample(it, times) }
+        val resampled = usable.mapValues { (_, curve) -> resample(curve, times).values }
         return MotionCurve(
-            timesOffsetMs = resampled.first().timesOffsetMs,
-            values = times.indices.map { index -> resampled.map { it.values[index] }.average() },
+            timesOffsetMs = times.map { it - startedAtMs },
+            values = times.indices.map { index ->
+                (resampled[leaderAt(times[index])] ?: resampled.values.first())[index]
+            },
         )
     }
 

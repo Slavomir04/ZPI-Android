@@ -347,8 +347,8 @@ class DeadLiftSetTrackerTest {
             val symmetry = repetition.symmetry!!
             assertEquals(80.0, symmetry.percent.toDouble(), 1.0)
             assertEquals(BodySide.LEFT, symmetry.dominantSide)
-            assertEquals(0.9 * 2 / PI * PULL_VELOCITY, repetition.meanConcentricVelocityMetersPerSecond!!, 0.02)
-            assertEquals(0.9 * 2 / PI * LOWER_VELOCITY, repetition.meanEccentricVelocityMetersPerSecond!!, 0.02)
+            assertEquals(2 / PI * PULL_VELOCITY, repetition.meanConcentricVelocityMetersPerSecond!!, 0.02)
+            assertEquals(2 / PI * LOWER_VELOCITY, repetition.meanEccentricVelocityMetersPerSecond!!, 0.02)
         }
         assertTrue(!result.hadDataGap)
         assertNull(result.acceleration)
@@ -369,7 +369,7 @@ class DeadLiftSetTrackerTest {
         val result = Lift(threeRepetitions(), driftBurst = 1_000L..1_800L, right = RightModule(velocityScale = 0.8)).run()
 
         assertTrue(result.repetitions[0].concentricApproximate)
-        assertEquals(0.9 * 2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
         assertNull(result.repetitions[0].symmetry)
         assertEquals(80.0, result.repetitions[1].symmetry!!.percent.toDouble(), 1.0)
     }
@@ -391,6 +391,45 @@ class DeadLiftSetTrackerTest {
             assertEquals(lift.trueVelocity(lift.startedAtMs + offsetMs), value, 0.02)
         }
         assertTrue(lift.stillTimes.any { it - lift.startedAtMs > 6_200 })
+    }
+
+    @Test
+    fun takesTheValuesOfTheSetFromTheLeadingModuleOnly() {
+        val leftLed = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8)).run()
+        val lift = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8), leader = RIGHT)
+        val result = lift.run()
+
+        assertEquals(3, result.repetitions.size)
+        result.repetitions.zip(leftLed.repetitions).forEach { (repetition, leftRepetition) ->
+            assertEquals(0.8 * 2 / PI * PULL_VELOCITY, repetition.meanConcentricVelocityMetersPerSecond!!, 0.02)
+            assertEquals(0.8 * PULL_VELOCITY, repetition.peakConcentricVelocityMetersPerSecond!!, 0.02)
+            assertEquals(0.8 * 2 / PI * LOWER_VELOCITY, repetition.meanEccentricVelocityMetersPerSecond!!, 0.02)
+            assertEquals(
+                0.8 * leftRepetition.peakAccelerationMetersPerSecondSquared,
+                repetition.peakAccelerationMetersPerSecondSquared,
+                1e-9,
+            )
+        }
+        result.velocity!!.timesOffsetMs.zip(result.velocity.values).forEach { (offsetMs, value) ->
+            assertEquals(0.8 * lift.trueVelocity(lift.startedAtMs + offsetMs), value, 0.02)
+        }
+        assertTrue(result.velocity.missingRangesMs.isEmpty())
+        assertEquals(80.0, result.repetitions.first().symmetry!!.percent.toDouble(), 1.0)
+    }
+
+    @Test
+    fun followsTheNewLeadingModuleFromTheMomentItTookOver() {
+        val lift = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8), leaderChangeAt = 4_000)
+        val result = lift.run()
+
+        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
+        for (repetition in result.repetitions.drop(1)) {
+            assertEquals(0.8 * 2 / PI * PULL_VELOCITY, repetition.meanConcentricVelocityMetersPerSecond!!, 0.02)
+        }
+        result.velocity!!.timesOffsetMs.zip(result.velocity.values).forEach { (offsetMs, value) ->
+            val scale = if (offsetMs < 4_000) 1.0 else 0.8
+            assertEquals(scale * lift.trueVelocity(lift.startedAtMs + offsetMs), value, 0.02)
+        }
     }
 
     @Test
@@ -445,6 +484,9 @@ class DeadLiftSetTrackerTest {
         private val missingBetween: LongRange = LongRange.EMPTY,
         private val unmeasuredFrom: Long? = null,
         private val right: RightModule? = null,
+        private val leader: String = LEFT,
+        /** Offset from the set start at which the right module takes over the lead. */
+        private val leaderChangeAt: Long? = null,
         val startedAtMs: Long = 1_000_000,
     ) {
         val calibrationTimes = mutableListOf<Long>()
@@ -491,7 +533,7 @@ class DeadLiftSetTrackerTest {
                 DeadLiftSetTracker(startedAtMs)
             } else {
                 val sides = SideAssignment(LEFT, RIGHT, SideAssignment.Method.MANUAL)
-                DeadLiftSetTracker(startedAtMs, listOf(LEFT, RIGHT), if (right.swapped) sides.swapped() else sides)
+                DeadLiftSetTracker(startedAtMs, listOf(LEFT, RIGHT), if (right.swapped) sides.swapped() else sides, leader)
             }
             val leftId = if (right == null) DeadLiftSetTracker.SINGLE_DEVICE else LEFT
             val pending = segments.drop(1).toMutableList()
@@ -503,6 +545,7 @@ class DeadLiftSetTrackerTest {
                 }
                 val offsetMs = timeMs - startedAtMs
                 if (offsetMs == unmeasuredFrom) tracker.beginUnmeasured(timeMs, leftId)
+                if (offsetMs == leaderChangeAt) tracker.changeLeader(RIGHT, timeMs)
                 if (right != null && (right.stopsAt == null || offsetMs < right.stopsAt)) {
                     tracker.onMotion(sample(timeMs, right.velocityScale), RIGHT)
                     if (tracker.takeRestCalibration(RIGHT)) rightCalibrationTimes += timeMs
