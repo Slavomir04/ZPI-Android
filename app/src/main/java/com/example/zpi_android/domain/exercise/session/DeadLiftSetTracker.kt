@@ -15,7 +15,9 @@ internal data class SetSnapshot(
  * Deadlift rules for one set. OUTBOUND is the pull up from the floor, RETURN the lowering, REST a stop.
  * A repetition starts with a pull and is counted when lowering starts; a pull still in progress when the
  * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull; a barbell
- * lying there cannot be lowered, so a lowering reported during a pause does not interrupt it.
+ * lying there cannot be lowered, so a lowering reported during a pause does not interrupt it. A lowering shorter
+ * than [MIN_LOWERING_MS] that does not continue one already going on does not bring the barbell down: the stop
+ * after it is no pause and the repetition goes on.
  *
  * Phases arrive late, but carry the time at which they started. Velocity of every module is tracked
  * separately in a [MotionTrack], which also measures the live velocity error of its module at every still stop.
@@ -73,6 +75,7 @@ internal class DeadLiftSetTracker(
     private val repetitions = mutableListOf<RepetitionDraft>()
     private var current: RepetitionDraft? = null
     private var lowering = false
+    private var loweringStartedNow = false
     private val pauses = mutableListOf<BottomPause>()
 
     /** True while a confirmed stop lasts and the barbell stands still at every module still sending data; its velocity is then zero. */
@@ -141,7 +144,7 @@ internal class DeadLiftSetTracker(
     fun finish(endMs: Long): DeadLiftSetResult {
         val atMs = maxOf(endMs, phaseStartMs)
         if (phase != MovementPhase.REST) changePhase(MovementPhase.REST, atMs)
-        if (!lowering) current?.let { repetitions += it }
+        if (!lowering) current?.let(::count)
         current = null
         tracks.values.forEach { it.finish(atMs) }
         val snapshot = snapshot()
@@ -176,13 +179,18 @@ internal class DeadLiftSetTracker(
                 lastMovement = MovementPhase.OUTBOUND
             }
             MovementPhase.RETURN -> {
-                if (lowering) {
-                    current?.let {
-                        it.lowerings += phaseStartMs..atMs
-                        it.endMs = atMs
+                if (atMs - phaseStartMs >= MIN_LOWERING_MS || (lowering && !loweringStartedNow)) {
+                    if (lowering) {
+                        current?.let {
+                            it.lowerings += phaseStartMs..atMs
+                            it.endMs = atMs
+                        }
                     }
+                    lastMovement = MovementPhase.RETURN
+                } else if (loweringStartedNow) {
+                    lowering = false
                 }
-                lastMovement = MovementPhase.RETURN
+                loweringStartedNow = false
             }
             MovementPhase.REST -> if (newPhase == MovementPhase.OUTBOUND && lastMovement == MovementPhase.RETURN) {
                 pauses += BottomPause(phaseStartMs - startedAtMs, atMs - startedAtMs)
@@ -206,8 +214,9 @@ internal class DeadLiftSetTracker(
                 if (movementStartMs == null) movementStartMs = atMs
                 val repetition = current
                 if (repetition != null && !lowering) {
-                    repetitions += repetition
+                    count(repetition)
                     lowering = true
+                    loweringStartedNow = true
                 }
             }
             MovementPhase.UNKNOWN -> Unit
@@ -215,6 +224,11 @@ internal class DeadLiftSetTracker(
         phase = newPhase
         phaseStartMs = atMs
         tracks.values.forEach { it.onPhaseChanged() }
+    }
+
+    /** A repetition whose short lowering did not bring the barbell down is already counted. */
+    private fun count(repetition: RepetitionDraft) {
+        if (repetitions.lastOrNull() !== repetition) repetitions += repetition
     }
 
     private fun closeMovement(startMs: Long, endMs: Long) {
@@ -385,6 +399,9 @@ internal class DeadLiftSetTracker(
 
         /** After a stop this long following a lowering the barbell lies on the floor. */
         const val MIN_FLOOR_STOP_MS = 500L
+
+        /** Real lowerings of a deadlift last at least about a second; a shorter one is a twitch of the barbell held up. */
+        const val MIN_LOWERING_MS = 400L
 
         /** Longer than the calibration window of the motion module, so it averages only a still barbell. */
         const val STILL_WINDOW_MS = 600L

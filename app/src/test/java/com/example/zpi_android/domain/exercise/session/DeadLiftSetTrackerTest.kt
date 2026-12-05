@@ -273,6 +273,77 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
+    fun startsNoPauseAtTheTopAfterATwitchOfTheBarbellHeldUp() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_400)
+        tracker.onPhase(REST, 1_900)
+        tracker.onPhase(RETURN, 2_300)
+        tracker.onPhase(REST, 2_500)
+        assertEquals(1, tracker.snapshot().repetitions.size)
+        assertNull(tracker.snapshot().currentBottomPauseStartOffsetMs)
+        tracker.onPhase(RETURN, 4_300)
+        tracker.onPhase(REST, 5_400)
+        assertEquals(5_400L, tracker.snapshot().currentBottomPauseStartOffsetMs)
+        tracker.onPhase(OUTBOUND, 10_000)
+        tracker.onPhase(REST, 10_500)
+        tracker.onPhase(RETURN, 13_200)
+        tracker.onPhase(REST, 14_400)
+
+        val result = tracker.finish(16_000)
+        assertEquals(listOf(BottomPause(5_400, 10_000)), result.bottomPauses)
+        assertEquals(listOf(5_400L, 14_400L), result.repetitions.map { it.endOffsetMs })
+    }
+
+    @Test
+    fun countsAPullInterruptedByATwitchDownOnce() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tracker.onPhase(RETURN, 1_500)
+        tracker.onPhase(OUTBOUND, 1_700)
+        tracker.onPhase(REST, 2_200)
+        tracker.onPhase(RETURN, 2_600)
+        tracker.onPhase(REST, 3_600)
+
+        val result = tracker.finish(5_000)
+        assertEquals(1, result.repetitions.size)
+        assertEquals(1_000L, result.repetitions.single().startOffsetMs)
+        assertEquals(3_600L, result.repetitions.single().endOffsetMs)
+        assertTrue(result.bottomPauses.isEmpty())
+    }
+
+    @Test
+    fun keepsTheLoweringOfARepetitionWhenAShortMovementFollowsItOnTheFloor() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tracker.onPhase(RETURN, 2_000)
+        tracker.onPhase(REST, 3_000)
+        tracker.onPhase(RETURN, 3_200)
+        tracker.onPhase(REST, 3_400)
+        tracker.onPhase(OUTBOUND, 5_000)
+        tracker.onPhase(RETURN, 6_000)
+        tracker.onPhase(REST, 7_000)
+
+        val result = tracker.finish(8_000)
+        assertEquals(listOf(1_000L, 5_000L), result.repetitions.map { it.startOffsetMs })
+        assertEquals(listOf(3_400L, 7_000L), result.repetitions.map { it.endOffsetMs })
+        assertEquals(listOf(BottomPause(3_400, 5_000)), result.bottomPauses)
+    }
+
+    @Test
+    fun startsNoPauseBeforeTheFirstPullAfterATwitchOnTheFloor() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(RETURN, 300)
+        tracker.onPhase(REST, 500)
+        tracker.onPhase(OUTBOUND, 2_000)
+        tracker.onPhase(RETURN, 3_000)
+        tracker.onPhase(REST, 4_000)
+
+        val result = tracker.finish(5_000)
+        assertEquals(1, result.repetitions.size)
+        assertTrue(result.bottomPauses.isEmpty())
+    }
+
+    @Test
     fun ignoresPhasesFromBeforeCalibrationButAcceptsSlightlyEarlyOnes() {
         val stale = DeadLiftSetTracker(startedAtMs = 10_000)
         stale.onPhase(OUTBOUND, 10_000 - DeadLiftSetTracker.STALE_PHASE_MS - 1)
