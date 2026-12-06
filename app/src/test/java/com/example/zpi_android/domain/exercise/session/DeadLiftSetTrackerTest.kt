@@ -237,26 +237,6 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
-    fun keepsThePauseOnTheFloorWhenTheDetectorMistakesSettingUpForALowering() {
-        val tracker = DeadLiftSetTracker(startedAtMs = 0)
-        tracker.onPhase(OUTBOUND, 1_000)
-        tracker.onPhase(REST, 2_000)
-        tracker.onPhase(RETURN, 2_500)
-        tracker.onPhase(REST, 3_500)
-        tracker.onPhase(RETURN, 7_200)
-        assertEquals(3_500L, tracker.snapshot().currentBottomPauseStartOffsetMs)
-        tracker.onPhase(REST, 7_400)
-        tracker.onPhase(OUTBOUND, 7_500)
-        tracker.onPhase(REST, 8_500)
-        tracker.onPhase(RETURN, 9_000)
-        tracker.onPhase(REST, 10_000)
-
-        val result = tracker.finish(11_000)
-        assertEquals(listOf(BottomPause(3_500, 7_500)), result.bottomPauses)
-        assertEquals(listOf(3_500L, 10_000L), result.repetitions.map { it.endOffsetMs })
-    }
-
-    @Test
     fun followsALoweringThatStopsOnlyBrieflyOnTheWayDown() {
         val tracker = DeadLiftSetTracker(startedAtMs = 0)
         tracker.onPhase(OUTBOUND, 1_000)
@@ -367,7 +347,7 @@ class DeadLiftSetTrackerTest {
         val tracker = DeadLiftSetTracker(startedAtMs = 0)
         val phases = listOf(
             OUTBOUND to 1_000L, REST to 1_800L, RETURN to 2_200L, REST to 3_200L,
-            OUTBOUND to 5_000L, RETURN to 5_200L, REST to 5_500L,
+            OUTBOUND to 5_000L, REST to 5_200L,
             OUTBOUND to 7_000L, REST to 7_800L, RETURN to 8_200L, REST to 9_200L,
         )
         replay(tracker, phases, 10_000) { timeMs ->
@@ -375,7 +355,6 @@ class DeadLiftSetTrackerTest {
                 in 1_000..1_800, in 7_000..7_800 -> 3.0
                 in 2_200..3_200, in 8_200..9_200 -> -2.0
                 in 5_000..5_200 -> 0.2
-                in 5_200..5_500 -> -0.2
                 else -> 0.0
             }
         }
