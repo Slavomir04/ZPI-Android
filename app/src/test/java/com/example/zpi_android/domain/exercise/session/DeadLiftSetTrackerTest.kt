@@ -273,6 +273,145 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
+    fun startsNoPauseAtTheTopAfterATwitchOfTheBarbellHeldUp() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_400)
+        tracker.onPhase(REST, 1_900)
+        tracker.onPhase(RETURN, 2_300)
+        tracker.onPhase(REST, 2_500)
+        assertEquals(1, tracker.snapshot().repetitions.size)
+        assertNull(tracker.snapshot().currentBottomPauseStartOffsetMs)
+        tracker.onPhase(RETURN, 4_300)
+        tracker.onPhase(REST, 5_400)
+        assertEquals(5_400L, tracker.snapshot().currentBottomPauseStartOffsetMs)
+        tracker.onPhase(OUTBOUND, 10_000)
+        tracker.onPhase(REST, 10_500)
+        tracker.onPhase(RETURN, 13_200)
+        tracker.onPhase(REST, 14_400)
+
+        val result = tracker.finish(16_000)
+        assertEquals(listOf(BottomPause(5_400, 10_000)), result.bottomPauses)
+        assertEquals(listOf(5_400L, 14_400L), result.repetitions.map { it.endOffsetMs })
+    }
+
+    @Test
+    fun countsAPullInterruptedByATwitchDownOnce() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tracker.onPhase(RETURN, 1_500)
+        tracker.onPhase(OUTBOUND, 1_700)
+        tracker.onPhase(REST, 2_200)
+        tracker.onPhase(RETURN, 2_600)
+        tracker.onPhase(REST, 3_600)
+
+        val result = tracker.finish(5_000)
+        assertEquals(1, result.repetitions.size)
+        assertEquals(1_000L, result.repetitions.single().startOffsetMs)
+        assertEquals(3_600L, result.repetitions.single().endOffsetMs)
+        assertTrue(result.bottomPauses.isEmpty())
+    }
+
+    @Test
+    fun keepsTheLoweringOfARepetitionWhenAShortMovementFollowsItOnTheFloor() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tracker.onPhase(RETURN, 2_000)
+        tracker.onPhase(REST, 3_000)
+        tracker.onPhase(RETURN, 3_200)
+        tracker.onPhase(REST, 3_400)
+        tracker.onPhase(OUTBOUND, 5_000)
+        tracker.onPhase(RETURN, 6_000)
+        tracker.onPhase(REST, 7_000)
+
+        val result = tracker.finish(8_000)
+        assertEquals(listOf(1_000L, 5_000L), result.repetitions.map { it.startOffsetMs })
+        assertEquals(listOf(3_400L, 7_000L), result.repetitions.map { it.endOffsetMs })
+        assertEquals(listOf(BottomPause(3_400, 5_000)), result.bottomPauses)
+    }
+
+    @Test
+    fun startsNoPauseBeforeTheFirstPullAfterATwitchOnTheFloor() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(RETURN, 300)
+        tracker.onPhase(REST, 500)
+        tracker.onPhase(OUTBOUND, 2_000)
+        tracker.onPhase(RETURN, 3_000)
+        tracker.onPhase(REST, 4_000)
+
+        val result = tracker.finish(5_000)
+        assertEquals(1, result.repetitions.size)
+        assertTrue(result.bottomPauses.isEmpty())
+    }
+
+    @Test
+    fun endsTheSetWithoutAMovementOfTheBarbellLyingOnTheFloor() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        val phases = listOf(OUTBOUND to 1_000L, REST to 1_800L, RETURN to 2_200L, REST to 3_200L, OUTBOUND to 5_000L, REST to 5_200L)
+        replay(tracker, phases, 7_000) { timeMs ->
+            when (timeMs) {
+                in 1_000..1_800 -> 3.0
+                in 2_200..3_200 -> -2.0
+                in 5_000..5_200 -> 0.2
+                else -> 0.0
+            }
+        }
+        assertEquals(3_200L, tracker.snapshot().currentBottomPauseStartOffsetMs)
+
+        val result = tracker.finish(7_000)
+        assertEquals(1, result.repetitions.size)
+        assertTrue(result.bottomPauses.isEmpty())
+    }
+
+    @Test
+    fun keepsThePauseOnTheFloorThroughAMovementMistakenForAPull() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        val phases = listOf(
+            OUTBOUND to 1_000L, REST to 1_800L, RETURN to 2_200L, REST to 3_200L,
+            OUTBOUND to 5_000L, RETURN to 5_200L, REST to 5_500L,
+            OUTBOUND to 7_000L, REST to 7_800L, RETURN to 8_200L, REST to 9_200L,
+        )
+        replay(tracker, phases, 10_000) { timeMs ->
+            when (timeMs) {
+                in 1_000..1_800, in 7_000..7_800 -> 3.0
+                in 2_200..3_200, in 8_200..9_200 -> -2.0
+                in 5_000..5_200 -> 0.2
+                in 5_200..5_500 -> -0.2
+                else -> 0.0
+            }
+        }
+
+        val result = tracker.finish(10_000)
+        assertEquals(listOf(1_000L, 7_000L), result.repetitions.map { it.startOffsetMs })
+        assertEquals(listOf(BottomPause(3_200, 7_000)), result.bottomPauses)
+    }
+
+    @Test
+    fun countsAShortPullThatAcceleratesTheBarbell() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        val phases = listOf(OUTBOUND to 1_000L, REST to 1_300L, RETURN to 2_000L, REST to 2_600L)
+        replay(tracker, phases, 4_000) { timeMs ->
+            when (timeMs) {
+                in 1_000..1_300 -> 2.0
+                in 2_000..2_600 -> -1.5
+                else -> 0.0
+            }
+        }
+
+        assertEquals(1, tracker.finish(4_000).repetitions.size)
+    }
+
+    @Test
+    fun countsAShortPullWhenTheLeadingModuleSentNoDataDuringIt() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tracker.onPhase(REST, 1_200)
+        tracker.onPhase(RETURN, 2_000)
+        tracker.onPhase(REST, 3_000)
+
+        assertEquals(1, tracker.finish(4_000).repetitions.size)
+    }
+
+    @Test
     fun ignoresPhasesFromBeforeCalibrationButAcceptsSlightlyEarlyOnes() {
         val stale = DeadLiftSetTracker(startedAtMs = 10_000)
         stale.onPhase(OUTBOUND, 10_000 - DeadLiftSetTracker.STALE_PHASE_MS - 1)
@@ -614,6 +753,21 @@ class DeadLiftSetTrackerTest {
         tracker.onPhase(REST, 1_600)
         feedUntil(3_000)
         return tracker.finish(3_000)
+    }
+
+    /** [phases] reported [LAG_MS] late, with samples of one module whose vertical acceleration is [acceleration]. */
+    private fun replay(tracker: DeadLiftSetTracker, phases: List<Pair<MovementPhase, Long>>, endMs: Long, acceleration: (Long) -> Double) {
+        val pending = phases.toMutableList()
+        var timeMs = tracker.startedAtMs
+        while (timeMs <= endMs) {
+            while (pending.isNotEmpty() && pending.first().second + LAG_MS <= timeMs) {
+                val (phase, atMs) = pending.removeAt(0)
+                tracker.onPhase(phase, atMs)
+            }
+            tracker.onMotion(MotionSample(timeMs, 0.0, 0.0, acceleration(timeMs), 0.0))
+            timeMs += SAMPLE_PERIOD_MS
+        }
+        pending.forEach { (phase, atMs) -> tracker.onPhase(phase, atMs) }
     }
 
     /** Repetitions whose stops are shorter than the phase delay and than the still window of a rest calibration. */
