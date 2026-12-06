@@ -218,7 +218,7 @@ private fun EditorForm(
             AnimatedVisibility(visible = state.symmetryTracking) {
                 Text(
                     "Wystarczy jeden moduł założony jak w instrukcji montażu. Na podglądzie na żywo pod speedometrem pojawi się " +
-                        "poziomica z przechyłem sztangi i wynikiem ostatniego powtórzenia – to wynik testowy.",
+                        "poziomica z przechyłem sztangi i wynikiem ostatniego powtórzenia.",
                     color = Slate500,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,

@@ -60,7 +60,6 @@ import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.summary.SetSummaryContent
-import com.example.zpi_android.ui.exercise.summary.TestBadge
 import com.example.zpi_android.ui.exercise.summary.tiltRatingColor
 import com.example.zpi_android.ui.exercise.tiltRatingLabel
 import com.example.zpi_android.ui.exercise.tiltText
@@ -376,10 +375,7 @@ private fun SymmetryPanel(state: TrainingUiState) {
     val last = state.live.repetitions.lastSymmetry()
     val symmetry = last?.symmetry
     AppPanel(contentSpacing = 8.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Symetria – przechył sztangi", color = Slate200, fontWeight = FontWeight.Bold)
-            TestBadge("WYNIK TESTOWY")
-        }
+        Text("Symetria – przechył sztangi", color = Slate200, fontWeight = FontWeight.Bold)
         SpiritLevel(offset = levelOffset(tilt), active = tilt != null, marks = LEVEL_MARKS)
         Text(
             if (last != null && symmetry != null) {
