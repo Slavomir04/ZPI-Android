@@ -9,6 +9,7 @@ import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase.OUTBOUND
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase.REST
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase.RETURN
+import com.example.zpi_android.domain.module.modules.phase.RestPosition
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -383,6 +384,58 @@ class DeadLiftSetTrackerTest {
         val result = tracker.finish(10_000)
         assertEquals(listOf(1_000L, 7_000L), result.repetitions.map { it.startOffsetMs })
         assertEquals(listOf(BottomPause(3_200, 7_000)), result.bottomPauses)
+    }
+
+    @Test
+    fun undoesALongPullThatDoesNotLiftTheBarbell() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        val phases = listOf(
+            OUTBOUND to 1_000L, REST to 1_800L, RETURN to 2_200L, REST to 3_200L,
+            OUTBOUND to 3_300L, REST to 4_300L,
+            OUTBOUND to 7_000L, REST to 7_800L, RETURN to 8_200L, REST to 9_200L,
+        )
+        replay(tracker, phases, 10_000) { timeMs ->
+            when (timeMs) {
+                in 1_000..1_800, in 7_000..7_800 -> 3.0
+                in 2_200..3_200, in 8_200..9_200 -> -2.0
+                in 3_200..3_600 -> 1.5
+                else -> 0.0
+            }
+        }
+
+        val result = tracker.finish(10_000)
+        assertEquals(listOf(1_000L, 7_000L), result.repetitions.map { it.startOffsetMs })
+        assertEquals(listOf(BottomPause(3_200, 7_000)), result.bottomPauses)
+    }
+
+    @Test
+    fun tellsWhereTheBarbellStandsStill() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        var timeMs = 0L
+        fun motion(untilMs: Long, velocity: Double, moving: Boolean) {
+            while (timeMs < untilMs) {
+                timeMs += SAMPLE_PERIOD_MS
+                val acceleration = if (moving) timeMs % 160 / 40.0 else 0.0
+                tracker.onMotion(MotionSample(timeMs, velocity, 0.0, acceleration, 0.0))
+            }
+        }
+
+        motion(700, 0.0, moving = false)
+        assertEquals(RestPosition.START, tracker.restingAt())
+        tracker.onPhase(OUTBOUND, 700)
+        motion(1_500, PULL_VELOCITY, moving = true)
+        assertNull(tracker.restingAt())
+        tracker.onPhase(REST, 1_500)
+        motion(2_200, 0.0, moving = false)
+        assertEquals(RestPosition.END, tracker.restingAt())
+        tracker.onPhase(RETURN, 2_200)
+        motion(3_000, -LOWER_VELOCITY, moving = true)
+        assertNull(tracker.restingAt())
+        tracker.onPhase(REST, 3_000)
+        motion(3_700, 0.0, moving = false)
+        assertEquals(RestPosition.START, tracker.restingAt())
+        tracker.beginUnmeasured(3_700)
+        assertNull(tracker.restingAt())
     }
 
     @Test
@@ -830,12 +883,15 @@ class DeadLiftSetTrackerTest {
     private fun replay(tracker: DeadLiftSetTracker, phases: List<Pair<MovementPhase, Long>>, endMs: Long, acceleration: (Long) -> Double) {
         val pending = phases.toMutableList()
         var timeMs = tracker.startedAtMs
+        var velocity = 0.0
         while (timeMs <= endMs) {
             while (pending.isNotEmpty() && pending.first().second + LAG_MS <= timeMs) {
                 val (phase, atMs) = pending.removeAt(0)
                 tracker.onPhase(phase, atMs)
             }
-            tracker.onMotion(MotionSample(timeMs, 0.0, 0.0, acceleration(timeMs), 0.0))
+            val accelerationY = acceleration(timeMs)
+            velocity = if (accelerationY == 0.0) 0.0 else velocity + accelerationY * SAMPLE_PERIOD_MS / 1_000.0
+            tracker.onMotion(MotionSample(timeMs, velocity, 0.0, accelerationY, 0.0))
             timeMs += SAMPLE_PERIOD_MS
         }
         pending.forEach { (phase, atMs) -> tracker.onPhase(phase, atMs) }
