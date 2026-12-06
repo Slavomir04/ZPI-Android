@@ -4,7 +4,6 @@ import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -13,46 +12,35 @@ class TrainingUiStateTest {
     private val ready = TrainingUiState(stage = TrainingStage.READY, plan = symmetryPlan)
 
     @Test
-    fun usesTwoModulesForSymmetryWithSidesByAddress() {
-        val state = ready.copy(connectedDeviceIds = listOf(RIGHT, LEFT)).withSidesForNextSet()
+    fun measuresSymmetryWithOneModule() {
+        val state = ready.copy(connectedDeviceIds = listOf(LEFT))
 
-        assertEquals(2, state.modulesForNextSet.size)
-        assertEquals(LEFT, state.sidesForNextSet!!.leftDeviceId)
-        assertTrue(!state.isSymmetryUnavailable)
+        assertEquals(listOf(LEFT), state.modulesForNextSet)
+        assertTrue(state.canStartSet)
     }
 
     @Test
-    fun keepsSwappedSidesWhileOneModuleIsAway() {
-        val swapped = ready.copy(connectedDeviceIds = listOf(LEFT, RIGHT)).withSidesForNextSet().let { it.copy(sides = it.sides!!.swapped()) }
+    fun usesBothConnectedModulesSoTheSecondCanTakeOver() {
+        val state = ready.copy(connectedDeviceIds = listOf(RIGHT, LEFT))
 
-        val oneModule = swapped.copy(connectedDeviceIds = listOf(LEFT)).withSidesForNextSet()
-        assertTrue(oneModule.isSymmetryUnavailable)
-        assertNull(oneModule.sidesForNextSet)
-
-        val back = oneModule.copy(connectedDeviceIds = listOf(LEFT, RIGHT)).withSidesForNextSet()
-        assertEquals(RIGHT, back.sidesForNextSet!!.leftDeviceId)
+        assertEquals(listOf(RIGHT, LEFT), state.modulesForNextSet)
+        assertTrue(state.canStartSet)
     }
 
     @Test
-    fun keepsTheSidesOfTheSetInProgress() {
-        val inSet = ready.copy(connectedDeviceIds = listOf(LEFT, RIGHT)).withSidesForNextSet()
-            .copy(stage = TrainingStage.IN_SET, sessionDeviceIds = listOf(LEFT, RIGHT))
-
-        val afterDisconnect = inSet.copy(connectedDeviceIds = listOf(LEFT)).withSidesForNextSet()
-        assertEquals(inSet.sides, afterDisconnect.setSides)
-        assertEquals(listOf(RIGHT), afterDisconnect.disconnectedSessionDeviceIds)
-    }
-
-    @Test
-    fun measuresWithoutSymmetryWhenTheTemplateDoesNotNeedIt() {
+    fun keepsTheModulesOfTheSessionFirstAlsoWithoutSymmetry() {
         val state = TrainingUiState(stage = TrainingStage.READY, plan = TrainingPlan(sets = listOf(SetStep())))
             .copy(connectedDeviceIds = listOf(LEFT, RIGHT), sessionDeviceIds = listOf(RIGHT))
-            .withSidesForNextSet()
 
-        assertEquals(listOf(RIGHT), state.modulesForNextSet)
-        assertNull(state.sidesForNextSet)
-        assertNull(state.setSides)
-        assertTrue(!state.isSymmetryUnavailable)
+        assertEquals(listOf(RIGHT, LEFT), state.modulesForNextSet)
+    }
+
+    @Test
+    fun listsModulesOfTheSetThatDisconnected() {
+        val inSet = ready.copy(stage = TrainingStage.IN_SET, connectedDeviceIds = listOf(LEFT), sessionDeviceIds = listOf(LEFT, RIGHT))
+
+        assertEquals(listOf(RIGHT), inSet.disconnectedSessionDeviceIds)
+        assertTrue(inSet.isModuleDisconnected)
     }
 
     private companion object {

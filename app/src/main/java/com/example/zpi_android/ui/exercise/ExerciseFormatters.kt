@@ -1,7 +1,11 @@
 package com.example.zpi_android.ui.exercise
 
+import com.example.zpi_android.domain.exercise.BodySide
+import com.example.zpi_android.domain.exercise.RepSymmetryRecord
 import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
+import com.example.zpi_android.domain.exercise.session.RepetitionSymmetry
+import com.example.zpi_android.domain.exercise.session.TiltRating
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -38,7 +42,7 @@ fun TrackingSettingsStep.labels(): List<String> = buildList {
     if (movementDynamics) add("Dynamika")
     if (repCounting) add("Powtórzenia")
     if (pauseTracking) add("Pauza ≥ ${formatSeconds(pauseThresholdMillis)} s" + if (pauseSoundAlert) " · dźwięk" else "")
-    if (symmetryTracking) add("Symetria · 2 moduły")
+    if (symmetryTracking) add("Symetria")
 }
 
 // Liczone w dniach kalendarzowych strefy telefonu, nie w pełnych dobach.
@@ -69,6 +73,33 @@ fun formatVelocity(metersPerSecond: Double): String = "%.2f".format(metersPerSec
 fun formatVolume(kg: Double): String = "${formatWeight(kg)} kg"
 
 fun formatPercent(value: Double): String = "%.0f %%".format(value)
+
+fun formatTiltDegrees(degrees: Double): String = "%.1f°".format(degrees)
+
+fun formatCentimeters(cm: Double): String = if (cm < 10) "%.1f cm".format(cm) else "%.0f cm".format(cm)
+
+/** E.g. "lewy koniec wyżej o 4,5 cm (2,0°)". */
+fun tiltText(tilt: RepetitionSymmetry): String {
+    val end = when (tilt.higherSide) {
+        BodySide.LEFT -> "lewy koniec"
+        BodySide.RIGHT -> "prawy koniec"
+        null -> return "oba końce równo"
+    }
+    return "$end wyżej o ${formatCentimeters(tilt.heightDifferenceCm)} (${formatTiltDegrees(tilt.tiltDegrees)})"
+}
+
+/** "do 2,5° równo, do 5° lekko krzywo" */
+fun tiltThresholdsText(): String =
+    "do ${formatWeight(RepetitionSymmetry.LEVEL_MAX_DEGREES)}° równo, do ${formatWeight(RepetitionSymmetry.SLIGHT_MAX_DEGREES)}° lekko krzywo"
+
+fun tiltRatingLabel(rating: TiltRating): String = when (rating) {
+    TiltRating.LEVEL -> "równo"
+    TiltRating.SLIGHT -> "lekko krzywo"
+    TiltRating.UNEVEN -> "krzywo"
+}
+
+/** Tilt of the repetition; null in results of the older velocity comparison. */
+fun RepSymmetryRecord.tilt(): RepetitionSymmetry? = tiltDegrees?.let { RepetitionSymmetry(it, dominantSide) }
 
 fun formatDateTime(epochMs: Long, zone: ZoneId = ZoneId.systemDefault()): String =
     java.time.Instant.ofEpochMilli(epochMs).atZone(zone).format(DATE_TIME_FORMAT)

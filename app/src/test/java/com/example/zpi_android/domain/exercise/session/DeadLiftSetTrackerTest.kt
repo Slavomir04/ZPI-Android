@@ -478,14 +478,11 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
-    fun comparesBothEndsOfTheBarbellWithTwoModules() {
+    fun measuresEveryPullWithTheLeadingModuleOfTwo() {
         val result = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8)).run()
 
         assertEquals(3, result.repetitions.size)
         for (repetition in result.repetitions) {
-            val symmetry = repetition.symmetry!!
-            assertEquals(80.0, symmetry.percent.toDouble(), 1.0)
-            assertEquals(BodySide.LEFT, symmetry.dominantSide)
             assertEquals(2 / PI * PULL_VELOCITY, repetition.meanConcentricVelocityMetersPerSecond!!, 0.02)
             assertEquals(2 / PI * LOWER_VELOCITY, repetition.meanEccentricVelocityMetersPerSecond!!, 0.02)
         }
@@ -494,23 +491,52 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
-    fun swappedSidesSwapTheDominantSide() {
-        val result = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8, swapped = true)).run()
+    fun measuresTheTiltOfEveryPullAgainstTheBarbellOnTheFloor() {
+        val result = Lift(threeRepetitions(), tilt = tiltOf(floorDegrees = 8.0, pulls = listOf(3.0, -1.5, 0.0))).run()
 
-        for (repetition in result.repetitions) {
-            assertEquals(80.0, repetition.symmetry!!.percent.toDouble(), 1.0)
-            assertEquals(BodySide.RIGHT, repetition.symmetry.dominantSide)
+        val symmetries = result.repetitions.map { it.symmetry!! }
+        listOf(3.0, 1.5, 0.0).zip(symmetries).forEach { (expected, symmetry) -> assertEquals(expected, symmetry.tiltDegrees, 0.02) }
+        assertEquals(listOf(BodySide.RIGHT, BodySide.LEFT, null), symmetries.map { it.higherSide })
+    }
+
+    @Test
+    fun takesTheTiltFromTheLeadingModule() {
+        val lift = Lift(
+            threeRepetitions(),
+            right = RightModule(velocityScale = 0.8),
+            leader = RIGHT,
+            tilt = tiltOf(floorDegrees = 8.0, pulls = listOf(3.0, 3.0, 3.0)),
+            rightTilt = tiltOf(floorDegrees = -2.0, pulls = listOf(-4.0, -4.0, -4.0)),
+        )
+
+        for (repetition in lift.run().repetitions) {
+            assertEquals(4.0, repetition.symmetry!!.tiltDegrees, 0.02)
+            assertEquals(BodySide.LEFT, repetition.symmetry.higherSide)
         }
     }
 
     @Test
-    fun comparesBothEndsOnlyWhenNeitherModuleApproximatedThePull() {
-        val result = Lift(threeRepetitions(), driftBurst = 1_000L..1_800L, right = RightModule(velocityScale = 0.8)).run()
+    fun measuresNoTiltOfAPullDuringABreakInModuleData() {
+        val result = Lift(threeRepetitions(), missingBetween = 4_200L..4_900L, tilt = tiltOf(floorDegrees = 0.0, pulls = listOf(2.0, 2.0, 2.0))).run()
 
-        assertTrue(result.repetitions[0].concentricApproximate)
-        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
-        assertNull(result.repetitions[0].symmetry)
-        assertEquals(80.0, result.repetitions[1].symmetry!!.percent.toDouble(), 1.0)
+        assertEquals(2.0, result.repetitions[0].symmetry!!.tiltDegrees, 0.02)
+        assertNull(result.repetitions[1].symmetry)
+        assertEquals(2.0, result.repetitions[2].symmetry!!.tiltDegrees, 0.02)
+    }
+
+    @Test
+    fun showsTheLiveTiltAgainstTheBarbellOnTheFloor() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        assertNull(tracker.liveTilt())
+        for (timeMs in 0L..400L step 10) tracker.onTilt(timeMs, 8.0)
+        assertEquals(0.0, tracker.liveTilt()!!, 1e-9)
+        tracker.onTilt(410, 11.0)
+        assertEquals(3.0, tracker.liveTilt()!!, 1e-9)
+
+        for (timeMs in 420L..2_000L step 10) tracker.onTilt(timeMs, 6.0)
+        tracker.onPhase(OUTBOUND, 2_000)
+        tracker.onTilt(2_010, 5.0)
+        assertEquals(-1.0, tracker.liveTilt()!!, 1e-9)
     }
 
     @Test
@@ -519,9 +545,6 @@ class DeadLiftSetTrackerTest {
         val result = lift.run()
 
         assertEquals(3, result.repetitions.size)
-        assertEquals(80.0, result.repetitions[0].symmetry!!.percent.toDouble(), 1.0)
-        assertNull(result.repetitions[1].symmetry)
-        assertNull(result.repetitions[2].symmetry)
         assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[2].meanConcentricVelocityMetersPerSecond!!, 0.02)
         assertTrue(result.hadDataGap)
         assertTrue(result.accelerationLeft != null)
@@ -553,7 +576,6 @@ class DeadLiftSetTrackerTest {
             assertEquals(0.8 * lift.trueVelocity(lift.startedAtMs + offsetMs), value, 0.02)
         }
         assertTrue(result.velocity.missingRangesMs.isEmpty())
-        assertEquals(80.0, result.repetitions.first().symmetry!!.percent.toDouble(), 1.0)
     }
 
     @Test
@@ -581,22 +603,49 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
-    fun storesSymmetryAndChartsOfBothSides() {
-        val result = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8, stopsAt = 4_200)).run()
+    fun keepsTheFloorTiltWhenTheBarbellStopsWithOneEndHeldUp() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        fun tiltFor(times: LongProgression, degrees: Double) = times.forEach { tracker.onTilt(it, degrees) }
+        tiltFor(0L..1_000L step 10, 2.0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tiltFor(1_010L..2_600L step 10, 2.0)
+        tracker.onPhase(RETURN, 1_600)
+        tracker.onPhase(REST, 2_600)
+        tiltFor(2_610L..4_000L step 10, 22.0)
+        assertEquals(20.0, tracker.liveTilt()!!, 1e-9)
+        tracker.onPhase(OUTBOUND, 4_000)
+        tiltFor(4_010L..5_000L step 10, 2.5)
+        tracker.onPhase(RETURN, 4_600)
+        tracker.onPhase(REST, 5_000)
+
+        val second = tracker.finish(6_000).repetitions[1].symmetry!!
+        assertEquals(20.0, second.tiltDegrees, 1e-9)
+        assertEquals(BodySide.RIGHT, second.higherSide)
+    }
+
+    @Test
+    fun storesTheTiltOfEveryPullAsTheSymmetryOfTheSet() {
+        val result = Lift(threeRepetitions(), tilt = tiltOf(floorDegrees = 8.0, pulls = listOf(3.04, -1.5, 0.0))).run()
 
         val record = result.toSetRecord(1, null, TrackingSettingsStep(symmetryTracking = true))
         val symmetry = record.symmetry!!
         assertTrue(symmetry.isTestResult)
         assertEquals(RepetitionSymmetry.ALGORITHM_VERSION, symmetry.algorithmVersion)
-        assertEquals(listOf(1), symmetry.reps.map { it.repNumber })
-        assertEquals(BodySide.LEFT, symmetry.reps.single().dominantSide)
+        assertEquals(listOf(1, 2, 3), symmetry.reps.map { it.repNumber })
+        assertEquals(listOf(3.0, 1.5, 0.0), symmetry.reps.map { it.tiltDegrees })
+        assertEquals(listOf(88, 94, 100), symmetry.reps.map { it.symmetryPercent })
+        assertEquals(listOf(BodySide.RIGHT, BodySide.LEFT, null), symmetry.reps.map { it.dominantSide })
         assertNull(result.toSetRecord(1, null, TrackingSettingsStep(symmetryTracking = false)).symmetry)
+    }
 
+    @Test
+    fun storesTheAccelerationOfBothSidesWithSidesAssigned() {
         val both = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8)).run().toSetCharts(1).acceleration!!
         assertTrue(both.isDrawable)
         assertTrue(both.valuesOf(ChartKeys.LEFT) != null && both.valuesOf(ChartKeys.RIGHT) != null)
         assertNull(both.valuesOf(ChartKeys.COMBINED))
-        val leftOnly = result.toSetCharts(1).acceleration!!
+
+        val leftOnly = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8, stopsAt = 4_200)).run().toSetCharts(1).acceleration!!
         assertTrue(leftOnly.valuesOf(ChartKeys.LEFT) != null)
         assertNull(leftOnly.valuesOf(ChartKeys.RIGHT))
     }
@@ -612,7 +661,15 @@ class DeadLiftSetTrackerTest {
     private data class Segment(val phase: MovementPhase, val durationMs: Long, var startMs: Long = 0)
 
     /** Second module, on the right end of the barbell, whose end rises [velocityScale] times as fast. */
-    private data class RightModule(val velocityScale: Double, val stopsAt: Long? = null, val swapped: Boolean = false)
+    private data class RightModule(val velocityScale: Double, val stopsAt: Long? = null)
+
+    /**
+     * Tilt measured by a module: [floorDegrees] while the barbell rests, changing in the middle of the n-th pull by
+     * pulls[n] and of every lowering by [LOWERING_TILT].
+     */
+    private data class TiltProfile(val floorDegrees: Double, val pulls: List<Double>)
+
+    private fun tiltOf(floorDegrees: Double, pulls: List<Double>) = TiltProfile(floorDegrees, pulls)
 
     /** Synthetic deadlift: velocity is a half sine in every movement, phases are reported 700 ms late. */
     private class Lift(
@@ -626,6 +683,8 @@ class DeadLiftSetTrackerTest {
         private val leader: String = LEFT,
         /** Offset from the set start at which the right module takes over the lead. */
         private val leaderChangeAt: Long? = null,
+        private val tilt: TiltProfile? = null,
+        private val rightTilt: TiltProfile? = null,
         val startedAtMs: Long = 1_000_000,
     ) {
         val calibrationTimes = mutableListOf<Long>()
@@ -671,8 +730,7 @@ class DeadLiftSetTrackerTest {
             val tracker = if (right == null) {
                 DeadLiftSetTracker(startedAtMs)
             } else {
-                val sides = SideAssignment(LEFT, RIGHT, SideAssignment.Method.MANUAL)
-                DeadLiftSetTracker(startedAtMs, listOf(LEFT, RIGHT), if (right.swapped) sides.swapped() else sides, leader)
+                DeadLiftSetTracker(startedAtMs, listOf(LEFT, RIGHT), SideAssignment(LEFT, RIGHT, SideAssignment.Method.MANUAL), leader)
             }
             val leftId = if (right == null) DeadLiftSetTracker.SINGLE_DEVICE else LEFT
             val pending = segments.drop(1).toMutableList()
@@ -687,6 +745,7 @@ class DeadLiftSetTrackerTest {
                 if (offsetMs == leaderChangeAt) tracker.changeLeader(RIGHT, timeMs)
                 if (right != null && (right.stopsAt == null || offsetMs < right.stopsAt)) {
                     tracker.onMotion(sample(timeMs, right.velocityScale), RIGHT)
+                    rightTilt?.let { tracker.onTilt(timeMs, tiltAt(it, timeMs), RIGHT) }
                     if (tracker.takeRestCalibration(RIGHT)) rightCalibrationTimes += timeMs
                 }
                 if (offsetMs in missingBetween) {
@@ -694,6 +753,7 @@ class DeadLiftSetTrackerTest {
                     continue
                 }
                 tracker.onMotion(sample(timeMs, 1.0), leftId)
+                tilt?.let { tracker.onTilt(timeMs, tiltAt(it, timeMs), leftId) }
                 if (tracker.isStillAtRest) stillTimes += timeMs
                 if (tracker.takeRestCalibration(leftId)) {
                     calibrationTimes += timeMs
@@ -714,6 +774,17 @@ class DeadLiftSetTrackerTest {
                 accelerationY = scale * trueAcceleration(timeMs),
                 accelerationZ = 0.0,
             )
+        }
+
+        private fun tiltAt(profile: TiltProfile, timeMs: Long): Double {
+            val segment = segmentAt(timeMs)
+            val progress = (timeMs - segment.startMs).toDouble() / segment.durationMs
+            val change = when (segment.phase) {
+                OUTBOUND -> profile.pulls[segments.filter { it.phase == OUTBOUND }.indexOf(segment)]
+                RETURN -> LOWERING_TILT
+                else -> 0.0
+            }
+            return profile.floorDegrees + change * sin(PI * progress)
         }
 
         private fun burstDrift(offsetMs: Long): Double {
@@ -788,6 +859,7 @@ class DeadLiftSetTrackerTest {
         const val LAG_MS = 700L
         const val SAMPLE_PERIOD_MS = 16L
         const val DRIFT_BURST_PER_SECOND = 2.0
+        const val LOWERING_TILT = 6.0
         const val LEFT = "AA:00:00:00:00:01"
         const val RIGHT = "AA:00:00:00:00:02"
     }

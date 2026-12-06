@@ -1,13 +1,11 @@
 package com.example.zpi_android.ui.exercise.training
 
-import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TemplateSnapshot
-import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.session.Repetition
 import com.example.zpi_android.domain.exercise.session.RepetitionSymmetry
@@ -65,23 +63,12 @@ fun directionOf(velocityMetersPerSecond: Double): MovementDirection = when {
 fun SetRecord.withCorrection(reps: Int?, weightKg: Double?): SetRecord =
     copy(correctedReps = reps, correctedWeightKg = weightKg)
 
+/** One module leads a set and a second connected one is its spare. */
+const val MODULES_PER_SET = 2
+
 /** Modules for the next set: those of the open session that are still connected first, then other connected ones. */
 fun chooseModules(connected: List<String>, inSession: List<String>, required: Int): List<String> =
     (inSession.filter { it in connected } + connected.filterNot { it in inSession }).take(required)
-
-/**
- * Sides of two modules. The chosen sides stay while both modules are used; otherwise the module with the lower
- * address is on the left. Modules cannot identify themselves yet, so the user swaps the sides when they are wrong.
- */
-fun sidesFor(modules: List<String>, chosen: SideAssignment?): SideAssignment? {
-    if (modules.size != TrackingSettingsStep.SYMMETRY_DEVICE_COUNT) return null
-    if (chosen != null && chosen.names(modules)) return chosen
-    val (left, right) = modules.sorted()
-    return SideAssignment(left, right, SideAssignment.Method.MANUAL)
-}
-
-/** True when the sides are assigned to exactly these modules. */
-fun SideAssignment.names(deviceIds: List<String>): Boolean = setOf(leftDeviceId, rightDeviceId) == deviceIds.toSet()
 
 /** End of the module address, e.g. "…3F:A1". */
 fun shortDeviceId(deviceId: String): String {
@@ -92,30 +79,17 @@ fun shortDeviceId(deviceId: String): String {
 /** Symmetry of the last repetition that has one. */
 fun List<Repetition>.lastSymmetry(): Repetition? = lastOrNull { it.symmetry != null }
 
-/** At this symmetry and below the bubble of the spirit level reaches its end. */
-const val LEVEL_FULL_SCALE_PERCENT = 70
+/** At this tilt and more the bubble of the spirit level reaches the end. */
+const val LEVEL_FULL_SCALE_DEGREES = 10.0
 
-/** Bubble position from -1 (left end) to 1 (right end): it moves to the side whose end of the barbell rose faster. */
-fun levelOffset(symmetry: RepetitionSymmetry?): Float {
-    if (symmetry == null) return 0f
-    val direction = when (symmetry.dominantSide) {
-        BodySide.LEFT -> -1f
-        BodySide.RIGHT -> 1f
-        null -> return 0f
-    }
-    return direction * ((100f - symmetry.percent) / (100 - LEVEL_FULL_SCALE_PERCENT)).coerceIn(0f, 1f)
-}
+/** Bubble position from -1 (left end) to 1 (right end): as in a spirit level it moves towards the higher end. */
+fun levelOffset(rightEndUpDegrees: Double?): Float =
+    ((rightEndUpDegrees ?: 0.0) / LEVEL_FULL_SCALE_DEGREES).coerceIn(-1.0, 1.0).toFloat()
 
-fun symmetryText(symmetry: RepetitionSymmetry): String = "${symmetry.percent} % · " + when (symmetry.dominantSide) {
-    BodySide.LEFT -> "przewaga lewej"
-    BodySide.RIGHT -> "przewaga prawej"
-    null -> "pełna symetria"
-}
-
-fun sideLabel(side: BodySide): String = when (side) {
-    BodySide.LEFT -> "lewej strony"
-    BodySide.RIGHT -> "prawej strony"
-}
+/** Marks of the spirit level at the tilts that end the ratings of [RepetitionSymmetry]. */
+val LEVEL_MARKS: List<Float> = listOf(RepetitionSymmetry.LEVEL_MAX_DEGREES, RepetitionSymmetry.SLIGHT_MAX_DEGREES)
+    .flatMap { listOf(-it, it) }
+    .map { levelOffset(it) }
 
 /** Mean of the repetitions' mean upward velocities, when at least one was measured. */
 fun List<Repetition>.meanConcentricVelocity(): Double? =
