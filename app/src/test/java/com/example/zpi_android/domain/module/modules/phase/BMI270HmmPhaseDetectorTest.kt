@@ -68,6 +68,62 @@ class BMI270HmmPhaseDetectorTest {
     }
 
     @Test
+    fun aToldRestAtTheStartKeepsTheNextMovementAnOutboundOne() {
+        val restAtTheTop = doubleArrayOf(0.05, 0.02, 0.9, 0.03)
+        val pull = doubleArrayOf(0.02, 0.95, 0.02, 0.01)
+        assertEquals(listOf(MovementPhase.REST), phasesAfterAStillStop(null, restAtTheTop, pull))
+        assertEquals(
+            listOf(MovementPhase.REST, MovementPhase.OUTBOUND, MovementPhase.REST),
+            phasesAfterAStillStop(RestPosition.START, restAtTheTop, pull),
+        )
+    }
+
+    @Test
+    fun aToldRestAtTheEndKeepsTheNextMovementAReturn() {
+        val restOnTheFloor = doubleArrayOf(0.9, 0.03, 0.05, 0.02)
+        val lowering = doubleArrayOf(0.02, 0.01, 0.02, 0.95)
+        assertEquals(
+            listOf(MovementPhase.REST, MovementPhase.RETURN, MovementPhase.REST),
+            phasesAfterAStillStop(RestPosition.END, restOnTheFloor, lowering),
+        )
+    }
+
+    /**
+     * Phases of a recording in which the classifier sees [stillStop] for a long time and then [movement], while the
+     * detector is told [told] until the movement starts.
+     */
+    private fun phasesAfterAStillStop(told: RestPosition?, stillStop: DoubleArray, movement: DoubleArray): List<MovementPhase> {
+        var step = 0
+        val detector = BMI270HmmPhaseDetector(
+            classifierFactory = {
+                object : PhaseClassifier {
+                    override val config = reference.config
+                    override fun predict(features: DoubleArray): DoubleArray =
+                        (if (step++ in 40 until 46) movement else stillStop).copyOf()
+                    override fun close() = Unit
+                }
+            },
+            calibrationOffsets = DoubleArray(6),
+            elapsedRealtimeUs = { 0L },
+        )
+        val phases = mutableListOf<MovementPhase>()
+        try {
+            detector.onStart()
+            detector.setRestingAt(told)
+            for (index in 0 until 70) {
+                if (index == 40) detector.setRestingAt(null)
+                val timestampUs = index * 100_000L
+                val sample = samples.first().copy(controllerTimestampUs = timestampUs, receptionTimestampUs = timestampUs)
+                val phase = detector.update(listOf(sample)).phase
+                if (phases.lastOrNull() != phase) phases += phase
+            }
+        } finally {
+            detector.onClose()
+        }
+        return phases
+    }
+
+    @Test
     fun tenHzRecordingMatchesPythonHmmIncludingRealtimeAndPendingPhases() {
         val hash = MessageDigest.getInstance("SHA-256").digest(modelBytes)
             .joinToString("") { "%02x".format(it.toInt() and 0xff) }

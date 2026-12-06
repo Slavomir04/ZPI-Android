@@ -47,6 +47,18 @@ internal class MotionTrack(private val startedAtMs: Long) {
     private val missingMovements = mutableListOf<LongRange>()
     var isStill = false
         private set
+
+    /** True while the barbell has stood still for [DeadLiftSetTracker.STILL_WINDOW_MS], whatever the phase. */
+    var isSteady = false
+        private set
+
+    /**
+     * True until the barbell moves up at [DeadLiftSetTracker.LIFT_VELOCITY] and again after it moves down so. Where it
+     * is after a break in the data is unknown, so it counts as lifted until it moves down again.
+     */
+    var liesOnTheFloor = true
+        private set
+
     var zeroPoint: ZeroPoint? = null
         private set
 
@@ -59,6 +71,9 @@ internal class MotionTrack(private val startedAtMs: Long) {
     private var zeroPointSearchFromMs = startedAtMs
 
     val hadDataGap: Boolean get() = dataGaps.isNotEmpty() || unmeasuredSinceMs != null
+
+    /** False from a break in the data until the next rest calibration, while the live velocity is not trusted. */
+    val isMeasured: Boolean get() = unmeasuredSinceMs == null
     val lastSampleMs: Long? get() = samples.lastOrNull()?.timeMs
 
     fun add(sample: MotionSample, phaseStartMs: Long, atRest: Boolean) {
@@ -69,7 +84,11 @@ internal class MotionTrack(private val startedAtMs: Long) {
             dataGaps += previous.timeMs..sample.timeMs
         }
         samples += sample
-        isStill = atRest && stillSince(phaseStartMs)
+        if (unmeasuredSinceMs == null && sample.velocity >= DeadLiftSetTracker.LIFT_VELOCITY) liesOnTheFloor = false
+        if (unmeasuredSinceMs == null && sample.velocity <= -DeadLiftSetTracker.LIFT_VELOCITY) liesOnTheFloor = true
+        val steadySinceMs = steadySinceMs()
+        isSteady = steadySinceMs != null
+        isStill = atRest && steadySinceMs != null && steadySinceMs >= phaseStartMs
         if (atRest) stillWindowEndingAt(samples.lastIndex, zeroPointSearchFromMs)?.let(::takeZeroPoint)
     }
 
@@ -104,6 +123,7 @@ internal class MotionTrack(private val startedAtMs: Long) {
 
     fun beginUnmeasured(sinceMs: Long) {
         if (unmeasuredSinceMs == null) unmeasuredSinceMs = maxOf(sinceMs, startedAtMs)
+        liesOnTheFloor = false
         zeroPoint = null
         zeroPointFloorMs = (lastSampleMs ?: startedAtMs) + 1
         zeroPointSearchFromMs = maxOf(zeroPointSearchFromMs, zeroPointFloorMs)
@@ -149,12 +169,12 @@ internal class MotionTrack(private val startedAtMs: Long) {
             DoubleArray(setSamples.size) { setSamples[it].accelerationY }
     }
 
-    private fun stillSince(phaseStartMs: Long): Boolean {
+    /** Start of the window of [DeadLiftSetTracker.STILL_WINDOW_MS] ending at the last sample; null when the barbell moved in it. */
+    private fun steadySinceMs(): Long? {
         val nowMs = samples.last().timeMs
         val window = samples.takeLastWhile { it.timeMs >= nowMs - DeadLiftSetTracker.STILL_WINDOW_MS }
-        if (window.first().timeMs < phaseStartMs) return false
-        if (window.last().timeMs - window.first().timeMs < DeadLiftSetTracker.STILL_WINDOW_MS * MIN_WINDOW_COVERAGE) return false
-        return window.isSteady()
+        if (window.last().timeMs - window.first().timeMs < DeadLiftSetTracker.STILL_WINDOW_MS * MIN_WINDOW_COVERAGE) return null
+        return window.first().timeMs.takeIf { window.isSteady() }
     }
 
     /**

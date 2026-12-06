@@ -8,6 +8,7 @@ import com.example.zpi_android.domain.module.modules.motion.MotionState
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
+import com.example.zpi_android.domain.module.modules.phase.RestPosition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -34,6 +35,8 @@ import kotlin.time.Clock
  * does a module still sending data take over, from its next phase change.
  * Every module also measures the tilt of the barbell from its raw data, which gives the experimental symmetry of every
  * pull from the leading module alone.
+ * While a module shows the barbell standing still on the floor or held up, its phase detector is told so, see
+ * [DeadLiftSetTracker.restingAt].
  * Raw [sensorData] shows whether each module still sends data; after a break its modules start again.
  * A [recorder] receives everything the session analyses, for diagnostics.
  * Create one per training and call [close] when it ends.
@@ -61,6 +64,7 @@ class DeadLiftSession(
         var calibrationPending = false
         var calibratedAtMs: Long? = null
         var phaseCalibrated = false
+        var restingAt: RestPosition? = null
         val tilt = BarTiltEstimator()
         private val recentDataAtMs = ArrayDeque<Long>()
 
@@ -198,6 +202,7 @@ class DeadLiftSession(
             val result = tracker?.finish(clock())
             tracker = null
             result?.let { recorder?.onSetFinished(it) }
+            channels.forEach { tellRestingAt(it, null) }
             publish()
             result
         }
@@ -281,8 +286,15 @@ class DeadLiftSession(
                 channel.calibratedAtMs = receivedAtMs
                 recorder?.onEvent(SessionEvent.REST_CALIBRATED, receivedAtMs, channel.deviceId)
             }
+            tellRestingAt(channel, tracker.restingAt(channel.deviceId))
         }
         publish()
+    }
+
+    private suspend fun tellRestingAt(channel: Channel, position: RestPosition?) {
+        if (position == channel.restingAt) return
+        channel.restingAt = position
+        modules.modifyModule(channel.phaseModuleId, PhaseDetectorState::class) { channel.phaseDetector.setRestingAt(position) }
     }
 
     /** @return false when the module has no data to calibrate on yet */
