@@ -42,7 +42,7 @@ object MountingGuideTexts {
 
     val SINGLE_MODULE: List<String> = listOf(
         "Załóż moduł na środku gryfu – w połowie odległości między dłońmi.",
-        "Ustaw go złączem USB w swoją stronę (do siebie).",
+        "Ustaw go złączem USB w swoją stronę (do siebie) – od tego zależy, który koniec sztangi symetria pokaże jako wyższy.",
         "Zamocuj moduł sztywno, żeby nie obracał się ani nie przesuwał po gryfie.",
         "Nie zakładaj go na obrotowe końcówki gryfu ani na talerze.",
         "Przed każdą serią aplikacja poprosi o kilka sekund bezruchu – stań wtedy nieruchomo ze sztangą w pozycji początkowej.",
@@ -53,7 +53,7 @@ object MountingGuideTexts {
         "Każdy moduł ustaw złączem USB w swoją stronę (do siebie) – tak samo jak pojedynczy moduł.",
         "Zamocuj je sztywno, żeby nie obracały się ani nie przesuwały po gryfie.",
         "Nie montuj ich na obrotowych końcówkach gryfu, łożyskach ani dodatkowych ruchomych przegubach.",
-        "Zachowaj możliwie dużą odległość między modułami – różnice ruchu stron będą wtedy lepiej widoczne.",
+        "Serię liczy jeden moduł – ten, który wysyła więcej danych. Drugi jest zapasowy: przejmuje pomiar, gdy pierwszy przestanie wysyłać dane.",
     )
 }
 
@@ -101,14 +101,14 @@ fun MountingGuideRoute(onBack: () -> Unit) {
             Modifier.fillMaxSize().padding(padding).padding(horizontal = 18.dp, vertical = 12.dp).verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            ScreenHeader("Jak założyć moduł", "Poprawny montaż jest potrzebny, żeby powtórzenia, pauzy i prędkość liczyły się dobrze.")
+            ScreenHeader("Jak założyć moduł", "Poprawny montaż jest potrzebny, żeby powtórzenia, pauzy, prędkość i symetria liczyły się dobrze.")
             AppPanel(contentSpacing = 12.dp) {
-                PanelTitle("Jeden moduł", "Ćwiczenie bez pomiaru symetrii")
+                PanelTitle("Jeden moduł", "Wszystkie pomiary, także symetria")
                 MountingPhoto(R.drawable.mounting_single_module, "Przykład montażu jednego modułu")
                 MountingSteps(MountingGuideTexts.SINGLE_MODULE)
             }
             AppPanel(contentSpacing = 12.dp) {
-                PanelTitle("Dwa moduły", "Ćwiczenie z pomiarem symetrii")
+                PanelTitle("Dwa moduły", "Drugi moduł jako zapasowy")
                 MountingPhoto(R.drawable.mounting_two_modules, "Przykład montażu dwóch modułów")
                 MountingSteps(MountingGuideTexts.TWO_MODULES)
             }

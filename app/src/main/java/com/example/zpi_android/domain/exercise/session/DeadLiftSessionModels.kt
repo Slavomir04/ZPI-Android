@@ -30,7 +30,7 @@ data class Repetition(
     /** Speed of lowering the barbell in m/s, positive; null as the upward velocities. */
     val meanEccentricVelocityMetersPerSecond: Double? = null,
     val peakEccentricVelocityMetersPerSecond: Double? = null,
-    /** Experimental; null with one module or when either module did not measure the pull. */
+    /** Experimental; null when the leading module did not measure the tilt of the barbell during the pull. */
     val symmetry: RepetitionSymmetry? = null,
     /** True when the upward or downward velocities were only approximated, see [MotionTrack]. */
     val concentricApproximate: Boolean = false,
@@ -54,6 +54,11 @@ data class DeadLiftSessionState(
     val velocityMetersPerSecond: Double = 0.0,
     /** False before a motion module is calibrated and when none has been calibrated at a stop for long. */
     val isMotionReliable: Boolean = false,
+    /**
+     * Tilt of the barbell now against its tilt on the floor before the last pull, in degrees, positive when the right
+     * end is higher; null when no set is in progress or the module has not measured the barbell on the floor yet.
+     */
+    val tiltDegrees: Double? = null,
     /** Epoch ms of the last data from any module when none has arrived from all of them for [DeadLiftSetTracker.DATA_GAP_MS]. */
     val dataMissingSinceMs: Long? = null,
     /** Modules that have sent no data for [DeadLiftSetTracker.DATA_GAP_MS]. */
@@ -117,7 +122,7 @@ fun DeadLiftSetResult.toSetRecord(
             eccentricVelocityApproximate = it.eccentricApproximate,
         )
     },
-    symmetry = if (settings.symmetryTracking && sides != null) symmetryRecord() else null,
+    symmetry = if (settings.symmetryTracking) symmetryRecord() else null,
 )
 
 /** Repetitions without symmetry are left out, so a record without repetitions means it could not be measured. */
@@ -125,7 +130,7 @@ fun DeadLiftSetResult.symmetryRecord(): SymmetryRecord = SymmetryRecord(
     algorithmVersion = RepetitionSymmetry.ALGORITHM_VERSION,
     isTestResult = true,
     reps = repetitions.mapNotNull { repetition ->
-        repetition.symmetry?.let { RepSymmetryRecord(repetition.number, it.percent, it.dominantSide) }
+        repetition.symmetry?.let { RepSymmetryRecord(repetition.number, it.percent, it.higherSide, it.tiltDegrees) }
     },
 )
 

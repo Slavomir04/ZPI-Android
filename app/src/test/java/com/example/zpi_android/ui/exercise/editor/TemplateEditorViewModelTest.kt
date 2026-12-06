@@ -88,15 +88,11 @@ class TemplateEditorViewModelTest {
     }
 
     @Test
-    fun limitsTheCountdownAndCountsRequiredModules() {
+    fun limitsTheCountdown() {
         val viewModel = TemplateEditorViewModel(SavedStateHandle(), templates, auth)
 
         viewModel.onAction(TemplateEditorAction.PrepCountdownChanged(60))
         assertEquals(TrackingSettingsStep.PREP_COUNTDOWN_SECONDS_RANGE.last, viewModel.uiState.value.prepCountdownSeconds)
-
-        assertEquals(1, viewModel.uiState.value.requiredModules)
-        viewModel.onAction(TemplateEditorAction.SymmetryTrackingToggled(true))
-        assertEquals(2, viewModel.uiState.value.requiredModules)
     }
 
     private class FakeTemplateRepository : IExerciseTemplateRepository {

@@ -48,7 +48,10 @@ import com.example.zpi_android.domain.exercise.ExerciseTotals
 import com.example.zpi_android.domain.exercise.RepRecord
 import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
+import com.example.zpi_android.domain.exercise.SymmetryRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
+import com.example.zpi_android.domain.exercise.session.RepetitionSymmetry
+import com.example.zpi_android.domain.exercise.session.TiltRating
 import com.example.zpi_android.ui.common.charts.ChartColors
 import com.example.zpi_android.ui.common.charts.ChartLegend
 import com.example.zpi_android.ui.common.charts.ChartSeries
@@ -57,6 +60,7 @@ import com.example.zpi_android.ui.common.charts.GimuLineChart
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.exercise.formatAcceleration
+import com.example.zpi_android.ui.exercise.formatCentimeters
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatPercent
@@ -65,6 +69,10 @@ import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatVolume
 import com.example.zpi_android.ui.exercise.formatWeight
 import com.example.zpi_android.ui.exercise.setsCountLabel
+import com.example.zpi_android.ui.exercise.tilt
+import com.example.zpi_android.ui.exercise.tiltRatingLabel
+import com.example.zpi_android.ui.exercise.tiltText
+import com.example.zpi_android.ui.exercise.tiltThresholdsText
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Slate200
 import com.example.zpi_android.ui.theme.Slate400
@@ -189,9 +197,20 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
                     "Średnia symetria",
                     symmetry.meanPercent?.let(::formatPercent) ?: "—",
                     m,
-                    note = if (symmetry.reps.isEmpty()) "brak sparowanych powtórzeń" else "z ${symmetry.reps.size} powtórzeń",
+                    note = if (symmetry.reps.isEmpty()) "brak zmierzonych powtórzeń" else "z ${symmetry.reps.size} powtórzeń",
                     isTest = symmetry.isTestResult,
                 )
+            }
+            symmetry.tilts().maxByOrNull { (_, tilt) -> tilt.tiltDegrees }?.let { (number, tilt) ->
+                add { m ->
+                    StatTile(
+                        "Największy przechył",
+                        formatCentimeters(tilt.heightDifferenceCm),
+                        m,
+                        note = "powt. $number · ${tiltRatingLabel(tilt.rating)}",
+                        isTest = symmetry.isTestResult,
+                    )
+                }
             }
         }
     }
@@ -247,6 +266,15 @@ private fun pauseDeviationColor(level: PauseDeviation): Color = when (level) {
     PauseDeviation.NOTICEABLE -> ChartColors.Caution
     PauseDeviation.LARGE -> ChartColors.Warning
 }
+
+fun tiltRatingColor(rating: TiltRating): Color = when (rating) {
+    TiltRating.LEVEL -> ChartColors.Secondary
+    TiltRating.SLIGHT -> ChartColors.Caution
+    TiltRating.UNEVEN -> ChartColors.Warning
+}
+
+/** Tilts of the repetitions with their numbers; empty in results of the older velocity comparison. */
+private fun SymmetryRecord.tilts(): List<Pair<Int, RepetitionSymmetry>> = reps.mapNotNull { rep -> rep.tilt()?.let { rep.repNumber to it } }
 
 @Composable
 private fun SetMotionCharts(record: SetRecord, settings: TrackingSettingsStep, charts: SetCharts?) {
@@ -393,7 +421,9 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
             GimuBarChart(series = listOf(ChartSeries("Szczyt", record.reps.map { it.peakAccelerationMs2.toDouble() }, ChartColors.Primary)), yUnit = "m/s²")
         }
     }
-    record.symmetry?.takeIf { it.reps.isNotEmpty() }?.let { symmetry ->
+    val tilts = record.symmetry?.tilts().orEmpty()
+    if (tilts.isNotEmpty()) TiltBarsPanel(tilts, isTest = record.symmetry?.isTestResult == true)
+    record.symmetry?.takeIf { it.reps.isNotEmpty() && tilts.isEmpty() }?.let { symmetry ->
         // Jeden słupek na powtórzenie, w kolorze strony przeważającej.
         val left = symmetry.reps.map { if (it.dominantSide == BodySide.LEFT) it.symmetryPercent.toDouble() else 0.0 }
         val right = symmetry.reps.map { if (it.dominantSide == BodySide.RIGHT) it.symmetryPercent.toDouble() else 0.0 }
@@ -415,6 +445,32 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
             )
             GimuBarChart(series = series, yUnit = "%", stacked = true, maxY = 100.0)
             ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        }
+    }
+}
+
+/** One bar per repetition: how much higher the higher end of the barbell was, in the colour of that end. */
+@Composable
+private fun TiltBarsPanel(tilts: List<Pair<Int, RepetitionSymmetry>>, isTest: Boolean) {
+    val series = listOf(
+        ChartSeries("Lewy koniec wyżej", tilts.map { (_, tilt) -> if (tilt.higherSide == BodySide.LEFT) tilt.heightDifferenceCm else 0.0 }, ChartColors.Left),
+        ChartSeries("Prawy koniec wyżej", tilts.map { (_, tilt) -> if (tilt.higherSide == BodySide.RIGHT) tilt.heightDifferenceCm else 0.0 }, ChartColors.Right),
+    )
+    AppPanel {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Przechył sztangi w powtórzeniach", color = Slate200, fontWeight = FontWeight.Bold)
+            if (isTest) TestBadge("WYNIK TESTOWY")
+        }
+        Text(
+            "O ile wyżej był wyższy koniec · ${tiltThresholdsText()} · symetria to 100 % minus " +
+                "${formatWeight(RepetitionSymmetry.PERCENT_PER_DEGREE)} punkty za każdy stopień",
+            color = Slate500,
+            fontSize = 12.sp,
+        )
+        GimuBarChart(series = series, yUnit = "cm", stacked = true, xLabels = tilts.map { "${it.first}" })
+        ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        tilts.forEach { (number, tilt) ->
+            Text("Powt. $number: ${tiltText(tilt)} · ${tiltRatingLabel(tilt.rating)}", color = tiltRatingColor(tilt.rating), fontSize = 13.sp)
         }
     }
 }

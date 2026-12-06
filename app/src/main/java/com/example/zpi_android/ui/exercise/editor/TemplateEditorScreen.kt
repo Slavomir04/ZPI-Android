@@ -211,14 +211,14 @@ private fun EditorForm(
             HorizontalDivider(color = Slate800)
             SwitchRow(
                 title = "Pomiar symetrii",
-                subtitle = "Pomiar symetrii wymaga dwóch aktywnych urządzeń GIMU.",
+                subtitle = "Przechył sztangi w każdym powtórzeniu, z jednego modułu.",
                 checked = state.symmetryTracking,
                 onCheckedChange = { onAction(TemplateEditorAction.SymmetryTrackingToggled(it)) },
             )
             AnimatedVisibility(visible = state.symmetryTracking) {
                 Text(
-                    "Moduły na obu końcach sztangi. Na podglądzie na żywo pod speedometrem pojawi się poziomica " +
-                        "z symetrią ostatniego powtórzenia – to wynik testowy.",
+                    "Wystarczy jeden moduł założony jak w instrukcji montażu. Na podglądzie na żywo pod speedometrem pojawi się " +
+                        "poziomica z przechyłem sztangi i wynikiem ostatniego powtórzenia – to wynik testowy.",
                     color = Slate500,
                     fontSize = 12.sp,
                     lineHeight = 16.sp,
@@ -235,7 +235,7 @@ private fun EditorForm(
             state.measurementError?.let { Text(it, color = Red400, fontSize = 12.sp) }
             HorizontalDivider(color = Slate800)
             Text(
-                if (state.requiredModules == 1) "Wymagany 1 moduł pomiarowy" else "Wymagane ${state.requiredModules} moduły pomiarowe",
+                "Wymagany 1 moduł pomiarowy – drugi połączony moduł będzie zapasowy.",
                 color = Slate400,
                 fontSize = 12.sp,
             )
