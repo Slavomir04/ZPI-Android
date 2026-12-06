@@ -2,7 +2,9 @@ package com.example.zpi_android.domain.exercise.session
 
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.SideAssignment
+import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
+import com.example.zpi_android.domain.module.modules.phase.RestPosition
 import kotlin.math.abs
 
 internal data class SetSnapshot(
@@ -104,6 +106,20 @@ internal class DeadLiftSetTracker(
             return phase == MovementPhase.REST && alive.all { it.isStill }
         }
 
+    /**
+     * Where the barbell stands still at the module [deviceId]: lying on the floor, as its motion alone shows, see
+     * [MotionTrack.liesOnTheFloor], or held up after a pull, as its motion and the phases both show; null while it
+     * moves. Its phase detector cannot tell these stops apart by itself, see [IPhaseDetectorModule.setRestingAt].
+     */
+    fun restingAt(deviceId: String = primaryId): RestPosition? {
+        val track = tracks[deviceId]?.takeIf { it.isSteady } ?: return null
+        return when {
+            track.liesOnTheFloor -> RestPosition.START
+            phase == MovementPhase.REST && lastMovement == MovementPhase.OUTBOUND -> RestPosition.END
+            else -> null
+        }
+    }
+
     fun onPhase(newPhase: MovementPhase, timestampMs: Long) {
         if (newPhase == MovementPhase.UNKNOWN || newPhase == phase) return
         if (timestampMs < startedAtMs - STALE_PHASE_MS) return
@@ -116,16 +132,21 @@ internal class DeadLiftSetTracker(
     /**
      * The phase detector can also mistake a small movement of a barbell lying on the floor, e.g. when the set is being
      * ended, for a pull. Such a pull lasts shorter than [MIN_PULL_MS] and the leading module measures less acceleration
-     * than in any real one, so it is undone and the pause on the floor goes on.
+     * than in any real one, or the barbell does not move up in it at [LIFT_VELOCITY], e.g. when it lands on the floor
+     * after a lowering. It is undone and the pause on the floor goes on.
      * @return true when the pull from the floor ending at [endMs] was undone
      */
     private fun undoMovementOnTheFloor(endMs: Long): Boolean {
         if (phase != MovementPhase.OUTBOUND) return false
         val pull = floorPull ?: return false
         floorPull = null
-        if (endMs - phaseStartMs >= MIN_PULL_MS) return false
-        val samples = tracks[leaderAt(phaseStartMs)]?.samplesIn(phaseStartMs..endMs).orEmpty()
-        if (samples.isEmpty() || samples.maxOf { abs(it.accelerationY) } >= MIN_PULL_ACCELERATION) return false
+        val track = tracks[leaderAt(phaseStartMs)] ?: return false
+        val samples = track.samplesIn(phaseStartMs..endMs)
+        if (samples.isEmpty()) return false
+        val weak = endMs - phaseStartMs < MIN_PULL_MS && samples.maxOf { abs(it.accelerationY) } < MIN_PULL_ACCELERATION
+        val notLifted = track.isMeasured &&
+            track.samplesIn((phaseStartMs - LIFT_LOOKBACK_MS)..endMs).none { it.velocity >= LIFT_VELOCITY }
+        if (!weak && !notLifted) return false
         current = pull.previous
         lowering = pull.previousLowering
         lastMovement = pull.lastMovement
@@ -492,6 +513,15 @@ internal class DeadLiftSetTracker(
          */
         const val MIN_PULL_MS = 500L
         const val MIN_PULL_ACCELERATION = 1.0
+
+        /**
+         * Speed in m/s that a lifted or lowered barbell reaches, unlike one only shifted on the floor: in recordings the
+         * slowest pulls reached 0.3 m/s, while the live velocity of a barbell lying still drifted up to 0.16 m/s.
+         */
+        const val LIFT_VELOCITY = 0.2
+
+        /** The phase detector may report a pull this much late, so its speed is searched from earlier. */
+        const val LIFT_LOOKBACK_MS = 300L
 
         /** The barbell lies on the floor for at least this long after the set starts. */
         const val FIRST_FLOOR_TILT_MS = 300L

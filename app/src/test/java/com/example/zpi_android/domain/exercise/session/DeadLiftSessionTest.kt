@@ -10,6 +10,7 @@ import com.example.zpi_android.domain.module.modules.motion.MotionStatus
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
+import com.example.zpi_android.domain.module.modules.phase.RestPosition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -100,6 +101,19 @@ class DeadLiftSessionTest {
         assertEquals(nowMs - startMs, result.durationMs)
         assertTrue(!session.state.value.isSetInProgress)
         assertNull(session.finishSet())
+        close()
+    }
+
+    @Test
+    fun tellsThePhaseDetectorWhereTheBarbellStandsStill() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(listOf(RestPosition.START), detector.toldRests)
+
+        session.finishSet()
+        assertEquals(listOf(RestPosition.START, null), detector.toldRests)
         close()
     }
 
@@ -517,6 +531,7 @@ class DeadLiftSessionTest {
         private val states = mutableMapOf<String, MutableStateFlow<Any?>>()
 
         fun emit(identifier: String, state: Any) {
+            (modules[identifier] as? FakePhaseDetector)?.current = state as PhaseDetectorState
             states.getValue(identifier).value = state
         }
 
@@ -567,22 +582,27 @@ class DeadLiftSessionTest {
     private inner class FakePhaseDetector : IPhaseDetectorModule {
         var calibrations = 0
         var closed = 0
-        private var state = PhaseDetectorState(MovementPhase.REST, 0)
+        var current = PhaseDetectorState(MovementPhase.REST, 0)
+        val toldRests = mutableListOf<RestPosition?>()
+
+        override fun setRestingAt(position: RestPosition?) {
+            toldRests += position
+        }
 
         override fun calibrate() {
             calibrations++
-            state = PhaseDetectorState(MovementPhase.REST, nowMs)
+            current = PhaseDetectorState(MovementPhase.REST, nowMs)
         }
 
         override fun onClose() {
             closed++
         }
 
-        override fun update(data: List<ImuData>): PhaseDetectorState = state
+        override fun update(data: List<ImuData>): PhaseDetectorState = current
 
-        override fun getState(): PhaseDetectorState = state
+        override fun getState(): PhaseDetectorState = current
 
-        override fun reset(): PhaseDetectorState = state
+        override fun reset(): PhaseDetectorState = current
     }
 
     private class FakeMotionModule : IMotionModule {
