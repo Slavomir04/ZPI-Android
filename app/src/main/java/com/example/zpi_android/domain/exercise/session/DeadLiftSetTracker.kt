@@ -14,27 +14,36 @@ internal data class SetSnapshot(
 /**
  * Deadlift rules for one set. OUTBOUND is the pull up from the floor, RETURN the lowering, REST a stop.
  * A repetition starts with a pull and is counted when lowering starts; a pull still in progress when the
- * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull.
+ * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull; a barbell
+ * lying there cannot be lowered, so a lowering reported during a pause does not interrupt it. A lowering shorter
+ * than [MIN_LOWERING_MS] that does not continue one already going on does not bring the barbell down: the stop
+ * after it is no pause and the repetition goes on. A short pull from the floor without the acceleration of a real
+ * one does not interrupt a pause either.
  *
  * Phases arrive late, but carry the time at which they started. Velocity of every module is tracked
  * separately in a [MotionTrack], which also measures the live velocity error of its module at every still stop.
  * Upward statistics use only positive velocities of the pull and downward ones only
- * negative velocities of the lowering, so a stop near a phase boundary does not lower the means. With two modules the velocity of a repetition is the mean of the modules that
- * measured it, and with [sides] assigned its [RepetitionSymmetry] compares both ends of the barbell; a repetition
- * that one of them did not measure, or only approximated, has no symmetry.
+ * negative velocities of the lowering, so a stop near a phase boundary does not lower the means. With two modules
+ * the velocities, accelerations and curves of the set come from the module leading it, whose phases the set follows,
+ * see [changeLeader]. Data of the other module may arrive later, so the phase boundaries of the leader would cut its
+ * movements in the wrong places. With [sides] assigned the acceleration curves of both ends are kept.
+ *
+ * The symmetry of every pull, see [RepetitionSymmetry], comes from the tilt of the barbell at the leading module,
+ * measured against its tilt on the floor just before the pull, so a module mounted askew does not count.
  */
 internal class DeadLiftSetTracker(
     val startedAtMs: Long,
     deviceIds: List<String> = listOf(SINGLE_DEVICE),
     private val sides: SideAssignment? = null,
+    leaderId: String = deviceIds.first(),
 ) {
     init {
         require(deviceIds.size in 1..MAX_DEVICES && deviceIds.distinct().size == deviceIds.size) { "One or two different modules required" }
         require(sides == null || deviceIds.toSet() == setOf(sides.leftDeviceId, sides.rightDeviceId)) { "Sides must name the modules" }
+        require(leaderId in deviceIds) { "The leading module must be one of the modules" }
     }
 
     private class SideStats {
-        val pullTimes = mutableListOf<Long>()
         val pullVelocities = mutableListOf<Double>()
         val loweringSpeeds = mutableListOf<Double>()
         var pullUnknown = false
@@ -47,7 +56,8 @@ internal class DeadLiftSetTracker(
         val isLoweringMeasured: Boolean get() = !loweringUnknown && loweringSpeeds.isNotEmpty()
     }
 
-    private class RepetitionDraft(val startMs: Long) {
+    /** @param floorTiltsBefore tilt of the barbell on the floor before the pull, for every module that measured it */
+    private class RepetitionDraft(val startMs: Long, val floorTiltsBefore: Map<String, Double>) {
         var endMs = startMs
         val pulls = mutableListOf<LongRange>()
         val lowerings = mutableListOf<LongRange>()
@@ -55,8 +65,26 @@ internal class DeadLiftSetTracker(
         var symmetry: RepetitionSymmetry? = null
     }
 
+    /** The set as it was before a pull from the floor started, to undo the pull. */
+    private class FloorPull(
+        val previous: RepetitionDraft?,
+        val previousLowering: Boolean,
+        val restStartMs: Long,
+        val lastMovement: MovementPhase?,
+        val pause: BottomPause?,
+    )
+
     private val tracks: Map<String, MotionTrack> = deviceIds.associateWith { MotionTrack(startedAtMs) }
+    private val tilts: Map<String, TiltTrack> = deviceIds.associateWith { TiltTrack() }
     private val primaryId = deviceIds.first()
+
+    /** Tilt of the barbell lying on the floor before the last pull and at the start of the set, for every module. */
+    private val floorTilts = HashMap<String, Double>()
+    private val firstFloorTilts = HashMap<String, Double>()
+
+    /** Leading module from each time on, in order. */
+    private val leaders = mutableListOf(startedAtMs to leaderId)
+
     private var phase = MovementPhase.REST
     private var phaseStartMs = startedAtMs
     private var lastMovement: MovementPhase? = null
@@ -64,6 +92,8 @@ internal class DeadLiftSetTracker(
     private val repetitions = mutableListOf<RepetitionDraft>()
     private var current: RepetitionDraft? = null
     private var lowering = false
+    private var loweringStartedNow = false
+    private var floorPull: FloorPull? = null
     private val pauses = mutableListOf<BottomPause>()
 
     /** True while a confirmed stop lasts and the barbell stands still at every module still sending data; its velocity is then zero. */
@@ -77,11 +107,75 @@ internal class DeadLiftSetTracker(
     fun onPhase(newPhase: MovementPhase, timestampMs: Long) {
         if (newPhase == MovementPhase.UNKNOWN || newPhase == phase) return
         if (timestampMs < startedAtMs - STALE_PHASE_MS) return
-        changePhase(newPhase, maxOf(timestampMs, phaseStartMs))
+        val atMs = maxOf(timestampMs, phaseStartMs)
+        if (undoMovementOnTheFloor(atMs) && newPhase == phase) return
+        if (isLoweringOnTheFloor(newPhase, atMs)) return
+        changePhase(newPhase, atMs)
     }
+
+    /**
+     * The phase detector can also mistake a small movement of a barbell lying on the floor, e.g. when the set is being
+     * ended, for a pull. Such a pull lasts shorter than [MIN_PULL_MS] and the leading module measures less acceleration
+     * than in any real one, so it is undone and the pause on the floor goes on.
+     * @return true when the pull from the floor ending at [endMs] was undone
+     */
+    private fun undoMovementOnTheFloor(endMs: Long): Boolean {
+        if (phase != MovementPhase.OUTBOUND) return false
+        val pull = floorPull ?: return false
+        floorPull = null
+        if (endMs - phaseStartMs >= MIN_PULL_MS) return false
+        val samples = tracks[leaderAt(phaseStartMs)]?.samplesIn(phaseStartMs..endMs).orEmpty()
+        if (samples.isEmpty() || samples.maxOf { abs(it.accelerationY) } >= MIN_PULL_ACCELERATION) return false
+        current = pull.previous
+        lowering = pull.previousLowering
+        lastMovement = pull.lastMovement
+        pull.pause?.let { pauses.remove(it) }
+        phase = MovementPhase.REST
+        phaseStartMs = pull.restStartMs
+        movementStartMs = null
+        return true
+    }
+
+    /**
+     * The phase detector can mistake a small movement of a barbell lying on the floor, e.g. setting up for the next
+     * pull, for a lowering. A stop shorter than [MIN_FLOOR_STOP_MS] may still be a pause in the middle of lowering.
+     */
+    private fun isLoweringOnTheFloor(newPhase: MovementPhase, atMs: Long): Boolean =
+        newPhase == MovementPhase.RETURN && phase == MovementPhase.REST && lastMovement == MovementPhase.RETURN &&
+            atMs - phaseStartMs >= MIN_FLOOR_STOP_MS
 
     fun onMotion(sample: MotionSample, deviceId: String = primaryId) {
         tracks[deviceId]?.add(sample, phaseStartMs, atRest = phase == MovementPhase.REST)
+    }
+
+    /**
+     * Tilt of the barbell at the module [deviceId] received at [timeMs], see [BarTiltEstimator]. Until the first pull
+     * the barbell lies on the floor since the set started, which gives the first floor tilt.
+     */
+    fun onTilt(timeMs: Long, degrees: Double, deviceId: String = primaryId) {
+        val track = tilts[deviceId] ?: return
+        if (timeMs < startedAtMs) return
+        track.add(timeMs, degrees)
+        val onTheFloorSinceStart = phase == MovementPhase.REST && lastMovement == null
+        if (deviceId !in floorTilts && onTheFloorSinceStart && timeMs - startedAtMs >= FIRST_FLOOR_TILT_MS) {
+            track.levelIn(startedAtMs..timeMs)?.let { acceptFloorTilt(deviceId, it) }
+        }
+    }
+
+    /** Tilt of the barbell now against its tilt on the floor before the last pull, positive when the right end is higher. */
+    fun liveTilt(deviceId: String = primaryId): Double? {
+        val floorTilt = floorTilts[deviceId] ?: return null
+        return tilts[deviceId]?.latest?.minus(floorTilt)
+    }
+
+    /**
+     * From [atMs] the module [deviceId] leads the set: values of repetitions ending later and the curves of the set
+     * from then on come from it.
+     */
+    fun changeLeader(deviceId: String, atMs: Long) {
+        require(deviceId in tracks) { "The leading module must be one of the modules" }
+        if (leaders.last().second == deviceId) return
+        leaders += maxOf(atMs, leaders.last().first) to deviceId
     }
 
     /**
@@ -111,8 +205,9 @@ internal class DeadLiftSetTracker(
 
     fun finish(endMs: Long): DeadLiftSetResult {
         val atMs = maxOf(endMs, phaseStartMs)
+        undoMovementOnTheFloor(atMs)
         if (phase != MovementPhase.REST) changePhase(MovementPhase.REST, atMs)
-        if (!lowering) current?.let { repetitions += it }
+        if (!lowering) current?.let(::count)
         current = null
         tracks.values.forEach { it.finish(atMs) }
         val snapshot = snapshot()
@@ -125,8 +220,12 @@ internal class DeadLiftSetTracker(
             repetitions = snapshot.repetitions,
             bottomPauses = snapshot.bottomPauses,
             hadDataGap = tracks.values.any { it.hadDataGap },
-            velocity = averageVelocity(tracks.values.map { it.velocityCurve(atMs) }.filter { it.covers(times) }, times),
-            acceleration = if (bySide == null) averageCurve(tracks.values.map { it.accelerationCurve(atMs) }, times) else null,
+            velocity = leadingVelocity(tracks.mapValues { (_, track) -> track.velocityCurve(atMs) }, times),
+            acceleration = if (bySide == null) {
+                leadingCurve(tracks.mapValues { (_, track) -> track.accelerationCurve(atMs) }, times)
+            } else {
+                null
+            },
             accelerationLeft = bySide?.get(BodySide.LEFT)?.let { resample(it, times) },
             accelerationRight = bySide?.get(BodySide.RIGHT)?.let { resample(it, times) },
             sides = sides,
@@ -134,6 +233,7 @@ internal class DeadLiftSetTracker(
     }
 
     private fun changePhase(newPhase: MovementPhase, atMs: Long) {
+        var pause: BottomPause? = null
         when (phase) {
             MovementPhase.OUTBOUND -> {
                 current?.let {
@@ -143,16 +243,21 @@ internal class DeadLiftSetTracker(
                 lastMovement = MovementPhase.OUTBOUND
             }
             MovementPhase.RETURN -> {
-                if (lowering) {
-                    current?.let {
-                        it.lowerings += phaseStartMs..atMs
-                        it.endMs = atMs
+                if (atMs - phaseStartMs >= MIN_LOWERING_MS || (lowering && !loweringStartedNow)) {
+                    if (lowering) {
+                        current?.let {
+                            it.lowerings += phaseStartMs..atMs
+                            it.endMs = atMs
+                        }
                     }
+                    lastMovement = MovementPhase.RETURN
+                } else if (loweringStartedNow) {
+                    lowering = false
                 }
-                lastMovement = MovementPhase.RETURN
+                loweringStartedNow = false
             }
             MovementPhase.REST -> if (newPhase == MovementPhase.OUTBOUND && lastMovement == MovementPhase.RETURN) {
-                pauses += BottomPause(phaseStartMs - startedAtMs, atMs - startedAtMs)
+                pause = BottomPause(phaseStartMs - startedAtMs, atMs - startedAtMs).also { pauses += it }
             }
             MovementPhase.UNKNOWN -> Unit
         }
@@ -165,7 +270,12 @@ internal class DeadLiftSetTracker(
             MovementPhase.OUTBOUND -> {
                 if (movementStartMs == null) movementStartMs = atMs
                 if (current == null || lowering) {
-                    current = RepetitionDraft(atMs)
+                    floorPull = null
+                    if (phase == MovementPhase.REST) {
+                        floorPull = FloorPull(current, lowering, phaseStartMs, lastMovement, pause)
+                        measureFloorTilts(phaseStartMs, atMs)
+                    }
+                    current = RepetitionDraft(atMs, floorTilts.toMap())
                     lowering = false
                 }
             }
@@ -173,8 +283,9 @@ internal class DeadLiftSetTracker(
                 if (movementStartMs == null) movementStartMs = atMs
                 val repetition = current
                 if (repetition != null && !lowering) {
-                    repetitions += repetition
+                    count(repetition)
                     lowering = true
+                    loweringStartedNow = true
                 }
             }
             MovementPhase.UNKNOWN -> Unit
@@ -182,6 +293,11 @@ internal class DeadLiftSetTracker(
         phase = newPhase
         phaseStartMs = atMs
         tracks.values.forEach { it.onPhaseChanged() }
+    }
+
+    /** A repetition whose short lowering did not bring the barbell down is already counted. */
+    private fun count(repetition: RepetitionDraft) {
+        if (repetitions.lastOrNull() !== repetition) repetitions += repetition
     }
 
     private fun closeMovement(startMs: Long, endMs: Long) {
@@ -206,10 +322,7 @@ internal class DeadLiftSetTracker(
                     if (lowerings.isNotEmpty()) stats.loweringApproximate = true
                 }
                 for (pull in pulls) {
-                    corrected.times.indices.filter { corrected.times[it] in pull }.forEach {
-                        stats.pullTimes += corrected.times[it]
-                        stats.pullVelocities += corrected.velocities[it]
-                    }
+                    corrected.times.indices.filter { corrected.times[it] in pull }.mapTo(stats.pullVelocities) { corrected.velocities[it] }
                 }
                 for (lowering in lowerings) {
                     corrected.times.indices.filter { corrected.times[it] in lowering && corrected.velocities[it] < 0.0 }
@@ -217,57 +330,85 @@ internal class DeadLiftSetTracker(
                 }
             }
         }
-        if (sides != null) drafts.forEach { it.symmetry = it.measureSymmetry(sides) }
+        drafts.forEach { it.symmetry = it.measureTilt() }
     }
 
-    private fun RepetitionDraft.measureSymmetry(sides: SideAssignment): RepetitionSymmetry? {
-        val left = bySide[sides.leftDeviceId]?.takeIf { it.isMeasured && !it.pullApproximate } ?: return null
-        val right = bySide[sides.rightDeviceId]?.takeIf { it.isMeasured && !it.pullApproximate } ?: return null
-        return RepetitionSymmetry.of(TimedVelocities(left.pullTimes, left.pullVelocities), TimedVelocities(right.pullTimes, right.pullVelocities))
+    /** Largest tilt of the barbell from the start of the pull until the lowering starts, at the module leading then. */
+    private fun RepetitionDraft.measureTilt(): RepetitionSymmetry? {
+        val deviceId = leaderAt(endMs)
+        val floorTilt = floorTiltsBefore[deviceId] ?: return null
+        val upEndMs = lowerings.firstOrNull()?.first ?: endMs
+        return tilts.getValue(deviceId).largestDeviationIn(startMs..upEndMs, floorTilt)?.let(RepetitionSymmetry::of)
     }
 
+    /** Tilt of the barbell lying on the floor from [restStartMs] until a pull starting at [pullStartMs], see [floorTilts]. */
+    private fun measureFloorTilts(restStartMs: Long, pullStartMs: Long) {
+        val window = maxOf(restStartMs, pullStartMs - FLOOR_TILT_WINDOW_MS)..(pullStartMs - FLOOR_TILT_MARGIN_MS)
+        for ((deviceId, track) in tilts) track.levelIn(window)?.let { acceptFloorTilt(deviceId, it) }
+    }
+
+    /**
+     * The barbell lies on the floor tilted as at the start of the set within [MAX_FLOOR_TILT_CHANGE_DEGREES]; a stop
+     * tilted more, e.g. with one end held up, was no stop on the floor and keeps the previous floor tilt.
+     */
+    private fun acceptFloorTilt(deviceId: String, degrees: Double) {
+        val first = firstFloorTilts.getOrPut(deviceId) { degrees }
+        if (abs(degrees - first) <= MAX_FLOOR_TILT_CHANGE_DEGREES) floorTilts[deviceId] = degrees
+    }
+
+    /** Values of the module that led the set when the repetition ended. */
     private fun RepetitionDraft.toRepetition(number: Int): Repetition {
-        val pulling = tracks.keys.mapNotNull { id -> bySide[id]?.takeIf { it.isMeasured } }
-        val lowering = tracks.keys.mapNotNull { id -> bySide[id]?.takeIf { it.isLoweringMeasured } }
+        val leading = bySide[leaderAt(endMs)]
+        val pulling = leading?.takeIf { it.isMeasured }
+        val lowering = leading?.takeIf { it.isLoweringMeasured }
         return Repetition(
             number = number,
             startOffsetMs = startMs - startedAtMs,
             endOffsetMs = endMs - startedAtMs,
-            meanConcentricVelocityMetersPerSecond = pulling.map { it.upward.average() }.takeIf { it.isNotEmpty() }?.average(),
-            peakConcentricVelocityMetersPerSecond = pulling.map { it.upward.max() }.takeIf { it.isNotEmpty() }?.average(),
-            peakAccelerationMetersPerSecondSquared = bySide.values.maxOfOrNull { it.peakAcceleration } ?: 0.0,
-            meanEccentricVelocityMetersPerSecond = lowering.map { it.loweringSpeeds.average() }.takeIf { it.isNotEmpty() }?.average(),
-            peakEccentricVelocityMetersPerSecond = lowering.map { it.loweringSpeeds.max() }.takeIf { it.isNotEmpty() }?.average(),
-            concentricApproximate = pulling.any { it.pullApproximate },
-            eccentricApproximate = lowering.any { it.loweringApproximate },
+            meanConcentricVelocityMetersPerSecond = pulling?.upward?.average(),
+            peakConcentricVelocityMetersPerSecond = pulling?.upward?.max(),
+            peakAccelerationMetersPerSecondSquared = leading?.peakAcceleration ?: 0.0,
+            meanEccentricVelocityMetersPerSecond = lowering?.loweringSpeeds?.average(),
+            peakEccentricVelocityMetersPerSecond = lowering?.loweringSpeeds?.max(),
+            concentricApproximate = pulling?.pullApproximate == true,
+            eccentricApproximate = lowering?.loweringApproximate == true,
             symmetry = symmetry,
         )
     }
 
+    private fun leaderAt(timeMs: Long): String = (leaders.lastOrNull { it.first <= timeMs } ?: leaders.first()).second
+
     /**
-     * Velocity of the set as the mean of the modules that measured each moment; a moment is approximate when
-     * any of them only approximated it and missing when none measured it.
+     * Velocity of the set from the module leading it at each moment; a moment is approximate when that module only
+     * approximated it and missing when it did not measure it or sent no data around it.
      */
-    private fun averageVelocity(curves: List<VelocityCurve>, times: LongArray): MotionCurve? {
-        val usable = curves.filter { it.times.size >= 2 }
+    private fun leadingVelocity(curves: Map<String, VelocityCurve>, times: LongArray): MotionCurve? {
+        val usable = curves.filterValues { it.times.size >= 2 }
         if (usable.isEmpty() || times.size < 2) return null
-        val values = usable.map { resample(it.times to it.values, times).values }
-        val quality = usable.map { qualityAt(it, times) }
+        val values = usable.mapValues { (_, curve) -> resample(curve.times to curve.values, times).values }
+        val quality = usable.mapValues { (_, curve) -> qualityAt(curve, times) }
         val approximate = BooleanArray(times.size)
         val missing = BooleanArray(times.size)
-        val average = times.indices.map { index ->
-            val measuring = usable.indices.filter { quality[it][index] != VelocityQuality.MISSING }
-            missing[index] = measuring.isEmpty()
-            approximate[index] = measuring.any { quality[it][index] == VelocityQuality.APPROXIMATE }
-            if (measuring.isEmpty()) 0.0 else measuring.map { values[it][index] }.average()
+        val velocities = times.indices.map { index ->
+            val id = leaderAt(times[index])
+            val curve = usable[id]
+            val measured = curve != null && curve.isAround(times[index]) &&
+                quality.getValue(id)[index] != VelocityQuality.MISSING
+            missing[index] = !measured
+            approximate[index] = measured && quality.getValue(id)[index] == VelocityQuality.APPROXIMATE
+            if (measured) values.getValue(id)[index] else 0.0
         }
         return MotionCurve(
             timesOffsetMs = times.map { it - startedAtMs },
-            values = average,
+            values = velocities,
             approximateRangesMs = rangesWhere(approximate, times),
             missingRangesMs = rangesWhere(missing, times),
         )
     }
+
+    /** True when the module sent data within [DATA_GAP_MS] of [timeMs], so its curve is not extended over a break. */
+    private fun VelocityCurve.isAround(timeMs: Long): Boolean =
+        timeMs >= times.first() - DATA_GAP_MS && timeMs <= times.last() + DATA_GAP_MS
 
     /** Quality of [curve] at each of [times], taken from its last sample at or before it. */
     private fun qualityAt(curve: VelocityCurve, times: LongArray): List<VelocityQuality> {
@@ -299,15 +440,16 @@ internal class DeadLiftSetTracker(
         return first.first() - times.first() <= DATA_GAP_MS && times.last() - first.last() <= DATA_GAP_MS
     }
 
-    private fun VelocityCurve.covers(times: LongArray): Boolean = (this.times to values).covers(times)
-
-    private fun averageCurve(curves: List<Pair<LongArray, DoubleArray>>, times: LongArray): MotionCurve? {
-        val usable = curves.filter { it.first.size >= 2 }
+    /** Values of the module leading the set at each of [times], or of another one when it has too few samples. */
+    private fun leadingCurve(curves: Map<String, Pair<LongArray, DoubleArray>>, times: LongArray): MotionCurve? {
+        val usable = curves.filterValues { it.first.size >= 2 }
         if (usable.isEmpty() || times.size < 2) return null
-        val resampled = usable.map { resample(it, times) }
+        val resampled = usable.mapValues { (_, curve) -> resample(curve, times).values }
         return MotionCurve(
-            timesOffsetMs = resampled.first().timesOffsetMs,
-            values = times.indices.map { index -> resampled.map { it.values[index] }.average() },
+            timesOffsetMs = times.map { it - startedAtMs },
+            values = times.indices.map { index ->
+                (resampled[leaderAt(times[index])] ?: resampled.values.first())[index]
+            },
         )
     }
 
@@ -337,6 +479,32 @@ internal class DeadLiftSetTracker(
 
         /** Phases older than the set start by more than this come from before calibration. */
         const val STALE_PHASE_MS = 500L
+
+        /** After a stop this long following a lowering the barbell lies on the floor. */
+        const val MIN_FLOOR_STOP_MS = 500L
+
+        /** Real lowerings of a deadlift last at least about a second; a shorter one is a twitch of the barbell held up. */
+        const val MIN_LOWERING_MS = 400L
+
+        /**
+         * A pull from the floor shorter than this whose acceleration in m/s² stays under [MIN_PULL_ACCELERATION] only
+         * moved the barbell lying there; real pulls accelerate it at several m/s².
+         */
+        const val MIN_PULL_MS = 500L
+        const val MIN_PULL_ACCELERATION = 1.0
+
+        /** The barbell lies on the floor for at least this long after the set starts. */
+        const val FIRST_FLOOR_TILT_MS = 300L
+
+        /**
+         * The floor tilt before a pull is the median of the stop before it, at most this long, until shortly before
+         * the pull, which the phase detector may report somewhat late.
+         */
+        const val FLOOR_TILT_WINDOW_MS = 1_500L
+        const val FLOOR_TILT_MARGIN_MS = 200L
+
+        /** In recordings the floor tilt changed by up to 2.6° between stops. */
+        const val MAX_FLOOR_TILT_CHANGE_DEGREES = 5.0
 
         /** Longer than the calibration window of the motion module, so it averages only a still barbell. */
         const val STILL_WINDOW_MS = 600L
