@@ -189,12 +189,7 @@ private fun HistoryRow(entry: Exercise, templateDeleted: Boolean, onClick: () ->
                     Text(setsCountLabel(summary.sets), color = Slate400, fontSize = 13.sp)
                     summary.reps?.let { Text("$it powt.", color = Cyan400, fontSize = 13.sp) }
                     summary.volumeKg?.let { Text("= ${formatVolume(it)}", color = Slate200, fontSize = 13.sp) }
-                    summary.symmetryPercent?.let {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("symetria ${formatPercent(it)}", color = Slate400, fontSize = 13.sp)
-                            if (summary.symmetryIsTest) TestBadge()
-                        }
-                    }
+                    summary.symmetryPercent?.let { Text("symetria ${formatPercent(it)}", color = Slate400, fontSize = 13.sp) }
                 }
             } else {
                 Text("Zapisany bez wyników analizy", color = Slate500, fontSize = 12.sp)

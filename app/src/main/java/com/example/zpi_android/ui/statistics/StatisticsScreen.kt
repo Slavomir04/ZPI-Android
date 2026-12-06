@@ -97,7 +97,7 @@ fun StatisticsScreen(
 private fun SimulatedNote() {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         TestBadge("SYMULACJA")
-        Text("W zakresie są dane testowe – to nie są pomiary.", color = Slate400, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text("W zakresie są dane z symulacji – to nie są pomiary.", color = Slate400, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -169,7 +169,6 @@ private fun ProgressSection(state: StatisticsUiState, onSelectTemplate: (String)
             values = symmetry,
             color = ChartColors.Right,
             maxY = 100.0,
-            isTest = progress.symmetryIsTest,
             subtitle = "100 % = identycznie po obu stronach",
         )
     }
@@ -183,16 +182,12 @@ private fun ProgressChart(
     values: List<Pair<Long, Double?>>,
     color: androidx.compose.ui.graphics.Color,
     maxY: Double? = null,
-    isTest: Boolean = false,
     subtitle: String? = null,
 ) {
     val known = values.mapNotNull { (time, value) -> value?.let { time to it } }
     if (known.isEmpty()) return
     AppPanel {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, color = Slate200, fontWeight = FontWeight.Bold)
-            if (isTest) TestBadge("WYNIK TESTOWY")
-        }
+        Text(title, color = Slate200, fontWeight = FontWeight.Bold)
         if (subtitle != null) Text(subtitle, color = Slate400, fontSize = 12.sp)
         val zone = ZoneId.systemDefault()
         GimuBarChart(
