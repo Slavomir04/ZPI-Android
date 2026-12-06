@@ -74,7 +74,7 @@ fun ExerciseSummaryScreen(
 ) {
     SummaryScaffold(state, onBack, onDismissMessage) { result ->
         ScreenHeader(state.name, state.startedAtEpochMs?.let { "Wykonano ${formatDateTime(it)}" } ?: "")
-        if (state.isSimulated) TestInfo("Dane testowe z symulowanych modułów – to nie jest pomiar.")
+        if (state.isSimulated) TestInfo("Dane z symulowanych modułów – to nie jest pomiar.")
         if (state.templateDeleted) Text("Szablon tego ćwiczenia został usunięty – trening zostaje w historii.", color = Slate400, fontSize = 12.sp)
         if (state.status == Exercise.Status.IN_PROGRESS) Text("Ćwiczenie nie zostało zakończone – widać serie zapisane do tej pory.", color = Slate400, fontSize = 12.sp)
         ExerciseTotalsContent(result, state.totals ?: result.totals())

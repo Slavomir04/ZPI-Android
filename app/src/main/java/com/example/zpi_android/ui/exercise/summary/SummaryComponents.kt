@@ -85,7 +85,7 @@ import kotlin.math.abs
 private val TestAccent = Color(0xFFFBBF24)
 
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier = Modifier, note: String? = null, highlight: Boolean = false, isTest: Boolean = false) {
+fun StatTile(label: String, value: String, modifier: Modifier = Modifier, note: String? = null, highlight: Boolean = false) {
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = Slate950),
@@ -93,10 +93,7 @@ fun StatTile(label: String, value: String, modifier: Modifier = Modifier, note: 
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label, color = Slate400, fontSize = 12.sp)
-                if (isTest) TestBadge()
-            }
+            Text(label, color = Slate400, fontSize = 12.sp)
             Text(value, color = if (highlight) Cyan400 else Slate200, fontSize = 22.sp, fontWeight = FontWeight.Black)
             if (note != null) Text(note, color = Slate500, fontSize = 11.sp, lineHeight = 14.sp)
         }
@@ -115,9 +112,9 @@ fun StatGrid(tiles: List<@Composable (Modifier) -> Unit>) {
     }
 }
 
-// Etykieta danych, które nie są pomiarem: TEST, WYNIK TESTOWY, SYMULACJA.
+// Etykieta danych, które nie są pomiarem, np. SYMULACJA.
 @Composable
-fun TestBadge(text: String = "TEST") {
+fun TestBadge(text: String) {
     Surface(color = TestAccent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
         Text(text, Modifier.padding(horizontal = 6.dp, vertical = 1.dp), color = TestAccent, fontSize = 9.sp, fontWeight = FontWeight.Black)
     }
@@ -198,7 +195,6 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
                     symmetry.meanPercent?.let(::formatPercent) ?: "—",
                     m,
                     note = if (symmetry.reps.isEmpty()) "brak zmierzonych powtórzeń" else "z ${symmetry.reps.size} powtórzeń",
-                    isTest = symmetry.isTestResult,
                 )
             }
             symmetry.tilts().maxByOrNull { (_, tilt) -> tilt.tiltDegrees }?.let { (number, tilt) ->
@@ -208,7 +204,6 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
                         formatCentimeters(tilt.heightDifferenceCm),
                         m,
                         note = "powt. $number · ${tiltRatingLabel(tilt.rating)}",
-                        isTest = symmetry.isTestResult,
                     )
                 }
             }
@@ -422,7 +417,7 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
         }
     }
     val tilts = record.symmetry?.tilts().orEmpty()
-    if (tilts.isNotEmpty()) TiltBarsPanel(tilts, isTest = record.symmetry?.isTestResult == true)
+    if (tilts.isNotEmpty()) TiltBarsPanel(tilts)
     record.symmetry?.takeIf { it.reps.isNotEmpty() && tilts.isEmpty() }?.let { symmetry ->
         // Jeden słupek na powtórzenie, w kolorze strony przeważającej.
         val left = symmetry.reps.map { if (it.dominantSide == BodySide.LEFT) it.symmetryPercent.toDouble() else 0.0 }
@@ -434,10 +429,7 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
             ChartSeries("Pełna symetria", even, ChartColors.Secondary),
         )
         AppPanel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Symetria powtórzeń", color = Slate200, fontWeight = FontWeight.Bold)
-                if (symmetry.isTestResult) TestBadge("WYNIK TESTOWY")
-            }
+            Text("Symetria powtórzeń", color = Slate200, fontWeight = FontWeight.Bold)
             Text(
                 "Średnia ${symmetry.meanPercent?.let(::formatPercent) ?: "—"} · 100 % = identycznie po obu stronach",
                 color = Slate500,
@@ -451,16 +443,13 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
 
 /** One bar per repetition: how much higher the higher end of the barbell was, in the colour of that end. */
 @Composable
-private fun TiltBarsPanel(tilts: List<Pair<Int, RepetitionSymmetry>>, isTest: Boolean) {
+private fun TiltBarsPanel(tilts: List<Pair<Int, RepetitionSymmetry>>) {
     val series = listOf(
         ChartSeries("Lewy koniec wyżej", tilts.map { (_, tilt) -> if (tilt.higherSide == BodySide.LEFT) tilt.heightDifferenceCm else 0.0 }, ChartColors.Left),
         ChartSeries("Prawy koniec wyżej", tilts.map { (_, tilt) -> if (tilt.higherSide == BodySide.RIGHT) tilt.heightDifferenceCm else 0.0 }, ChartColors.Right),
     )
     AppPanel {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Przechył sztangi w powtórzeniach", color = Slate200, fontWeight = FontWeight.Bold)
-            if (isTest) TestBadge("WYNIK TESTOWY")
-        }
+        Text("Przechył sztangi w powtórzeniach", color = Slate200, fontWeight = FontWeight.Bold)
         Text(
             "O ile wyżej był wyższy koniec · ${tiltThresholdsText()} · symetria to 100 % minus " +
                 "${formatWeight(RepetitionSymmetry.PERCENT_PER_DEGREE)} punkty za każdy stopień",
@@ -641,7 +630,6 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
                     totals.meanSymmetryPercent?.let(::formatPercent) ?: "—",
                     m,
                     note = "wszystkie powtórzenia",
-                    isTest = totals.symmetryIsTest,
                 )
             }
         }
@@ -675,10 +663,7 @@ private fun ExerciseCharts(result: ExerciseResult) {
     }
     if (sets.any { it.symmetry?.meanPercent != null }) {
         AppPanel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Średnia symetria w seriach", color = Slate200, fontWeight = FontWeight.Bold)
-                if (sets.any { it.symmetry?.isTestResult == true }) TestBadge("WYNIK TESTOWY")
-            }
+            Text("Średnia symetria w seriach", color = Slate200, fontWeight = FontWeight.Bold)
             GimuBarChart(series = listOf(ChartSeries("Symetria", sets.map { it.symmetry?.meanPercent ?: 0.0 }, ChartColors.Right)), yUnit = "%", maxY = 100.0)
         }
     }

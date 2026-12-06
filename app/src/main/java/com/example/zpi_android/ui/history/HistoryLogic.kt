@@ -31,7 +31,6 @@ data class HistoryRowSummary(
     val reps: Int?,
     val volumeKg: Double?,
     val symmetryPercent: Double?,
-    val symmetryIsTest: Boolean,
     // Seria z liczbą powtórzeń różną od planu, której użytkownik nie rozstrzygnął.
     val needsRepsCheck: Boolean,
     val hasResult: Boolean,
@@ -46,7 +45,6 @@ fun Exercise.rowSummary(): HistoryRowSummary {
         reps = totals?.totalReps,
         volumeKg = totals?.totalVolumeKg,
         symmetryPercent = totals?.meanSymmetryPercent,
-        symmetryIsTest = totals?.symmetryIsTest == true,
         needsRepsCheck = result?.sets?.any { it.repsMismatch(result.template.settings) != null } == true,
         hasResult = result != null,
         inProgress = status == Exercise.Status.IN_PROGRESS,
