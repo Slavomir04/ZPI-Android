@@ -104,6 +104,8 @@ data class RepSymmetryRecord(
     val repNumber: Int,
     val symmetryPercent: Int,
     val dominantSide: BodySide? = null,
+    /** Largest tilt of the barbell in degrees, with [dominantSide] its higher end; null in results of the velocity comparison. */
+    val tiltDegrees: Double? = null,
 )
 
 /** Movement acceleration trace: maximum value in each intervalMs time window. */

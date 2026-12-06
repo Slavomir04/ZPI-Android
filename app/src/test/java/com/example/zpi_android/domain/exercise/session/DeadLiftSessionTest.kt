@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.runBlocking
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.reflect.KClass
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -418,6 +420,23 @@ class DeadLiftSessionTest {
         scope.cancel()
     }
 
+    @Test
+    fun showsTheTiltOfTheBarbellAgainstItsTiltOnTheFloor() = runBlocking {
+        session.open("sensor-1", scope)
+        repeat(150) { sensorSample(rightEndUpDegrees = 4.0) }
+        assertTrue(session.startSet())
+        assertNull(session.state.value.tiltDegrees)
+
+        repeat(30) { sensorSample(rightEndUpDegrees = 4.0) }
+        motionFor(durationMs = 16, velocity = 0.0, acceleration = 0.0)
+        assertEquals(0.0, session.state.value.tiltDegrees!!, 0.05)
+
+        repeat(150) { sensorSample(rightEndUpDegrees = 7.0) }
+        motionFor(durationMs = 16, velocity = 0.0, acceleration = 0.0)
+        assertEquals(3.0, session.state.value.tiltDegrees!!, 0.1)
+        close()
+    }
+
     /** Session over two modules, each with its own fake phase detector and motion module. */
     private inner class TwoModules {
         val detectors = mutableListOf<FakePhaseDetector>()
@@ -464,7 +483,9 @@ class DeadLiftSessionTest {
         }
     }
 
-    private suspend fun sensorSample(deviceId: String = "sensor-1") {
+    /** One sample of a module mounted with its Z axis along the barbell, towards the left end. */
+    private suspend fun sensorSample(deviceId: String = "sensor-1", rightEndUpDegrees: Double = 0.0) {
+        val zElevation = Math.toRadians(-rightEndUpDegrees)
         nowMs += 16
         sensorData.emit(
             ImuData(
@@ -478,8 +499,8 @@ class DeadLiftSessionTest {
                 gyroY = 0,
                 gyroZ = 0,
                 accelX = 0,
-                accelY = 8_192,
-                accelZ = 0,
+                accelY = (8_192 * cos(zElevation)).toInt().toShort(),
+                accelZ = (8_192 * sin(zElevation)).toInt().toShort(),
             ),
         )
     }
