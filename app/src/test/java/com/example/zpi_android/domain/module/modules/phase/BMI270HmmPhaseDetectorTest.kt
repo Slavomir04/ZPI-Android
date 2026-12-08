@@ -1,22 +1,22 @@
 package com.example.zpi_android.domain.module.modules.phase
 
 import com.example.zpi_android.data.ImuData
-import com.example.zpi_android.domain.module.ImuLowPassFilter
+import com.example.zpi_android.domain.module.modules.phase.impl.hmm.AccNormMode
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
+import com.example.zpi_android.domain.module.modules.phase.impl.hmm.FeatureOperation
+import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuChannel
+import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuFeature
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuPhaseFeatures
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuPhasePreprocessor
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.HmmModelConfig
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.PhaseClassifier
-import kotlinx.serialization.SerialName
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
-import java.security.MessageDigest
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 class BMI270HmmPhaseDetectorTest {
     @Test
@@ -25,10 +25,10 @@ class BMI270HmmPhaseDetectorTest {
         val detector = BMI270HmmPhaseDetector(
             classifierFactory = {
                 object : PhaseClassifier {
-                    override val config = reference.config
+                    override val config = testHsmmConfig()
                     override fun predict(features: DoubleArray): DoubleArray {
                         observedFeatures.add(features.copyOf())
-                        return reference.posteriors.first().toDoubleArray()
+                        return doubleArrayOf(1.0, 0.0, 0.0, 0.0)
                     }
                     override fun close() = Unit
                 }
@@ -77,15 +77,12 @@ class BMI270HmmPhaseDetectorTest {
     }
 
     @Test
-    fun tenHzRecordingMatchesPythonHmmIncludingRealtimeAndPendingPhases() {
-        val hash = MessageDigest.getInstance("SHA-256").digest(modelBytes)
-            .joinToString("") { "%02x".format(it.toInt() and 0xff) }
-        assertEquals(reference.modelSha256, hash)
+    fun tenHzRecordingEmitsRealtimeDelayedAndPendingPhases() {
         withDetector { detector ->
             for ((index, sample) in samples.withIndex()) {
                 val state = detector.update(listOf(sample))
-                assertEquals("sample $index", reference.phases[index].phase(), state.phase)
-                assertEquals("realtime $index", reference.realtimePhases[index].phase(), detector.getRealtimeState().phase)
+                assertEquals("sample $index", expectedPhase(index - detector.lag), state.phase)
+                assertEquals("realtime $index", expectedPhase(index), detector.getRealtimeState().phase)
                 assertSame(state, detector.update(emptyList()))
                 if (index < detector.lag) {
                     assertEquals(null, detector.latestPrediction)
@@ -96,7 +93,7 @@ class BMI270HmmPhaseDetectorTest {
                 }
             }
             val tail = detector.flush()
-            assertEquals(reference.tail.map { it.phase() }, tail.map { it.phase })
+            assertEquals((samples.size - detector.lag until samples.size).map(::expectedPhase), tail.map { it.phase })
             assertEquals(samples.takeLast(detector.lag).map { it.controllerTimestampUs }, tail.map { it.sampleTimestampUs })
             assertTrue(tail.all { it.availableAtTimestampUs == samples.last().controllerTimestampUs })
             assertTrue(detector.flush().isEmpty())
@@ -105,19 +102,57 @@ class BMI270HmmPhaseDetectorTest {
     }
 
     @Test
-    fun all180FeaturesMatchPythonAtWindowAndLagBoundaries() {
-        val processor = ImuPhasePreprocessor(reference.config, reference.calibrationOffsets.toDoubleArray())
-        val features = ImuPhaseFeatures(reference.config)
-        val checkpoints = reference.featureCheckpoints.associateBy { it.index }
-        for ((index, sample) in rawSamples.withIndex()) {
-            val actual = features.push(processor.update(sample, sample.controllerTimestampUs))
-            assertEquals(180, actual.size)
-            val expected = checkpoints[index]?.values ?: continue
-            for (feature in actual.indices) {
-                assertEquals("sample $index, feature ${reference.config.featureNames[feature]}",
-                    expected[feature], actual[feature], maxOf(1e-8, abs(expected[feature]) * 1e-10))
-            }
+    fun eachFeatureUsesItsOwnChannelOperationAndWindow() {
+        val features = ImuPhaseFeatures(listOf(
+            ImuFeature(ImuChannel.AZ, FeatureOperation.STD, 5),
+            ImuFeature(ImuChannel.AX, FeatureOperation.LAG, 5),
+            ImuFeature(ImuChannel.AY, FeatureOperation.MAX, 2),
+            ImuFeature(ImuChannel.AZ, FeatureOperation.MEAN, 2),
+            ImuFeature(ImuChannel.AX, FeatureOperation.VALUE),
+            ImuFeature(ImuChannel.AZ, FeatureOperation.MIN, 3),
+            ImuFeature(ImuChannel.AZ, FeatureOperation.STD, 2),
+        ))
+        val outputs = listOf(0.0, 1.0, 2.0, 3.0, 4.0, 7.0).mapIndexed { index, az ->
+            features.push(DoubleArray(ImuChannel.entries.size).also { sample ->
+                sample[ImuChannel.AX.ordinal] = 10.0 + index * 10
+                sample[ImuChannel.AY.ordinal] = -index.toDouble()
+                sample[ImuChannel.AZ.ordinal] = az
+            })
         }
+
+        assertArrayEquals(doubleArrayOf(0.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0), outputs.first(), 1e-10)
+        assertArrayEquals(doubleArrayOf(sqrt(4.24), 10.0, -4.0, 5.5, 60.0, 3.0, 1.5), outputs.last(), 1e-10)
+    }
+
+    @Test
+    fun rejectsMetadataFromOutsideTheCurrentFormat() {
+        val config = testHsmmConfig()
+        config.validate()
+        assertThrows(IllegalArgumentException::class.java) {
+            config.copy(formatVersion = config.formatVersion - 1).validate()
+        }
+    }
+
+    @Test
+    fun rejectsWindowlessStatisticalFeatures() {
+        val config = testHsmmConfig().copy(features = listOf(ImuFeature(ImuChannel.AZ, FeatureOperation.STD)))
+        assertThrows(IllegalArgumentException::class.java) { config.validate() }
+    }
+
+    @Test
+    fun preprocessingUsesRequestedNormAndAySettings() {
+        val preprocessing = testHsmmConfig().preprocessing.copy(
+            accNormMode = AccNormMode.GRAVITY_RELATIVE, ayDiffPerSecond = true, ayCenterWindow = 11, ayStdWindow = 5,
+        )
+        val processor = ImuPhasePreprocessor(preprocessing, doubleArrayOf(0.0, 6.0, 0.0, 1.0, 2.0, 3.0))
+        val features = ImuPhaseFeatures(listOf(
+            ImuChannel.AX, ImuChannel.AY, ImuChannel.AZ, ImuChannel.LINEAR_ACC, ImuChannel.ACC_NORM,
+            ImuChannel.GYRO_NORM, ImuChannel.AY_CENTERED, ImuChannel.AY_DIFF, ImuChannel.AY_STD,
+        ).map { ImuFeature(it, FeatureOperation.VALUE) })
+        val first = processor.update(doubleArrayOf(0.0, 10.0, 0.0, 1.0, 2.0, 3.0), 0)
+        val second = processor.update(doubleArrayOf(0.0, 18.0, 0.0, 4.0, 6.0, 3.0), 100_000)
+        assertArrayEquals(doubleArrayOf(0.0, 4.0, 0.0, 4.0, 4.0, 0.0, 0.0, 0.0, 0.0), features.push(first), 1e-10)
+        assertArrayEquals(doubleArrayOf(0.0, 10.0, 0.0, 10.0, 10.0, 3.75, 3.0, 60.0, 3.0), features.push(second), 1e-10)
     }
 
     @Test
@@ -128,9 +163,9 @@ class BMI270HmmPhaseDetectorTest {
                 var processed = 0
                 for (batch in samples.chunked(17)) {
                     processed += batch.size
-                    assertEquals(reference.phases[processed - 1].phase(), detector.update(batch.reversed()).phase)
+                    assertEquals(expectedPhase(processed - 1 - detector.lag), detector.update(batch.reversed()).phase)
                 }
-                assertEquals(reference.tail.map { it.phase() }, detector.flush().map { it.phase })
+                assertEquals((samples.size - detector.lag until samples.size).map(::expectedPhase), detector.flush().map { it.phase })
             }
         }
     }
@@ -140,7 +175,7 @@ class BMI270HmmPhaseDetectorTest {
         withDetector { detector ->
             for ((index, sample) in samples.withIndex()) {
                 val state = detector.update(listOf(sample))
-                assertEquals(reference.phases[index].phase(), state.phase)
+                assertEquals(expectedPhase(index - detector.lag), state.phase)
                 assertSame(state, detector.update(listOf(
                     sample,
                     sample.copy(receptionTimestampUs = sample.receptionTimestampUs + 1),
@@ -162,7 +197,7 @@ class BMI270HmmPhaseDetectorTest {
                 val controller = (sample.controllerTimestampUs + shift) and 0xFFFF_FFFFL
                 if (controller < 1_000_000) wrapped = true
                 val shifted = sample.copy(controllerTimestampUs = controller, receptionTimestampUs = 1L)
-                assertEquals("sample $index", reference.phases[index].phase(), detector.update(listOf(shifted)).phase)
+                assertEquals("sample $index", expectedPhase(index - detector.lag), detector.update(listOf(shifted)).phase)
                 if (index >= detector.lag) {
                     val prediction = requireNotNull(detector.latestPrediction)
                     assertTrue(prediction.sampleTimestampUs > previousPredictionTimestamp)
@@ -177,15 +212,13 @@ class BMI270HmmPhaseDetectorTest {
 
     @Test
     fun calibrationUsesRawMeansAndSurvivesReset() {
-        withDetector(DoubleArray(6)) { detector ->
-            val calibration = reference.calibrationSamples.mapIndexed { index, values ->
-                (listOf(index.toLong()) + values).sample()
-            }
-            detector.calibrate(calibration)
+        withDetector { detector ->
+            detector.calibrate(listOf(sample(0, 128), sample(100_000, 384)))
             repeat(2) {
                 detector.reset()
                 for ((index, sample) in samples.withIndex()) {
-                    assertEquals(reference.phases[index].phase(), detector.update(listOf(sample)).phase)
+                    val calibratedSample = sample.copy(accelX = (sample.accelX + 256).toShort())
+                    assertEquals(expectedPhase(index - detector.lag), detector.update(listOf(calibratedSample)).phase)
                 }
             }
         }
@@ -218,13 +251,13 @@ class BMI270HmmPhaseDetectorTest {
             detector.onStart()
             for ((index, sample) in samples.take(40).withIndex()) {
                 detector.onStart()
-                assertEquals(reference.phases[index].phase(), detector.update(listOf(sample)).phase)
+                assertEquals(expectedPhase(index - detector.lag), detector.update(listOf(sample)).phase)
             }
             detector.onClose()
             detector.onClose()
             assertThrows(IllegalStateException::class.java) { detector.update(emptyList()) }
             detector.onStart()
-            assertEquals(reference.phases[0].phase(), detector.update(listOf(samples.first())).phase)
+            assertEquals(MovementPhase.REST, detector.update(listOf(samples.first())).phase)
         } finally {
             detector.onClose()
         }
@@ -240,11 +273,8 @@ class BMI270HmmPhaseDetectorTest {
         }
     }
 
-    private fun withDetector(
-        offsets: DoubleArray = reference.calibrationOffsets.toDoubleArray(),
-        block: (BMI270HmmPhaseDetector) -> Unit,
-    ) {
-        val detector = createDetector(offsets)
+    private fun withDetector(block: (BMI270HmmPhaseDetector) -> Unit) {
+        val detector = createDetector()
         try {
             detector.onStart()
             block(detector)
@@ -253,79 +283,43 @@ class BMI270HmmPhaseDetectorTest {
         }
     }
 
-    private fun createDetector(offsets: DoubleArray = reference.calibrationOffsets.toDoubleArray()) =
+    private fun createDetector() =
         BMI270HmmPhaseDetector(
-            classifierFactory = { RecordedClassifier() }, calibrationOffsets = offsets,
+            classifierFactory = { TestClassifier() }, calibrationOffsets = DoubleArray(6),
             elapsedRealtimeUs = { 0L },
         )
 
-    private class RecordedClassifier : PhaseClassifier {
-        override val config: HmmModelConfig get() = reference.config
+    private class TestClassifier : PhaseClassifier {
+        override val config = testHsmmConfig()
 
-        override fun predict(features: DoubleArray): DoubleArray {
-            // Replay the recorded posteriors on a 10 Hz grid; Python feature parity is tested separately.
-            val index = reference.baseFeatures.indexOfFirst { expected ->
-                (0 until 6).all { channel ->
-                    abs(expected[channel] - features[channel]) <= maxOf(1e-8, abs(expected[channel]) * 1e-10)
-                }
-            }
-            check(index >= 0) { "Sensor channels do not match the Python reference" }
-            return reference.posteriors[index].toDoubleArray()
+        override fun predict(features: DoubleArray): DoubleArray = when {
+            features[0] > 50 -> doubleArrayOf(0.0, 0.0, 0.0, 1.0)
+            features[0] < -50 -> doubleArrayOf(0.0, 1.0, 0.0, 0.0)
+            else -> doubleArrayOf(1.0, 0.0, 0.0, 0.0)
         }
 
         override fun close() = Unit
     }
 
-    private fun List<Long>.sample() = ImuData(
-        deviceId = "bmi270", controllerTimestampUs = this[0], receptionTimestampUs = this[0],
+    private fun sample(timestampUs: Long, value: Int) = ImuData(
+        deviceId = "bmi270", controllerTimestampUs = timestampUs, receptionTimestampUs = timestampUs,
         refreshHz = 10, accelRangeRaw = 1, gyroRangeRaw = 1,
-        accelX = this[1].toShort(), accelY = this[2].toShort(), accelZ = this[3].toShort(),
-        gyroX = this[4].toShort(), gyroY = this[5].toShort(), gyroZ = this[6].toShort(),
+        accelX = value.toShort(), accelY = 0, accelZ = 0,
+        gyroX = 0, gyroY = 0, gyroZ = 0,
     )
 
-    private fun Int.phase() = when (this) {
-        0 -> MovementPhase.REST
-        1 -> MovementPhase.OUTBOUND
-        2 -> MovementPhase.RETURN
-        else -> error("Invalid reference phase")
+    private fun expectedPhase(index: Int) = when (index) {
+        in 8..19 -> MovementPhase.OUTBOUND
+        in 26..37 -> MovementPhase.RETURN
+        else -> MovementPhase.REST
     }
 
-    private val rawSamples by lazy { ImuLowPassFilter()(reference.samples.map { it.sample() }) }
-
-    private val samples by lazy {
-        val start = rawSamples.first().controllerTimestampUs
-        rawSamples.mapIndexed { index, sample ->
-            sample.copy(controllerTimestampUs = start + index * 100_000L, receptionTimestampUs = start + index * 100_000L)
+    private val samples = List(48) { index ->
+        val value = when (expectedPhase(index)) {
+            MovementPhase.OUTBOUND -> 100
+            MovementPhase.RETURN -> -100
+            else -> 0
         }
+        sample(index * 100_000L, value)
     }
-
-    private companion object {
-        val json = Json { ignoreUnknownKeys = true }
-        val modelBytes = resource(BMI270HmmPhaseDetector.MODEL_ASSET)
-        val reference = json.decodeFromString<Reference>(
-            resource("deadlift_hmm_reference.json").toString(Charsets.UTF_8),
-        )
-
-        fun resource(name: String): ByteArray = requireNotNull(
-            BMI270HmmPhaseDetectorTest::class.java.classLoader?.getResourceAsStream(name),
-        ).use { it.readBytes() }
-    }
-
-    @Serializable
-    private data class Reference(
-        val config: HmmModelConfig,
-        @SerialName("model_sha256") val modelSha256: String,
-        @SerialName("calibration_offsets") val calibrationOffsets: List<Double>,
-        @SerialName("calibration_samples") val calibrationSamples: List<List<Long>>,
-        val samples: List<List<Long>>,
-        val phases: List<Int>,
-        @SerialName("realtime_phases") val realtimePhases: List<Int>,
-        @SerialName("base_features") val baseFeatures: List<List<Double>>,
-        val posteriors: List<List<Double>>,
-        val tail: List<Int>,
-        @SerialName("feature_checkpoints") val featureCheckpoints: List<FeatureCheckpoint>,
-    )
-
-    @Serializable
-    private data class FeatureCheckpoint(val index: Int, val values: List<Double>)
 }

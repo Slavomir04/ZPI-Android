@@ -2,10 +2,7 @@ package com.example.zpi_android.domain.module.modules.phase
 
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.HmmModelConfig
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.PhaseClassifier
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -28,24 +25,33 @@ class BMI270HmmPhaseDetectorResamplingTest {
     }
 
     @Test
-    fun irregularInputUsesNeighbouringSamplesAndFixedTimeForDerivatives() {
+    fun irregularInputUsesNeighbouringSamplesOnTheGrid() {
         val recording = record(listOf(listOf(
             sample(0, 0), sample(60_000, 600), sample(140_000, -200), sample(210_000, 500),
         )))
 
         assertEquals(listOf(0L, 100_000L, 200_000L), recording.timestamps)
         assertChannels(listOf(0, 200, 400), recording.features)
-        assertEquals(-2_000.0, recording.features[1][10], 1e-10)
-        assertEquals(-2_000.0, recording.features[2][10], 1e-10)
+        assertEquals(-150.0, recording.features[1][10], 1e-10)
+        assertEquals(-187.5, recording.features[2][10], 1e-10)
         assertEquals(listOf(210_000L, 210_000L, 210_000L), recording.availableAt)
     }
 
     @Test
-    fun tenHzInputPreservesValuesAndAnchorsGridAtFirstSample() {
+    fun tenHzInputAppliesEmaAndAnchorsGridAtFirstSample() {
         val recording = record(listOf((0..5).map { sample(12_345 + it * 100_000L, it * 17) }))
 
         assertEquals((0..5).map { 12_345 + it * 100_000L }, recording.timestamps)
         assertChannels((0..5).map { it * 17 }, recording.features)
+    }
+
+    @Test
+    fun interpolationPreservesFractionalAxesBeforeEma() {
+        val recording = record(listOf(listOf(sample(0, 0), sample(250_000, 3))))
+
+        assertEquals(listOf(0L, 100_000L, 200_000L), recording.timestamps)
+        assertEquals(0.9, recording.features[1][0], 1e-10)
+        assertEquals(2.025, recording.features[2][0], 1e-10)
     }
 
     @Test
@@ -162,7 +168,7 @@ class BMI270HmmPhaseDetectorResamplingTest {
     private fun createDetector(observedFeatures: MutableList<DoubleArray>, lag: Int = 100) = BMI270HmmPhaseDetector(
         classifierFactory = {
             object : PhaseClassifier {
-                override val config = referenceConfig.copy(lag = lag)
+                override val config = testHsmmConfig(lag)
                 override fun predict(features: DoubleArray): DoubleArray {
                     observedFeatures.add(features.copyOf())
                     return doubleArrayOf(1.0, 0.0, 0.0, 0.0)
@@ -176,11 +182,13 @@ class BMI270HmmPhaseDetectorResamplingTest {
 
     private fun assertChannels(values: List<Int>, features: List<DoubleArray>) {
         assertEquals(values.size, features.size)
+        var smoothed = values.first().toDouble()
         values.zip(features).forEach { (value, row) ->
+            smoothed += 0.75 * (value - smoothed)
             assertArrayEquals(doubleArrayOf(
-                value.toDouble(), -value.toDouble(), value * 2.0,
-                -value * 2.0, value * 3.0, -value * 3.0,
-            ), row.copyOfRange(0, 6), 0.0)
+                smoothed, -smoothed, smoothed * 2.0,
+                -smoothed * 2.0, smoothed * 3.0, -smoothed * 3.0,
+            ), row.copyOfRange(0, 6), 1e-10)
         }
     }
 
@@ -191,15 +199,4 @@ class BMI270HmmPhaseDetectorResamplingTest {
         gyroX = (-value * 2).toShort(), gyroY = (value * 3).toShort(), gyroZ = (-value * 3).toShort(),
     )
 
-    private companion object {
-        val json = Json { ignoreUnknownKeys = true }
-        val referenceConfig by lazy {
-            val fixture = requireNotNull(BMI270HmmPhaseDetectorResamplingTest::class.java.classLoader
-                ?.getResourceAsStream("deadlift_hmm_reference.json")).bufferedReader().use { it.readText() }
-            json.decodeFromString<ReferenceConfig>(fixture).config
-        }
-    }
-
-    @Serializable
-    private data class ReferenceConfig(val config: HmmModelConfig)
 }

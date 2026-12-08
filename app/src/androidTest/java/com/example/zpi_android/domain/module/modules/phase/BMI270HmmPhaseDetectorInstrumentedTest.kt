@@ -7,10 +7,6 @@ import com.example.zpi_android.di.ModulesProvider
 import com.example.zpi_android.domain.module.ImuLowPassFilter
 import com.example.zpi_android.domain.module.ModuleService
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.FixedLagHmmDecoder
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuPhaseFeatures
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuPhasePreprocessor
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.OnnxPhaseClassifier
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -54,27 +50,50 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
         assertTrue("Every recording requires accuracy >= 0.80 and macro-F1 >= 0.70:\n$summary", failures.isEmpty())
     }
 
-    private fun evaluateRecording(recordingName: String): JSONObject {
+    @Test
+    fun pipeline45MeetsAccuracyAndMacroF1Thresholds() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        assertModelQuality("hsmmPipeline45", ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(assets))
+    }
+
+    @Test
+    fun pipeline180MeetsAccuracyAndMacroF1Thresholds() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        assertModelQuality("hsmmPipeline180", ModulesProvider().provideHsmmPipeline180PhaseDetectorFactory(assets))
+    }
+
+    private fun assertModelQuality(name: String, factory: () -> IPhaseDetectorModule) {
+        val report = evaluateRecording("dead_lift_8", factory).put("model", name)
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        File(context.filesDir, "phase_${name}_android.json").writeText(report.toString(2))
+        val summary = "$name ${recordingSummary(report)}"
+        println(summary)
+        assertTrue(summary, report.getDouble("accuracy") >= 0.80 && report.getDouble("macro_f1") >= 0.70)
+    }
+
+    private fun evaluateRecording(
+        recordingName: String,
+        detectorFactory: (() -> IPhaseDetectorModule)? = null,
+    ): JSONObject {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val calibration = readCsv("$recordingsPath/$recordingName/kalibracja.csv").map { it.data }
         val recording = readCsv("$recordingsPath/$recordingName/opis_raw_data.csv")
         assertTrue("$recordingName has no calibration samples", calibration.isNotEmpty())
         assertTrue("$recordingName has no labeled samples", recording.isNotEmpty())
         assertEquals("$recordingName phase labels", setOf(0, 1, 2), recording.map { it.label }.toSet())
-        val detector = BMI270HmmPhaseDetector.create(
-            assets = instrumentation.targetContext.assets,
-            calibrationSamples = calibration,
-        )
+        val assets = instrumentation.targetContext.assets
+        val createDetector = detectorFactory ?: ModulesProvider().providePhaseDetectorFactory(assets)
+        val detector = createDetector() as BMI270HmmPhaseDetector
         try {
+            detector.calibrate(calibration)
             detector.onStart()
             val filter = ImuLowPassFilter()
             val predictions = mutableListOf<BMI270HmmPhaseDetector.Prediction>()
             for (sample in recording) {
                 detector.update(filter(listOf(sample.data)))
-                detector.latestPrediction?.let { prediction ->
-                    if (predictions.lastOrNull()?.sampleTimestampUs != prediction.sampleTimestampUs) {
-                        predictions.add(prediction)
-                    }
+                val prediction = detector.latestPrediction ?: continue
+                if (predictions.lastOrNull()?.sampleTimestampUs != prediction.sampleTimestampUs) {
+                    predictions.add(prediction)
                 }
             }
             val tail = detector.flush()
@@ -92,7 +111,8 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
             var labelIndex = 0
             val expected = predictions.map { prediction ->
                 while (labelIndex < recording.lastIndex &&
-                    recording[labelIndex + 1].data.controllerTimestampUs <= prediction.sampleTimestampUs) {
+                    prediction.sampleTimestampUs - recording[labelIndex].data.controllerTimestampUs >
+                    recording[labelIndex + 1].data.controllerTimestampUs - prediction.sampleTimestampUs) {
                     labelIndex++
                 }
                 requireNotNull(recording[labelIndex].label)
@@ -110,6 +130,7 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
             val report = JSONObject()
                 .put("recording", recordingName)
                 .put("samples", predictions.size)
+                .put("grid_samples", sampleCount)
                 .put("input_samples", recording.size)
                 .put("calibration_samples", calibration.size)
                 .put("lag", detector.lag)
@@ -128,7 +149,7 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
     }
 
     @Test
-    fun factoryCreatesHmmWithInterfaceCalibrationAndServiceUpsertsIt() = runBlocking<Unit> {
+    fun factoryCreatesHsmmWithInterfaceCalibrationAndServiceUpsertsIt() = runBlocking<Unit> {
         val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
         val phaseDetectorFactory = ModulesProvider().providePhaseDetectorFactory(assets)
         val service = ModuleService(
@@ -180,43 +201,70 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
     }
 
     @Test
-    fun androidOnnxRuntimeAndHmmMatchPythonForEntireRawRecording() {
-        val instrumentation = InstrumentationRegistry.getInstrumentation()
-        val fixture = instrumentation.context.assets.open("deadlift_hmm_reference.json")
-            .bufferedReader().use { JSONObject(it.readText()) }
-        val offsets = fixture.getJSONArray("calibration_offsets")
-        val classifier = OnnxPhaseClassifier(instrumentation.targetContext.assets
-            .open(BMI270HmmPhaseDetector.MODEL_ASSET).use { it.readBytes() })
-        try {
-            val processor = ImuPhasePreprocessor(classifier.config, DoubleArray(6) { offsets.getDouble(it) })
-            val features = ImuPhaseFeatures(classifier.config)
-            val decoder = FixedLagHmmDecoder(classifier.config)
-            var phase = MovementPhase.REST
-            val rows = fixture.getJSONArray("samples")
-            val phases = fixture.getJSONArray("phases")
-            val realtime = fixture.getJSONArray("realtime_phases")
-            val filter = ImuLowPassFilter()
-            for (index in 0 until rows.length()) {
-                val row = rows.getJSONArray(index)
-                val sample = ImuData(
-                    deviceId = "bmi270", controllerTimestampUs = row.getLong(0),
-                    receptionTimestampUs = row.getLong(0), refreshHz = 10,
-                    accelRangeRaw = 1, gyroRangeRaw = 1,
-                    accelX = row.getInt(1).toShort(), accelY = row.getInt(2).toShort(),
-                    accelZ = row.getInt(3).toShort(), gyroX = row.getInt(4).toShort(),
-                    gyroY = row.getInt(5).toShort(), gyroZ = row.getInt(6).toShort(),
-                )
-                val filtered = filter(listOf(sample)).single()
-                val prepared = processor.update(filtered, filtered.controllerTimestampUs)
-                decoder.push(classifier.predict(features.push(prepared)))?.let { phase = it.hmmPhase() }
-                assertEquals("sample $index", phases.getInt(index).phase(), phase)
-                assertEquals("realtime $index", realtime.getInt(index).phase(), decoder.filtered().hmmPhase())
+    fun androidHsmmPipeline45MatchesPythonOnFilteredRecording() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        assertPipelineMatchesPython(
+            "deadlift_hsmm_pipeline45_reference.json",
+            ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(assets),
+        )
+    }
+
+    @Test
+    fun androidHsmmPipeline180MatchesPythonOnFilteredRecording() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        assertPipelineMatchesPython(
+            "deadlift_hsmm_pipeline180_reference.json",
+            ModulesProvider().provideHsmmPipeline180PhaseDetectorFactory(assets),
+        )
+    }
+
+    private fun assertPipelineMatchesPython(referenceAsset: String, factory: () -> IPhaseDetectorModule) {
+        val assets = InstrumentationRegistry.getInstrumentation().context.assets
+        val fixture = assets.open(referenceAsset).bufferedReader().use { JSONObject(it.readText()) }
+        val times = fixture.getJSONArray("timestamp_us")
+        val states = fixture.getJSONArray("states")
+        assertTrue(times.length() > 0)
+        assertEquals(times.length(), states.length())
+        val expected = (0 until times.length()).associate { index ->
+            times.getLong(index) to when (val state = states.getInt(index)) {
+                0, 2 -> MovementPhase.REST
+                1 -> MovementPhase.RETURN
+                3 -> MovementPhase.OUTBOUND
+                else -> error("Unknown Python phase $state")
             }
-            val expectedTail = fixture.getJSONArray("tail")
-            assertEquals(List(expectedTail.length()) { expectedTail.getInt(it).phase() },
-                decoder.flush().map { it.hmmPhase() })
+        }
+        assertEquals(times.length(), expected.size)
+        val calibration = readCsv("$recordingsPath/dead_lift_8/kalibracja.csv").map { it.data }
+        val recording = readCsv("$recordingsPath/dead_lift_8/opis_raw_data.csv")
+        val detector = factory() as BMI270HmmPhaseDetector
+        try {
+            detector.calibrate(calibration)
+            detector.onStart()
+            val filter = ImuLowPassFilter()
+            val observations = mutableListOf<BMI270HmmPhaseDetector.Prediction>()
+            for (sample in recording) {
+                detector.update(filter(listOf(sample.data)))
+                val prediction = detector.latestPrediction ?: continue
+                if (observations.lastOrNull()?.sampleTimestampUs != prediction.sampleTimestampUs) {
+                    observations.add(prediction)
+                }
+            }
+            val tail = detector.flush()
+            val tailSize = minOf(detector.lag, expected.size)
+            assertEquals((times.length() - tailSize until times.length()).map(times::getLong),
+                tail.map { it.sampleTimestampUs })
+            observations.addAll(tail)
+            assertTrue("Only ${observations.size}/${expected.size} predictions observed",
+                observations.size >= 0.98 * expected.size)
+            assertTrue(observations.zipWithNext().all { (previous, current) ->
+                previous.sampleTimestampUs < current.sampleTimestampUs
+            })
+            for (prediction in observations) {
+                val timestamp = prediction.sampleTimestampUs
+                assertEquals("Phase at timestamp $timestamp", expected.getValue(timestamp), prediction.phase)
+            }
         } finally {
-            classifier.close()
+            detector.onClose()
         }
     }
 
@@ -267,17 +315,4 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
         MovementPhase.UNKNOWN -> error("Missing phase prediction")
     }
 
-    private fun Int.phase() = when (this) {
-        0 -> MovementPhase.REST
-        1 -> MovementPhase.OUTBOUND
-        2 -> MovementPhase.RETURN
-        else -> error("Invalid reference phase")
-    }
-
-    private fun Int.hmmPhase() = when (this) {
-        0, 2 -> MovementPhase.REST
-        1 -> MovementPhase.OUTBOUND
-        3 -> MovementPhase.RETURN
-        else -> error("Invalid HMM state")
-    }
 }

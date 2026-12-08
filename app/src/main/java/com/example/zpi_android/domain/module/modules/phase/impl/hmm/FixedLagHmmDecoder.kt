@@ -4,23 +4,30 @@ import java.util.ArrayDeque
 import kotlin.math.pow
 
 internal class FixedLagHmmDecoder(private val config: HmmModelConfig) {
-    private val transition = config.transition.map { it.toDoubleArray() }
-    private val parent = config.parent.toIntArray()
     private val initial = config.initial.toDoubleArray()
+    private val parent = IntArray(initial.size) { it / config.statesPerPhase }
+    private val rowOffsets = config.sparseTransition.rowOffsets.toIntArray()
+    private val targets = config.sparseTransition.targets.toIntArray()
+    private val transitionProbabilities = config.sparseTransition.probabilities.toDoubleArray()
     private val alphas = ArrayDeque<DoubleArray>()
     private val emissions = ArrayDeque<DoubleArray>()
     private var count = 0
 
     fun push(probabilities: DoubleArray): Int? {
-        require(probabilities.size == 4 && probabilities.all { it.isFinite() && it >= 0.0 })
-        val scaled = DoubleArray(4) { (probabilities[it].coerceIn(1e-3, 1.0) / config.prior[it]).pow(config.tau) }
+        require(probabilities.size == HmmModelConfig.PHASE_COUNT && probabilities.all { it.isFinite() && it >= 0.0 })
+        val scaled = DoubleArray(probabilities.size) {
+            probabilities[it].coerceAtLeast(1e-3).pow(config.tau)
+        }
         val emission = DoubleArray(parent.size) { scaled[parent[it]] }
         val previous = alphas.peekLast()
-        val alpha = DoubleArray(parent.size) { target ->
-            val prior = if (previous == null) initial[target] else
-                parent.indices.sumOf { source -> previous[source] * transition[source][target] }
-            prior * emission[target]
-        }.normalized()
+        val predicted = if (previous == null) initial else DoubleArray(parent.size).also { result ->
+            for (source in parent.indices) {
+                for (edge in rowOffsets[source] until rowOffsets[source + 1]) {
+                    result[targets[edge]] += previous[source] * transitionProbabilities[edge]
+                }
+            }
+        }
+        val alpha = DoubleArray(parent.size) { predicted[it] * emission[it] }.normalized()
         alphas.addLast(alpha)
         emissions.addLast(emission)
         if (alphas.size > config.lag + 1) {
@@ -44,14 +51,18 @@ internal class FixedLagHmmDecoder(private val config: HmmModelConfig) {
         for (step in observations.lastIndex downTo index + 1) {
             val next = DoubleArray(parent.size) { observations[step][it] * beta[it] }
             beta = DoubleArray(parent.size) { source ->
-                parent.indices.sumOf { target -> transition[source][target] * next[target] }
+                var total = 0.0
+                for (edge in rowOffsets[source] until rowOffsets[source + 1]) {
+                    total += transitionProbabilities[edge] * next[targets[edge]]
+                }
+                total
             }.normalized()
         }
         return marginal(alphas.elementAt(index), beta)
     }
 
     private fun marginal(alpha: DoubleArray, beta: DoubleArray): Int {
-        val scores = DoubleArray(4)
+        val scores = DoubleArray(HmmModelConfig.PHASE_COUNT)
         for (index in parent.indices) scores[parent[index]] += alpha[index] * beta[index]
         return scores.indices.maxBy { scores[it] }
     }

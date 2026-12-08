@@ -19,6 +19,7 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CoroutineScope
+import javax.inject.Named
 import javax.inject.Singleton
 
 
@@ -70,7 +71,22 @@ class ModulesProvider {
     @Singleton
     fun providePhaseDetectorFactory(
         assets: AssetManager,
-    ): () -> IPhaseDetectorModule = {
-        BMI270HmmPhaseDetector(assets)
+    ): () -> IPhaseDetectorModule = provideHsmmPipeline45PhaseDetectorFactory(assets)
+
+    @Provides
+    @Singleton
+    @Named("hsmmPipeline45")
+    fun provideHsmmPipeline45PhaseDetectorFactory(assets: AssetManager): () -> IPhaseDetectorModule =
+        phaseDetectorFactory(assets, BMI270HmmPhaseDetector.HSMM_PIPELINE_45_ASSET)
+
+    @Provides
+    @Singleton
+    @Named("hsmmPipeline180")
+    fun provideHsmmPipeline180PhaseDetectorFactory(assets: AssetManager): () -> IPhaseDetectorModule =
+        phaseDetectorFactory(assets, BMI270HmmPhaseDetector.HSMM_PIPELINE_180_ASSET)
+
+    private fun phaseDetectorFactory(assets: AssetManager, modelAsset: String): () -> IPhaseDetectorModule = {
+        BMI270HmmPhaseDetector(assets, calibrationOffsets = DoubleArray(6), modelAsset = modelAsset)
     }
+
 }

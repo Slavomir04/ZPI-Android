@@ -2,10 +2,7 @@ package com.example.zpi_android.domain.module.modules.phase
 
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.HmmModelConfig
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.PhaseClassifier
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -204,16 +201,9 @@ class BMI270HmmPhaseDetectorTimestampTest {
         classifierFactory = {
             object : PhaseClassifier {
                 // Independent states make the boundary deterministic, isolating timestamp handling.
-                override val config = referenceConfig.copy(
-                    parent = listOf(0, 1, 2, 3),
-                    initial = List(4) { 0.25 },
-                    transition = List(4) { List(4) { 0.25 } },
-                    prior = List(4) { 0.25 },
-                    tau = 1.0,
-                    lag = lag,
-                )
+                override val config = testHsmmConfig(lag)
                 override fun predict(features: DoubleArray): DoubleArray =
-                    if (features[0] > 0) doubleArrayOf(0.0, 1.0, 0.0, 0.0)
+                    if (features[0] > 50.0) doubleArrayOf(0.0, 0.0, 0.0, 1.0)
                     else doubleArrayOf(1.0, 0.0, 0.0, 0.0)
                 override fun close() = Unit
             }
@@ -239,14 +229,5 @@ class BMI270HmmPhaseDetectorTimestampTest {
         const val EPOCH_MS = 1_700_000_000_000L
         const val RECEPTION_US = 900_000_000L
         const val CONTROLLER_US = 2_000_123L
-        val json = Json { ignoreUnknownKeys = true }
-        val referenceConfig: HmmModelConfig by lazy {
-            val fixture = requireNotNull(BMI270HmmPhaseDetectorTimestampTest::class.java.classLoader
-                ?.getResourceAsStream("deadlift_hmm_reference.json")).bufferedReader().use { it.readText() }
-            json.decodeFromString<ReferenceConfig>(fixture).config
-        }
     }
-
-    @Serializable
-    private data class ReferenceConfig(val config: HmmModelConfig)
 }
