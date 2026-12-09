@@ -9,11 +9,9 @@ import com.example.zpi_android.domain.module.modules.motion.IMotionModule
 import com.example.zpi_android.domain.module.modules.motion.impl.Bmi270MotionModule
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
-import com.example.zpi_android.domain.module.modules.tilt.IBarbelEndsTilt
 import com.example.zpi_android.domain.module.modules.tilt.IBarbelLCenter
 import com.example.zpi_android.domain.module.modules.tilt.TiltSensorConfiguration
 import com.example.zpi_android.domain.module.modules.tilt.impl.BarbellCenterTiltModule
-import com.example.zpi_android.domain.module.modules.tilt.impl.BarbellEndsTiltModule
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -48,15 +46,6 @@ class ModulesProvider {
         calibrationWindowSeconds: Double,
     ) -> IMotionModule = { maximumVelocityTolerance, calibrationWindowSeconds ->
         Bmi270MotionModule(maximumVelocityTolerance, calibrationWindowSeconds)
-    }
-
-    @Provides
-    @Singleton
-    fun provideBarbelEndsTiltFactory(): (
-        left: TiltSensorConfiguration?,
-        right: TiltSensorConfiguration?,
-    ) -> IBarbelEndsTilt = { left, right ->
-        BarbellEndsTiltModule(left, right)
     }
 
     @Provides
