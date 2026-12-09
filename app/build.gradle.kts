@@ -1,4 +1,5 @@
 import java.util.Properties
+import org.gradle.process.CommandLineArgumentProvider
 
 plugins {
     alias(libs.plugins.android.application)
@@ -75,6 +76,11 @@ android {
     }
 }
 
+val mockitoAgent = configurations.create("mockitoAgent") {
+    isCanBeConsumed = false
+    isTransitive = false
+}
+
 dependencies {
     implementation(libs.powersync.core)
     implementation(platform(libs.supabase.bom))
@@ -105,7 +111,22 @@ dependencies {
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.mockito.core)
+    add(mockitoAgent.name, libs.mockito.core)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.test.runner)
     debugImplementation(libs.androidx.compose.ui.tooling)
+}
+
+abstract class MockitoAgentArguments : CommandLineArgumentProvider {
+    @get:Classpath
+    abstract val agentJar: ConfigurableFileCollection
+
+    override fun asArguments() = listOf("-javaagent:${agentJar.singleFile.absolutePath}")
+}
+
+tasks.withType<Test>().configureEach {
+    jvmArgumentProviders.add(objects.newInstance<MockitoAgentArguments>().apply {
+        agentJar.from(mockitoAgent)
+    })
 }
