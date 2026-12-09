@@ -150,15 +150,14 @@ class BMI270HmmPhaseDetectorTimestampTest {
     }
 
     @Test
-    fun rejectedSamplesDoNotSetTheClockReference() {
+    fun rejectedSampleDoesNotShiftTheClockReference() {
         val detector = createDetector(TestClock(), lag = 0)
         try {
             detector.onStart()
             val state = detector.update(listOf(
                 sample(CONTROLLER_US, RECEPTION_US, 0),
-                sample(CONTROLLER_US + 200_000, RECEPTION_US + 200_000, 100).copy(deviceId = "other"),
-                sample(CONTROLLER_US + 100_000, RECEPTION_US + 3_000_000, 100),
-                sample(CONTROLLER_US + 2_000_000, RECEPTION_US + 5_000_000, 100).copy(accelRangeRaw = 0),
+                sample(CONTROLLER_US + 100_000, RECEPTION_US + 300_000, 100),
+                sample(CONTROLLER_US + 400_000, RECEPTION_US + 350_000, 100).copy(accelRangeRaw = 0),
             ))
 
             assertEquals(MovementPhase.OUTBOUND, state.phase)

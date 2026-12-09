@@ -1,5 +1,7 @@
 package com.example.zpi_android.domain.module.modules.phase
 
+import android.app.Instrumentation
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.example.zpi_android.data.ImuData
@@ -7,6 +9,7 @@ import com.example.zpi_android.di.ModulesProvider
 import com.example.zpi_android.domain.module.ImuLowPassFilter
 import com.example.zpi_android.domain.module.ModuleService
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
+import com.example.zpi_android.domain.module.modules.phase.impl.linear.BMI270LinearVerticalPhaseDetector
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -20,6 +23,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.util.Locale
+
+private const val INSTRUMENTATION_STATUS_IN_PROGRESS = 2
 
 @RunWith(AndroidJUnit4::class)
 class BMI270HmmPhaseDetectorInstrumentedTest {
@@ -54,6 +59,51 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
     fun pipeline45MeetsAccuracyAndMacroF1Thresholds() {
         val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
         assertModelQuality("hsmmPipeline45", ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(assets))
+    }
+
+    @Test
+    fun pipeline45ComparedWithThresholdDetectorOnSameRecording() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val recordingName = "dead_lift_8"
+        val hsmm = evaluateRecording(
+            recordingName,
+            ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(instrumentation.targetContext.assets),
+        )
+        val recording = readCsv("$recordingsPath/$recordingName/opis_raw_data.csv")
+        val detector = BMI270LinearVerticalPhaseDetector.create()
+        detector.calibrate(readCsv("$recordingsPath/$recordingName/kalibracja.csv").map { it.data })
+        val filter = ImuLowPassFilter()
+        val thresholdPredictions = recording.map { detector.update(filter(listOf(it.data))).phase }
+
+        val timestamps = hsmm.getJSONArray("timestamps_us")
+        val sampleIndices = nearestSampleIndices(recording, (0 until timestamps.length()).map(timestamps::getLong))
+        val expected = sampleIndices.map { requireNotNull(recording[it].label) }
+        val hsmmLabels = hsmm.getJSONArray("labels")
+        assertEquals(
+            "$recordingName labels at the comparison timestamps",
+            (0 until hsmmLabels.length()).map(hsmmLabels::getInt),
+            expected,
+        )
+        val threshold = phaseReport(recordingName, expected, sampleIndices.map { thresholdPredictions[it].label() })
+        val accuracyDelta = hsmm.getDouble("accuracy") - threshold.getDouble("accuracy")
+        val macroF1Delta = hsmm.getDouble("macro_f1") - threshold.getDouble("macro_f1")
+        val summary = buildString {
+            appendLine()
+            appendLine("Confusion matrices use REST, OUTBOUND, RETURN for the expected rows and predicted columns.")
+            for ((name, scores) in listOf("hsmmPipeline45" to hsmm, "threshold" to threshold)) {
+                appendLine("$name ${recordingSummary(scores)}")
+                val matrix = scores.getJSONArray("confusion_matrix")
+                for (row in 0 until matrix.length()) appendLine(matrix.getJSONArray(row))
+            }
+            appendLine(
+                "HSMM - threshold  accuracy=%+.4f, macro-F1=%+.4f".format(Locale.ROOT, accuracyDelta, macroF1Delta),
+            )
+        }
+        println(summary)
+        instrumentation.sendStatus(
+            INSTRUMENTATION_STATUS_IN_PROGRESS,
+            Bundle().apply { putString(Instrumentation.REPORT_KEY_STREAMRESULT, summary) },
+        )
     }
 
     @Test
@@ -108,44 +158,53 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
             assertTrue("$recordingName prediction order", predictions.zipWithNext().all { (previous, current) ->
                 current.sampleTimestampUs > previous.sampleTimestampUs
             })
-            var labelIndex = 0
-            val expected = predictions.map { prediction ->
-                while (labelIndex < recording.lastIndex &&
-                    prediction.sampleTimestampUs - recording[labelIndex].data.controllerTimestampUs >
-                    recording[labelIndex + 1].data.controllerTimestampUs - prediction.sampleTimestampUs) {
-                    labelIndex++
-                }
-                requireNotNull(recording[labelIndex].label)
-            }
-
+            val timestamps = predictions.map { it.sampleTimestampUs }
+            val expected = nearestSampleIndices(recording, timestamps).map { requireNotNull(recording[it].label) }
             val actual = predictions.map { it.phase.label() }
-            val confusion = Array(3) { IntArray(3) }
-            expected.indices.forEach { index -> confusion[expected[index]][actual[index]]++ }
-            val accuracy = (0..2).sumOf { confusion[it][it] }.toDouble() / expected.size
-            val phaseF1 = (0..2).map { phase ->
-                val support = confusion[phase].sum()
-                val predicted = confusion.sumOf { it[phase] }
-                2.0 * confusion[phase][phase] / (support + predicted)
-            }
-            val report = JSONObject()
-                .put("recording", recordingName)
-                .put("samples", predictions.size)
+            val report = phaseReport(recordingName, expected, actual)
                 .put("grid_samples", sampleCount)
                 .put("input_samples", recording.size)
                 .put("calibration_samples", calibration.size)
                 .put("lag", detector.lag)
-                .put("accuracy", accuracy)
-                .put("macro_f1", phaseF1.average())
-                .put("per_phase_f1", JSONArray(phaseF1))
-                .put("confusion_matrix", JSONArray(confusion.map { it.toList() }))
-                .put("timestamps_us", JSONArray(predictions.map { it.sampleTimestampUs }))
-                .put("labels", JSONArray(expected))
-                .put("predictions", JSONArray(actual))
+                .put("timestamps_us", JSONArray(timestamps))
             println(recordingSummary(report))
             return report
         } finally {
             detector.onClose()
         }
+    }
+
+    private fun nearestSampleIndices(recording: List<CsvSample>, timestamps: List<Long>): List<Int> {
+        var index = 0
+        return timestamps.map { timestamp ->
+            while (index < recording.lastIndex &&
+                timestamp - recording[index].data.controllerTimestampUs >
+                recording[index + 1].data.controllerTimestampUs - timestamp) {
+                index++
+            }
+            index
+        }
+    }
+
+    private fun phaseReport(recordingName: String, expected: List<Int>, actual: List<Int>): JSONObject {
+        assertEquals("$recordingName prediction count", expected.size, actual.size)
+        val confusion = Array(3) { IntArray(3) }
+        expected.indices.forEach { index -> confusion[expected[index]][actual[index]]++ }
+        val accuracy = (0..2).sumOf { confusion[it][it] }.toDouble() / expected.size
+        val phaseF1 = (0..2).map { phase ->
+            val support = confusion[phase].sum()
+            val predicted = confusion.sumOf { it[phase] }
+            2.0 * confusion[phase][phase] / (support + predicted)
+        }
+        return JSONObject()
+            .put("recording", recordingName)
+            .put("samples", expected.size)
+            .put("accuracy", accuracy)
+            .put("macro_f1", phaseF1.average())
+            .put("per_phase_f1", JSONArray(phaseF1))
+            .put("confusion_matrix", JSONArray(confusion.map { it.toList() }))
+            .put("labels", JSONArray(expected))
+            .put("predictions", JSONArray(actual))
     }
 
     @Test
@@ -201,22 +260,22 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
     }
 
     @Test
-    fun androidHsmmPipeline45MatchesPythonOnFilteredRecording() {
-        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
-        assertPipelineMatchesPython(
-            "deadlift_hsmm_pipeline45_reference.json",
-            ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(assets),
-        )
-    }
+        fun androidHsmmPipeline45MatchesPythonOnFilteredRecording() {
+            val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+            assertPipelineMatchesPython(
+                "deadlift_hsmm_pipeline45_reference.json",
+                ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(assets),
+            )
+        }
 
-    @Test
-    fun androidHsmmPipeline180MatchesPythonOnFilteredRecording() {
-        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
-        assertPipelineMatchesPython(
-            "deadlift_hsmm_pipeline180_reference.json",
-            ModulesProvider().provideHsmmPipeline180PhaseDetectorFactory(assets),
-        )
-    }
+        @Test
+        fun androidHsmmPipeline180MatchesPythonOnFilteredRecording() {
+            val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+            assertPipelineMatchesPython(
+                "deadlift_hsmm_pipeline180_reference.json",
+                ModulesProvider().provideHsmmPipeline180PhaseDetectorFactory(assets),
+            )
+        }
 
     private fun assertPipelineMatchesPython(referenceAsset: String, factory: () -> IPhaseDetectorModule) {
         val assets = InstrumentationRegistry.getInstrumentation().context.assets
