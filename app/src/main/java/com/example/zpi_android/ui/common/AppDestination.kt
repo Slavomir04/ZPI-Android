@@ -7,10 +7,14 @@ enum class AppDestination(val route: String) {
     EXERCISE_TEMPLATES("exercise_templates"),
     TEMPLATE_EDITOR("template_editor"),
     DEVICE_CONNECTION("device_connection"),
+
+    /** Devices opened from a training: with a way back to it and without the bottom bar. */
+    TRAINING_DEVICES("training_devices"),
     MOUNTING_GUIDE("mounting_guide"),
     HISTORY("history"),
     STATISTICS("statistics"),
     EXERCISE_SUMMARY("exercise_summary"),
+    TRAINING("training"),
 }
 
 object NavArgs {
@@ -37,4 +41,8 @@ object AppRoutes {
     fun exerciseSummary(exerciseId: String): String = "${AppDestination.EXERCISE_SUMMARY.route}/$exerciseId"
 
     fun setSummary(exerciseId: String, setNumber: Int): String = "${AppDestination.EXERCISE_SUMMARY.route}/$exerciseId/set/$setNumber"
+
+    val trainingPattern = "${AppDestination.TRAINING.route}/{${NavArgs.TEMPLATE_ID}}"
+
+    fun training(templateId: String): String = "${AppDestination.TRAINING.route}/$templateId"
 }

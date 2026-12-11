@@ -4,8 +4,6 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.domain.auth.IAuthRepository
-import com.example.zpi_android.domain.device.Device
-import com.example.zpi_android.domain.device.IDeviceRepository
 import com.example.zpi_android.domain.exercise.ExerciseStep
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
@@ -25,7 +23,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -59,8 +56,8 @@ data class TemplateEditorUiState(
     val pauseThresholdSeconds: String = (TrackingSettingsStep.DEFAULT_PAUSE_THRESHOLD_MILLIS / 1000).toString(),
     val pauseSoundAlert: Boolean = true,
     val symmetryTracking: Boolean = false,
-    val availableDevices: List<Device> = emptyList(),
-    val selectedDeviceIds: Set<String> = emptySet(),
+    val prepCountdownSeconds: Int = 0,
+    val preparationSounds: Boolean = true,
     val preservedStepCount: Int = 0,
     val nameError: String? = null,
     val pauseThresholdError: String? = null,
@@ -72,9 +69,12 @@ data class TemplateEditorUiState(
     val canAddSet: Boolean get() = sets.size < MAX_SETS
     val canRemoveSet: Boolean get() = sets.size > 1
     val hasSetErrors: Boolean get() = sets.any { it.repsError || it.weightError }
+    val requiredModules: Int
+        get() = if (symmetryTracking) TrackingSettingsStep.SYMMETRY_DEVICE_COUNT else 1
 
     companion object {
         const val MAX_SETS = 20
+        val PREP_COUNTDOWN_OPTIONS = listOf(0, 5, 10, 15)
     }
 }
 
@@ -91,7 +91,8 @@ sealed interface TemplateEditorAction {
     data class PauseThresholdChanged(val value: String) : TemplateEditorAction
     data class PauseSoundToggled(val enabled: Boolean) : TemplateEditorAction
     data class SymmetryTrackingToggled(val enabled: Boolean) : TemplateEditorAction
-    data class DeviceToggled(val deviceId: String, val selected: Boolean) : TemplateEditorAction
+    data class PrepCountdownChanged(val seconds: Int) : TemplateEditorAction
+    data class PreparationSoundsToggled(val enabled: Boolean) : TemplateEditorAction
     data object DismissSaveError : TemplateEditorAction
     data object Save : TemplateEditorAction
 }
@@ -101,7 +102,6 @@ sealed interface TemplateEditorAction {
 class TemplateEditorViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val templateRepository: IExerciseTemplateRepository,
-    private val deviceRepository: IDeviceRepository,
     private val authRepository: IAuthRepository,
 ) : ViewModel() {
 
@@ -128,11 +128,6 @@ class TemplateEditorViewModel @Inject constructor(
         val id = templateId
         if (id != null) viewModelScope.launch { load(id) }
 
-        viewModelScope.launch {
-            deviceRepository.observeAll()
-                .catch { emit(emptyList()) }
-                .collect { devices -> _uiState.update { it.copy(availableDevices = devices) } }
-        }
         viewModelScope.launch {
             authRepository.user.collect { user -> _uiState.update { it.copy(isSignedIn = user != null) } }
         }
@@ -177,7 +172,8 @@ class TemplateEditorViewModel @Inject constructor(
                 pauseThresholdSeconds = (plan.settings.pauseThresholdMillis / 1000.0).roundToInt().toString(),
                 pauseSoundAlert = plan.settings.pauseSoundAlert,
                 symmetryTracking = plan.settings.symmetryTracking,
-                selectedDeviceIds = template.requiredDevices.map { it.id }.toSet(),
+                prepCountdownSeconds = plan.settings.prepCountdownSeconds,
+                preparationSounds = plan.settings.preparationSounds,
                 preservedStepCount = plan.otherSteps.size,
             )
         }
@@ -228,11 +224,11 @@ class TemplateEditorViewModel @Inject constructor(
             is TemplateEditorAction.SymmetryTrackingToggled ->
                 _uiState.update { it.copy(symmetryTracking = action.enabled, measurementError = null) }
 
-            is TemplateEditorAction.DeviceToggled -> _uiState.update { state ->
-                state.copy(
-                    selectedDeviceIds = if (action.selected) state.selectedDeviceIds + action.deviceId else state.selectedDeviceIds - action.deviceId,
-                )
-            }
+            is TemplateEditorAction.PrepCountdownChanged ->
+                _uiState.update { it.copy(prepCountdownSeconds = action.seconds.coerceIn(TrackingSettingsStep.PREP_COUNTDOWN_SECONDS_RANGE)) }
+
+            is TemplateEditorAction.PreparationSoundsToggled ->
+                _uiState.update { it.copy(preparationSounds = action.enabled) }
 
             TemplateEditorAction.DismissSaveError -> _uiState.update { it.copy(saveError = null) }
 
@@ -285,14 +281,14 @@ class TemplateEditorViewModel @Inject constructor(
                     ?: (TrackingSettingsStep.DEFAULT_PAUSE_THRESHOLD_MILLIS / 1000)) * 1000,
                 pauseSoundAlert = state.pauseSoundAlert,
                 symmetryTracking = state.symmetryTracking,
+                prepCountdownSeconds = state.prepCountdownSeconds,
+                preparationSounds = state.preparationSounds,
             ),
             otherSteps = preservedSteps,
         )
         val now = Clock.System.now()
         val existing = loadedTemplate
-        // Lista modułów z bazy mogła jeszcze nie dojść, więc uwzględniamy też moduły zapisane w szablonie.
-        val knownDevices = (state.availableDevices + existing?.requiredDevices.orEmpty()).distinctBy { it.id }
-        val devices = knownDevices.filter { it.id in state.selectedDeviceIds }
+        val devices = existing?.requiredDevices.orEmpty()
         val template = if (state.mode == EditorMode.EDIT && existing != null) {
             existing.copy(
                 name = state.name.trim(),

@@ -46,6 +46,9 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     val READS_PER_FRAME_UUID:      UUID =  UUID.fromString("7A200002-2A1B-4C3D-8E5F-123456789ABC");
     val CCCD_UUID:      UUID =  UUID.fromString("00002902-0000-1000-8000-00805f9b34fb");
 
+    // 3 probki co 15 ms: firmware ustawia wtedy ODR 200 Hz, czyli ok. 66 ramek/s i 200 probek/s.
+    private val READS_PER_FRAME: Byte = 3
+
     private var bluetoothManager: BluetoothManager =
         context.getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
 
@@ -62,7 +65,8 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
     private var _connectionStatesFlow: MutableStateFlow<HashMap<String, DeviceConnectionState>> = MutableStateFlow(hashMapOf())
     override val connectionStatesFlow: SharedFlow<HashMap<String, DeviceConnectionState>> = _connectionStatesFlow.asStateFlow()
 
-    private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 64)
+    // Zapas na ok. 2,5 s przy 200 probkach/s z dwoch modulow, zeby wolniejszy odbiorca nie gubil probek.
+    private var _imuDataFlow: MutableSharedFlow<ImuData> = MutableSharedFlow(extraBufferCapacity = 1024)
     override val imuDataFlow: SharedFlow<ImuData> = _imuDataFlow.asSharedFlow()
 
     private val _receivedReadsPerFrameFlow = MutableStateFlow<HashMap<String, Int>>(hashMapOf())
@@ -220,6 +224,9 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             if(status == BluetoothGatt.GATT_SUCCESS)
             {
                 Log.d("BLE_MTU", "${gatt.device.address}: wynegocjowane MTU=$mtu")
+                // Dopiero po negocjacji MTU firmware przyjmuje wiecej niz 1 probke w ramce,
+                // a zadna inna operacja GATT juz nie trwa. Przy kazdym polaczeniu firmware wraca do 1.
+                this@BleSensorManager.setReadsPerFrame(gatt.device.address, READS_PER_FRAME)
             }
         }
 
@@ -240,8 +247,11 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
             if(characteristic.uuid == DATA_UUID && value.size >= 6)
             {
                 // Naglowek main.c: u32 timestampUs, u8 readsPerFrame, u8 sensorRanges.
+                // readsPerFrame to ustawiona liczba probek, od ktorej zalezy ODR. Po opoznieniu lacza
+                // firmware wysyla w jednej ramce wiecej zaleglych probek, wiec ich liczba wynika z dlugosci.
                 var readsPerFrame: Int = value[4].toInt() and 0xFF
-                if(readsPerFrame == 0 || value.size != 6 + readsPerFrame * 12)
+                val samplesInFrame: Int = (value.size - 6) / 12
+                if(readsPerFrame == 0 || samplesInFrame == 0 || value.size != 6 + samplesInFrame * 12)
                 {
                     Log.w("BLE_IMU", "Niepoprawna ramka: ${value.size} B, readsPerFrame=$readsPerFrame")
                     return
@@ -278,7 +288,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                 }
                 val sampleIntervalUs = 1_000_000L / odrHz
 
-                for(readIdx in 0 until readsPerFrame)
+                for(readIdx in 0 until samplesInFrame)
                 {
                     // Kolejnosc w FIFO BMI270/main.c: gyroX,Y,Z, potem accelX,Y,Z.
                     var gyroX: Short = buffer.short
@@ -291,7 +301,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                     // Timestamp w naglowku jest przyblizonym punktem odniesienia dla ostatniej
                     // probki. Starsze probki cofamy o rowne odstepy wynikajace z ODR BMI270.
                     // Maska zachowuje 32-bitowe zawijanie micros() po stronie mikrokontrolera.
-                    val sampleOffsetUs = (readsPerFrame - 1 - readIdx).toLong() * sampleIntervalUs
+                    val sampleOffsetUs = (samplesInFrame - 1 - readIdx).toLong() * sampleIntervalUs
                     val sampleControllerTimestampUs =
                         (controllerTimestampUs - sampleOffsetUs) and 0xFFFFFFFFL
 
@@ -321,7 +331,7 @@ class BleSensorManager(private var context: Context) : IBleSensorManager
                             "Device: ${parsedData.deviceId}\n" +
                                     "controllerTimestampUs: ${parsedData.controllerTimestampUs} us (czas odczytu FIFO)\n" +
                                     "receptionTimestampUs: ${parsedData.receptionTimestampUs} us\n" +
-                                    "readsPerFrame: $readsPerFrame\n" +
+                                    "readsPerFrame: $readsPerFrame, probek w ramce: $samplesInFrame\n" +
                                     "BLE refreshHz (stala): ${parsedData.refreshHz} Hz\n" +
                                     "Accel: X=${parsedData.accelX}, Y=${parsedData.accelY}, Z=${parsedData.accelZ}\n" +
                                     "Gyro:  X=${parsedData.gyroX}, Y=${parsedData.gyroY}, Z=${parsedData.gyroZ}\n" +

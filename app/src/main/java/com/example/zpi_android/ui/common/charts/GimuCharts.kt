@@ -62,6 +62,8 @@ data class ChartSeries(
     val label: String,
     val values: List<Double>,
     val color: Color,
+    /** Color of the line below zero, e.g. velocity downwards; null draws the whole line in [color]. */
+    val negativeColor: Color? = null,
 )
 
 object ChartColors {
@@ -69,6 +71,7 @@ object ChartColors {
     val Right = Color(0xFFA78BFA)
     val Primary = Cyan400
     val Secondary = Color(0xFF34D399)
+    val Caution = Color(0xFFFBBF24)
     val Warning = Red400
 }
 
@@ -100,7 +103,9 @@ fun GimuLineChart(
                 rememberLineCartesianLayer(
                     lineProvider = LineCartesianLayer.LineProvider.series(
                         visible.map { item ->
-                            LineCartesianLayer.rememberLine(fill = LineCartesianLayer.LineFill.single(Fill(item.color)), areaFill = null)
+                            val fill = item.negativeColor?.let { LineCartesianLayer.LineFill.double(Fill(item.color), Fill(it)) }
+                                ?: LineCartesianLayer.LineFill.single(Fill(item.color))
+                            LineCartesianLayer.rememberLine(fill = fill, areaFill = null)
                         },
                     ),
                     rangeProvider = rangeProvider,

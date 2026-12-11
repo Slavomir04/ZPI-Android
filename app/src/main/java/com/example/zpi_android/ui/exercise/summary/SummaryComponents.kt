@@ -40,8 +40,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.zpi_android.domain.exercise.BodySide
+import com.example.zpi_android.domain.exercise.ChartData
+import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTotals
+import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.ui.common.charts.ChartColors
@@ -55,6 +58,8 @@ import com.example.zpi_android.ui.exercise.formatAcceleration
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatPercent
+import com.example.zpi_android.ui.exercise.formatSeconds
+import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatVolume
 import com.example.zpi_android.ui.exercise.formatWeight
 import com.example.zpi_android.ui.exercise.setsCountLabel
@@ -65,6 +70,7 @@ import com.example.zpi_android.ui.theme.Slate500
 import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate900
 import com.example.zpi_android.ui.theme.Slate950
+import kotlin.math.abs
 
 private val TestAccent = Color(0xFFFBBF24)
 
@@ -113,6 +119,7 @@ fun SetSummaryContent(
     settings: TrackingSettingsStep,
     editable: Boolean,
     onCorrect: (reps: Int?, weightKg: Double?) -> Unit,
+    charts: SetCharts? = null,
 ) {
     if (editable) {
         record.repsMismatch(settings)?.let { mismatch ->
@@ -120,7 +127,9 @@ fun SetSummaryContent(
         }
     }
     SetStatistics(record, settings)
-    SetChartPanels(record, settings)
+    PauseBarsPanel(record, settings)
+    SetMotionCharts(record, settings, charts)
+    SetChartPanels(record, settings, showTrace = charts?.acceleration?.isDrawable != true)
     if (editable) SetCorrectionPanel(record, onCorrect)
 }
 
@@ -156,6 +165,21 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
         if (settings.movementDynamics || settings.symmetryTracking) {
             record.peakAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
+            for (direction in LiftDirection.entries) {
+                val stats = record.velocityStats(direction)
+                stats.mean?.let { mean ->
+                    add { m ->
+                        StatTile(
+                            "Śr. prędkość ${direction.label}",
+                            "${formatVelocity(mean)} m/s",
+                            m,
+                            note = "z ${stats.measuredReps} powtórzeń",
+                            highlight = direction == LiftDirection.UP,
+                        )
+                    }
+                }
+                stats.peak?.let { peak -> add { m -> StatTile("Maks. prędkość ${direction.label}", "${formatVelocity(peak)} m/s", m) } }
+            }
         }
         record.symmetry?.let { symmetry ->
             add { m ->
@@ -172,10 +196,137 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
     StatGrid(tiles)
 }
 
+/** Length of every bottom pause, coloured by how far it was from the pause time of the plan. */
 @Composable
-private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep) {
+private fun PauseBarsPanel(record: SetRecord, settings: TrackingSettingsStep) {
+    if (!settings.pauseTracking) return
+    val bars = record.pauseBars(settings.pauseThresholdMillis)
+    if (bars.isEmpty()) return
+    val series = PauseDeviation.entries.map { level ->
+        ChartSeries(
+            pauseDeviationLabel(level),
+            bars.map { if (it.deviation == level) (it.durationMs ?: 0L) / 1000.0 else 0.0 },
+            pauseDeviationColor(level),
+        )
+    }
+    AppPanel {
+        PanelTitle("Pauzy na dole", "Słupek n: pauza po n. powtórzeniu · w planie ${formatSeconds(settings.pauseThresholdMillis)} s")
+        GimuBarChart(series = series, yUnit = "s", stacked = true, xLabels = bars.map { "${it.afterRep}" })
+        ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        bars.forEach { bar -> PauseBarText(bar) }
+    }
+}
+
+@Composable
+private fun PauseBarText(bar: PauseBar) {
+    val duration = bar.durationMs
+    val deviationMs = bar.deviationMs
+    val deviation = bar.deviation
+    if (duration == null || deviationMs == null || deviation == null) {
+        Text("Po ${bar.afterRep}. powtórzeniu: brak zapisanej pauzy", color = Slate500, fontSize = 13.sp)
+        return
+    }
+    val difference = if (deviation == PauseDeviation.CLOSE) "" else " (${if (deviationMs > 0) "+" else "−"}${formatPause(abs(deviationMs))})"
+    Text(
+        "Po ${bar.afterRep}. powtórzeniu: ${formatPause(duration)}$difference",
+        color = if (deviation == PauseDeviation.CLOSE) Slate400 else pauseDeviationColor(deviation),
+        fontSize = 13.sp,
+    )
+}
+
+private fun pauseDeviationLabel(level: PauseDeviation): String = when (level) {
+    PauseDeviation.CLOSE -> "Do 1 s od planu"
+    PauseDeviation.NOTICEABLE -> "1–2 s od planu"
+    PauseDeviation.LARGE -> "Ponad 2 s od planu"
+}
+
+private fun pauseDeviationColor(level: PauseDeviation): Color = when (level) {
+    PauseDeviation.CLOSE -> ChartColors.Secondary
+    PauseDeviation.NOTICEABLE -> ChartColors.Caution
+    PauseDeviation.LARGE -> ChartColors.Warning
+}
+
+@Composable
+private fun SetMotionCharts(record: SetRecord, settings: TrackingSettingsStep, charts: SetCharts?) {
+    if (!settings.movementDynamics && !settings.symmetryTracking) return
+    val velocity = charts?.velocity?.takeIf { it.isDrawable }
+    velocity?.let { MotionChartPanel("Prędkość sztangi", "Dodatnia w górę, ujemna w dół; dryf usunięty po każdym ruchu", it, "m/s") }
+    charts?.acceleration?.takeIf { it.isDrawable }?.let { acceleration ->
+        if (velocity == null) {
+            Text("Brak wykresu prędkości: część ruchów tej serii nie została zmierzona.", color = Slate500, fontSize = 12.sp)
+        }
+        MotionChartPanel("Przyspieszenie sztangi", "W pionie, bez grawitacji", acceleration, "m/s²")
+    }
+    val byRepetition = LiftDirection.entries.associateWith { direction -> record.reps.map { it.meanVelocity(direction) } }
+    if (record.reps.count { rep -> LiftDirection.entries.any { rep.meanVelocity(it) != null } } >= 2) {
+        AppPanel {
+            PanelTitle("Średnia prędkość w powtórzeniach", velocityBarsSubtitle("Spadek pod koniec serii pokazuje zmęczenie", byRepetition))
+            VelocityBars(byRepetition)
+        }
+    }
+}
+
+/** Grouped bars of both directions; a missing measurement is drawn as 0, which the subtitle explains. */
+@Composable
+private fun VelocityBars(values: Map<LiftDirection, List<Double?>>) {
+    val series = values.filterValues { list -> list.any { it != null } }.map { (direction, list) ->
+        ChartSeries(direction.label.replaceFirstChar(Char::uppercase), list.map { it ?: 0.0 }, directionColor(direction))
+    }
+    GimuBarChart(series = series, yUnit = "m/s")
+    if (series.size > 1) ChartLegend(series)
+}
+
+private fun velocityBarsSubtitle(text: String, values: Map<LiftDirection, List<Double?>>): String {
+    val shown = values.values.filter { list -> list.any { it != null } }
+    return if (shown.any { list -> list.any { it == null } }) "$text · 0 = brak pomiaru" else text
+}
+
+private fun directionColor(direction: LiftDirection): Color = when (direction) {
+    LiftDirection.UP -> ChartColors.Primary
+    LiftDirection.DOWN -> ChartColors.Right
+}
+
+@Composable
+private fun MotionChartPanel(title: String, subtitle: String, chart: ChartData, unit: String) {
+    val x = chart.timesMs.map { it / 1000.0 }
+    val series = chart.series.map { item ->
+        ChartSeries(
+            chartLabel(item.key),
+            item.values.map(Float::toDouble),
+            chartColor(item.key),
+            negativeColor = directionColor(LiftDirection.DOWN).takeIf { item.key == ChartKeys.VELOCITY },
+        )
+    }
+    val legend = if (chart.series.any { it.key == ChartKeys.VELOCITY }) {
+        LiftDirection.entries.map { ChartSeries(it.label.replaceFirstChar(Char::uppercase), emptyList(), directionColor(it)) }
+    } else {
+        series.takeIf { it.size > 1 }.orEmpty()
+    }
+    val zoomHint = if ((x.lastOrNull() ?: 0.0) > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
+    AppPanel {
+        PanelTitle(title, subtitle + zoomHint)
+        GimuLineChart(x = x, series = series, yUnit = unit, xUnit = "s", minY = null, minVisibleX = TRACE_MIN_VISIBLE_SECONDS)
+        if (legend.isNotEmpty()) ChartLegend(legend)
+    }
+}
+
+private fun chartLabel(key: String): String = when (key) {
+    ChartKeys.LEFT -> "Lewe"
+    ChartKeys.RIGHT -> "Prawe"
+    ChartKeys.VELOCITY -> "Prędkość"
+    else -> "Przyspieszenie"
+}
+
+private fun chartColor(key: String): Color = when (key) {
+    ChartKeys.LEFT -> ChartColors.Left
+    ChartKeys.RIGHT -> ChartColors.Right
+    else -> ChartColors.Primary
+}
+
+@Composable
+private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, showTrace: Boolean) {
     val showsDynamics = settings.movementDynamics || settings.symmetryTracking
-    record.trace?.let { trace ->
+    record.trace?.takeIf { showTrace }?.let { trace ->
         val series = buildList {
             trace.left?.let { add(ChartSeries("Lewe", it.map(Float::toDouble), ChartColors.Left)) }
             trace.right?.let { add(ChartSeries("Prawe", it.map(Float::toDouble), ChartColors.Right)) }
@@ -372,6 +523,23 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
         if (settings.pauseTracking) {
             add { m -> StatTile("Pauzy", totals.totalPauseMs?.let(::formatPause) ?: "—", m, note = "łączny czas") }
         }
+        if (settings.movementDynamics || settings.symmetryTracking) {
+            for (direction in LiftDirection.entries) {
+                val stats = result.velocityStats(direction)
+                stats.mean?.let { mean ->
+                    add { m ->
+                        StatTile(
+                            "Śr. prędkość ${direction.label}",
+                            "${formatVelocity(mean)} m/s",
+                            m,
+                            note = "z ${stats.measuredReps} powtórzeń",
+                            highlight = direction == LiftDirection.UP,
+                        )
+                    }
+                }
+                stats.peak?.let { peak -> add { m -> StatTile("Maks. prędkość ${direction.label}", "${formatVelocity(peak)} m/s", m) } }
+            }
+        }
         totals.maxAccelerationMs2?.let { peak -> add { m -> StatTile("Maks. przyspieszenie", "${formatAcceleration(peak)} m/s²", m) } }
         if (settings.symmetryTracking) {
             add { m ->
@@ -397,6 +565,13 @@ private fun ExerciseCharts(result: ExerciseResult) {
         AppPanel {
             PanelTitle("Powtórzenia w seriach", "Z uwzględnieniem korekt")
             GimuBarChart(series = listOf(ChartSeries("Powtórzenia", sets.map { it.effectiveReps?.toDouble() ?: 0.0 }, ChartColors.Primary)), yUnit = "")
+        }
+    }
+    val bySet = LiftDirection.entries.associateWith { direction -> sets.map { it.velocityStats(direction).mean } }
+    if (bySet.values.any { list -> list.any { it != null } }) {
+        AppPanel {
+            PanelTitle("Średnia prędkość w seriach", velocityBarsSubtitle("Średnia z powtórzeń każdej serii", bySet))
+            VelocityBars(bySet)
         }
     }
     if (sets.any { it.volumeKg != null }) {

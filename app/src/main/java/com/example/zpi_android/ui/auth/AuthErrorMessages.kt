@@ -9,6 +9,9 @@ internal fun Throwable.toAuthMessage(): String = when (this) {
     is AuthException.EmailAlreadyRegistered -> "Konto z tym adresem e-mail już istnieje. Zaloguj się."
     is AuthException.WeakPassword -> "Hasło jest za słabe. Użyj dłuższego hasła z literami i cyframi."
     is AuthException.NetworkUnavailable -> "Brak połączenia z internetem. Spróbuj ponownie."
+    is AuthException.EmailNotConfirmed -> "Potwierdź adres e-mail, klikając link z wiadomości, i zaloguj się ponownie."
+    is AuthException.RateLimitExceeded -> "Zbyt wiele prób. Odczekaj chwilę i spróbuj ponownie."
+    is AuthException.ServiceUnavailable -> "Usługa logowania jest chwilowo niedostępna. Spróbuj ponownie później."
     is AuthException.NotAuthenticated -> "Nie jesteś zalogowany."
     is AuthException.PendingChanges ->
         "Część danych nie została jeszcze zsynchronizowana. Połącz się z internetem, poczekaj chwilę i spróbuj ponownie."
