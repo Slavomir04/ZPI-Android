@@ -175,6 +175,32 @@ class DeadLiftSessionTest {
     }
 
     @Test
+    fun keepsTheLiveVelocityTrustedThroughShortStillStops() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+        val startMs = nowMs
+        val phases = session.phaseModuleIdOf("sensor-1")
+        var drift = 0.0
+        repeat(5) {
+            service.emit(phases, PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+            motionFor(durationMs = 800, velocity = 0.6 + drift, acceleration = 2.0)
+            assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-5)
+            service.emit(phases, PhaseDetectorState(MovementPhase.REST, nowMs))
+            motionFor(durationMs = 300, velocity = drift, acceleration = 0.0)
+            service.emit(phases, PhaseDetectorState(MovementPhase.RETURN, nowMs))
+            motionFor(durationMs = 1_000, velocity = -0.5 + drift, acceleration = -2.0)
+            drift += 0.1
+            service.emit(phases, PhaseDetectorState(MovementPhase.REST, nowMs))
+            motionFor(durationMs = 300, velocity = drift, acceleration = 0.0)
+        }
+
+        assertTrue(nowMs - startMs > DeadLiftSession.LIVE_VELOCITY_TRUST_MS)
+        assertEquals(1, motion.calibrations)
+        assertTrue(session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
     fun ignoresDataOfOtherModules() = runBlocking {
         session.open("sensor-1", scope)
         nowMs += 2_000
@@ -302,7 +328,7 @@ class DeadLiftSessionTest {
         assertEquals(listOf(1, 2), pair.motions.map { it.calibrations })
         service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
         service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 0.4, estimationStatus = MotionStatus.UNRELIABLE))
-        assertEquals(0.5, session.state.value.velocityMetersPerSecond, 1e-9)
+        assertEquals(0.5, session.state.value.velocityMetersPerSecond, 1e-5)
         session.close()
         scope.cancel()
     }

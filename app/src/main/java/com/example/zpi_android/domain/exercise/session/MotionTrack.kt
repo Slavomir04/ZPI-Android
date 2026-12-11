@@ -14,12 +14,19 @@ internal data class MotionSample(
 /** Velocity of one movement after drift removal, at the times of the samples taken during it. */
 internal class CorrectedMovement(val times: LongArray, val velocities: DoubleArray)
 
+/** Velocity a motion module showed while the barbell stood still, so its live velocity error, at [atMs]. */
+internal data class ZeroPoint(val velocity: Double, val atMs: Long)
+
 /**
  * Data of one measuring module during a set: its samples, breaks in its data and the movements whose velocity
  * could be corrected. Drift is removed for every movement between two stops: the velocity is set to 0 at both
  * ends and the difference is removed linearly. The barbell stands still at both ends, so the velocity the module
  * shows there is its real error; a movement whose error exceeds [DeadLiftSetTracker.MAX_MOVEMENT_DRIFT], a movement
  * during a break, or before the module was levelled again after one, stays unmeasured instead of being guessed.
+ *
+ * The same error is measured live as a [zeroPoint] at every stop in which the barbell stands still for
+ * [DeadLiftSetTracker.ZERO_POINT_WINDOW_MS]. Stops are reported late, so a stop is searched from shortly before
+ * its start, also when the barbell has already moved on.
  */
 internal class MotionTrack(private val startedAtMs: Long) {
     val samples = ArrayList<MotionSample>()
@@ -28,10 +35,16 @@ internal class MotionTrack(private val startedAtMs: Long) {
         private set
     var isStill = false
         private set
+    var zeroPoint: ZeroPoint? = null
+        private set
 
     private val dataGaps = mutableListOf<LongRange>()
     private var unmeasuredSinceMs: Long? = null
     private var restCalibratedAtMs: Long? = null
+
+    /** Samples before this time show the module before its last levelling or break, so they give no zero point. */
+    private var zeroPointFloorMs = startedAtMs
+    private var zeroPointSearchFromMs = startedAtMs
 
     val hadDataGap: Boolean get() = dataGaps.isNotEmpty() || unmeasuredSinceMs != null
     val lastSampleMs: Long? get() = samples.lastOrNull()?.timeMs
@@ -45,14 +58,22 @@ internal class MotionTrack(private val startedAtMs: Long) {
         }
         samples += sample
         isStill = atRest && stillSince(phaseStartMs)
+        if (atRest) stillWindowEndingAt(samples.lastIndex)?.let(::takeZeroPoint)
     }
 
     fun onPhaseChanged() {
         isStill = false
     }
 
-    fun onRestStarted() {
+    fun onRestStarted(restStartMs: Long) {
         restCalibratedAtMs = null
+        zeroPointSearchFromMs = maxOf(restStartMs - DeadLiftSetTracker.ZERO_POINT_LOOKBACK_MS, zeroPointFloorMs)
+        for (end in samples.indices.reversed()) {
+            if (samples[end].timeMs - DeadLiftSetTracker.ZERO_POINT_WINDOW_MS < zeroPointSearchFromMs) break
+            val point = stillWindowEndingAt(end) ?: continue
+            takeZeroPoint(point)
+            break
+        }
     }
 
     fun takeRestCalibration(): Boolean {
@@ -63,11 +84,17 @@ internal class MotionTrack(private val startedAtMs: Long) {
         restCalibratedAtMs = nowMs
         unmeasuredSinceMs?.let { dataGaps += it..nowMs }
         unmeasuredSinceMs = null
+        zeroPoint = ZeroPoint(0.0, nowMs)
+        zeroPointFloorMs = nowMs + 1
+        zeroPointSearchFromMs = zeroPointFloorMs
         return true
     }
 
     fun beginUnmeasured(sinceMs: Long) {
         if (unmeasuredSinceMs == null) unmeasuredSinceMs = maxOf(sinceMs, startedAtMs)
+        zeroPoint = null
+        zeroPointFloorMs = (lastSampleMs ?: startedAtMs) + 1
+        zeroPointSearchFromMs = maxOf(zeroPointSearchFromMs, zeroPointFloorMs)
     }
 
     fun finish(endMs: Long) {
@@ -107,9 +134,36 @@ internal class MotionTrack(private val startedAtMs: Long) {
         val window = samples.takeLastWhile { it.timeMs >= nowMs - DeadLiftSetTracker.STILL_WINDOW_MS }
         if (window.first().timeMs < phaseStartMs) return false
         if (window.last().timeMs - window.first().timeMs < DeadLiftSetTracker.STILL_WINDOW_MS * MIN_WINDOW_COVERAGE) return false
-        return listOf(MotionSample::accelerationX, MotionSample::accelerationY, MotionSample::accelerationZ)
-            .all { axis -> window.maxOf(axis) - window.minOf(axis) <= DeadLiftSetTracker.STILL_ACCELERATION_RANGE }
+        return window.isSteady()
     }
+
+    /**
+     * Zero point from the window of [DeadLiftSetTracker.ZERO_POINT_WINDOW_MS] ending at sample [end], when the barbell
+     * stands still in it. A short window can also catch a steady movement, so the vertical acceleration must be near
+     * zero too.
+     */
+    private fun stillWindowEndingAt(end: Int): ZeroPoint? {
+        val endMs = samples[end].timeMs
+        val startMs = endMs - DeadLiftSetTracker.ZERO_POINT_WINDOW_MS
+        if (startMs < zeroPointSearchFromMs) return null
+        var start = end
+        while (start > 0 && samples[start - 1].timeMs >= startMs) start--
+        val window = samples.subList(start, end + 1)
+        if (endMs - window.first().timeMs < DeadLiftSetTracker.ZERO_POINT_WINDOW_MS * MIN_WINDOW_COVERAGE) return null
+        if (!window.isSteady()) return null
+        if (abs(window.sumOf { it.accelerationY } / window.size) > DeadLiftSetTracker.STILL_ACCELERATION_RANGE) return null
+        val velocities = window.map { it.velocity }.sorted()
+        return ZeroPoint(velocities[velocities.size / 2], endMs)
+    }
+
+    private fun takeZeroPoint(point: ZeroPoint) {
+        val current = zeroPoint
+        if (current == null || point.atMs > current.atMs) zeroPoint = point
+    }
+
+    private fun List<MotionSample>.isSteady(): Boolean =
+        listOf(MotionSample::accelerationX, MotionSample::accelerationY, MotionSample::accelerationZ)
+            .all { axis -> maxOf(axis) - minOf(axis) <= DeadLiftSetTracker.STILL_ACCELERATION_RANGE }
 
     private fun correctedMovement(startMs: Long, endMs: Long, movementSamples: List<MotionSample>): CorrectedMovement? {
         if (movementSamples.size < 2) return null
