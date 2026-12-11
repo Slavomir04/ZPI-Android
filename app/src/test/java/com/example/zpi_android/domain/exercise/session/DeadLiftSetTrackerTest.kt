@@ -70,6 +70,72 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
+    fun measuresTheVelocityErrorAtStopsShorterThanThePhaseDelay() {
+        val segments = shortStops()
+        val lift = Lift(segments, driftPerSecond = 0.1)
+        lift.run()
+
+        val stops = segments.filter { it.phase == REST && it.durationMs < DeadLiftSetTracker.STILL_WINDOW_MS }
+        assertTrue(lift.calibrationTimes.none { time -> stops.any { time in it.startMs until it.startMs + it.durationMs } })
+        for (stop in stops) assertTrue(lift.zeroPoints.any { it.atMs in stop.startMs until stop.startMs + stop.durationMs })
+        for (point in lift.zeroPoints) {
+            assertEquals(REST, lift.segmentAt(point.atMs).phase)
+            if (point.atMs !in lift.calibrationTimes) {
+                assertEquals(0.1 * (point.atMs - lift.startedAtMs) / 1_000.0, point.velocity, 0.02)
+            }
+        }
+    }
+
+    @Test
+    fun setsTheZeroPointToZeroAtEveryRestCalibration() {
+        val lift = Lift(threeRepetitions(), driftPerSecond = 0.1)
+        lift.run()
+
+        assertEquals(lift.calibrationTimes.map { ZeroPoint(0.0, it) }, lift.calibrationZeroPoints)
+    }
+
+    @Test
+    fun takesNoZeroPointWhileTheBarbellKeepsMoving() {
+        val tracker = DeadLiftSetTracker(0)
+        var timeMs = 0L
+        fun moveFor(durationMs: Long) {
+            val endMs = timeMs + durationMs
+            while (timeMs < endMs) {
+                timeMs += SAMPLE_PERIOD_MS
+                tracker.onMotion(MotionSample(timeMs, 0.3, 0.0, 2.0 * sin(timeMs / 50.0), 0.0))
+            }
+        }
+        tracker.onPhase(OUTBOUND, 0)
+        moveFor(1_000)
+        tracker.onPhase(REST, timeMs - LAG_MS)
+        moveFor(500)
+
+        assertNull(tracker.zeroPoint())
+    }
+
+    @Test
+    fun forgetsTheZeroPointAfterABreakInData() {
+        val tracker = DeadLiftSetTracker(0)
+        var timeMs = 0L
+        fun standFor(durationMs: Long, velocity: Double) {
+            val endMs = timeMs + durationMs
+            while (timeMs < endMs) {
+                timeMs += SAMPLE_PERIOD_MS
+                tracker.onMotion(MotionSample(timeMs, velocity, 0.0, 0.0, 0.0))
+            }
+        }
+        standFor(300, velocity = 0.2)
+        assertEquals(0.2, tracker.zeroPoint()!!.velocity, 1e-9)
+
+        tracker.beginUnmeasured(timeMs)
+        assertNull(tracker.zeroPoint())
+        standFor(100, velocity = 0.5)
+        assertNull(tracker.zeroPoint())
+        standFor(200, velocity = 0.5)
+        assertEquals(0.5, tracker.zeroPoint()!!.velocity, 1e-9)
+    }
+
+    @Test
     fun reportsStillnessOnlyDuringAConfirmedStop() {
         val lift = Lift(threeRepetitions())
         lift.run()
@@ -98,15 +164,41 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
-    fun leavesAMovementWithImplausibleDriftUnmeasured() {
+    fun approximatesAMovementWithLargeDriftFromTheStillStopsAroundIt() {
         val lift = Lift(threeRepetitions(), driftBurst = 1_000L..1_800L)
         val result = lift.run()
 
         assertEquals(3, result.repetitions.size)
-        assertNull(result.repetitions.first().meanConcentricVelocityMetersPerSecond)
-        assertNull(result.velocity)
-        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions.last().meanConcentricVelocityMetersPerSecond!!, 0.02)
-        assertEquals(2 / PI * LOWER_VELOCITY, result.repetitions.first().meanEccentricVelocityMetersPerSecond!!, 0.02)
+        val first = result.repetitions.first()
+        assertEquals(2 / PI * PULL_VELOCITY, first.meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertTrue(first.concentricApproximate)
+        assertEquals(2 / PI * LOWER_VELOCITY, first.meanEccentricVelocityMetersPerSecond!!, 0.02)
+        assertTrue(!first.eccentricApproximate)
+        assertTrue(!result.repetitions.last().concentricApproximate)
+
+        val velocity = result.velocity!!
+        val approximate = velocity.approximateRangesMs.single()
+        assertTrue(approximate.first >= 1_000 && approximate.last <= 1_800)
+        assertTrue(velocity.missingRangesMs.isEmpty())
+        assertTrue(result.toSetRecord(1, null, TrackingSettingsStep()).reps.first().concentricVelocityApproximate)
+        assertEquals(1, result.toSetCharts(1).velocity!!.approximateRanges.size)
+    }
+
+    @Test
+    fun anchorsAnApproximationAtTheEndWhereTheBarbellReallyStood() {
+        val repetition = pullWithAFalseStopAtTheTop(driftPerSecond = 0.05).repetitions.single()
+
+        assertTrue(repetition.concentricApproximate)
+        assertEquals(FALSE_STOP_PEAK * (1 - cos(0.6 * PI)) / (0.6 * PI), repetition.meanConcentricVelocityMetersPerSecond!!, 0.03)
+    }
+
+    @Test
+    fun leavesOutAnImplausibleApproximation() {
+        val result = pullWithAFalseStopAtTheTop(driftPerSecond = 6.0)
+
+        assertNull(result.repetitions.single().meanConcentricVelocityMetersPerSecond)
+        val missing = result.velocity!!.missingRangesMs.single()
+        assertTrue(missing.first >= 1_000 && missing.last <= 1_600 && missing.last - missing.first > 500)
     }
 
     @Test
@@ -125,19 +217,23 @@ class DeadLiftSetTrackerTest {
         assertEquals(3, result.repetitions.size)
         assertTrue(result.hadDataGap)
         assertNull(result.repetitions[1].meanConcentricVelocityMetersPerSecond)
-        assertNull(result.velocity)
+        val velocity = result.velocity!!
+        assertTrue(velocity.missingRangesMs.isNotEmpty())
+        assertTrue(velocity.approximateRangesMs.isEmpty())
         assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
         assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[2].meanConcentricVelocityMetersPerSecond!!, 0.02)
     }
 
     @Test
-    fun measuresAgainOnlyAfterTheNextRestCalibration() {
+    fun approximatesMovementsUntilTheNextRestCalibration() {
         val result = Lift(threeRepetitions(), unmeasuredFrom = 2_496L).run()
 
         assertTrue(result.hadDataGap)
         assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
-        assertNull(result.repetitions[0].meanEccentricVelocityMetersPerSecond)
+        assertEquals(2 / PI * LOWER_VELOCITY, result.repetitions[0].meanEccentricVelocityMetersPerSecond!!, 0.02)
+        assertTrue(result.repetitions[0].eccentricApproximate)
         assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[1].meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertTrue(!result.repetitions[1].concentricApproximate)
     }
 
     @Test
@@ -233,6 +329,16 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
+    fun comparesBothEndsOnlyWhenNeitherModuleApproximatedThePull() {
+        val result = Lift(threeRepetitions(), driftBurst = 1_000L..1_800L, right = RightModule(velocityScale = 0.8)).run()
+
+        assertTrue(result.repetitions[0].concentricApproximate)
+        assertEquals(0.9 * 2 / PI * PULL_VELOCITY, result.repetitions[0].meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertNull(result.repetitions[0].symmetry)
+        assertEquals(80.0, result.repetitions[1].symmetry!!.percent.toDouble(), 1.0)
+    }
+
+    @Test
     fun keepsMeasuringWithOneModuleWhenTheOtherStopsSending() {
         val lift = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8, stopsAt = 4_200))
         val result = lift.run()
@@ -306,6 +412,8 @@ class DeadLiftSetTrackerTest {
         val startedAtMs: Long = 1_000_000,
     ) {
         val calibrationTimes = mutableListOf<Long>()
+        val calibrationZeroPoints = mutableListOf<ZeroPoint?>()
+        val zeroPoints = mutableListOf<ZeroPoint>()
         val rightCalibrationTimes = mutableListOf<Long>()
         val stillTimes = mutableListOf<Long>()
 
@@ -369,7 +477,11 @@ class DeadLiftSetTrackerTest {
                 }
                 tracker.onMotion(sample(timeMs, 1.0), leftId)
                 if (tracker.isStillAtRest) stillTimes += timeMs
-                if (tracker.takeRestCalibration(leftId)) calibrationTimes += timeMs
+                if (tracker.takeRestCalibration(leftId)) {
+                    calibrationTimes += timeMs
+                    calibrationZeroPoints += tracker.zeroPoint(leftId)
+                }
+                tracker.zeroPoint(leftId)?.takeIf { it != zeroPoints.lastOrNull() }?.let { zeroPoints += it }
                 timeMs += SAMPLE_PERIOD_MS
             }
             return tracker.finish(endMs)
@@ -402,7 +514,42 @@ class DeadLiftSetTrackerTest {
             )
         }
 
+    /**
+     * One pull of [FALSE_STOP_PEAK] m/s lasting 1 s, which the phase detector ends with a stop at 60 % of it while
+     * the barbell still rises, and reports 600 ms late.
+     */
+    private fun pullWithAFalseStopAtTheTop(driftPerSecond: Double): DeadLiftSetResult {
+        val tracker = DeadLiftSetTracker(0)
+        var timeMs = 0L
+        fun velocity(t: Long) = if (t in 1_000L..2_000L) FALSE_STOP_PEAK * sin(PI * (t - 1_000) / 1_000.0) else 0.0
+        fun acceleration(t: Long) = if (t in 1_000L..2_000L) FALSE_STOP_PEAK * PI * cos(PI * (t - 1_000) / 1_000.0) else 0.0
+        fun feedUntil(endMs: Long) {
+            while (timeMs < endMs) {
+                timeMs += SAMPLE_PERIOD_MS
+                tracker.onMotion(MotionSample(timeMs, velocity(timeMs) + driftPerSecond * timeMs / 1_000.0, 0.0, acceleration(timeMs), 0.0))
+            }
+        }
+        feedUntil(1_000)
+        tracker.onPhase(OUTBOUND, 1_000)
+        feedUntil(2_200)
+        tracker.onPhase(REST, 1_600)
+        feedUntil(3_000)
+        return tracker.finish(3_000)
+    }
+
+    /** Repetitions whose stops are shorter than the phase delay and than the still window of a rest calibration. */
+    private fun shortStops(): List<Segment> = listOf(Segment(REST, 1_000)) +
+        (1..3).flatMap {
+            listOf(
+                Segment(OUTBOUND, 800),
+                Segment(REST, 300),
+                Segment(RETURN, 1_000),
+                Segment(REST, if (it == 3) 2_000 else 300),
+            )
+        }
+
     private companion object {
+        const val FALSE_STOP_PEAK = 1.4
         const val PULL_VELOCITY = 0.8
         const val LOWER_VELOCITY = 0.6
         const val LAG_MS = 700L
