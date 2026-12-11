@@ -1,11 +1,14 @@
 package com.example.zpi_android.ui.exercise.training
 
+import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
+import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.session.Repetition
+import com.example.zpi_android.domain.exercise.session.RepetitionSymmetry
 import com.example.zpi_android.domain.exercise.trainingPlan
 import kotlin.time.Instant
 import org.junit.Assert.assertEquals
@@ -93,6 +96,51 @@ class TrainingLogicTest {
         assertEquals(5, corrected.detectedReps)
         assertEquals(4, corrected.effectiveReps)
         assertEquals(90.0, corrected.effectiveWeightKg!!, 0.0)
+    }
+
+    @Test
+    fun keepsTheModulesOfTheSessionWhileTheyAreConnected() {
+        assertEquals(listOf("B"), chooseModules(connected = listOf("A", "B"), inSession = listOf("B"), required = 1))
+        assertEquals(listOf("A"), chooseModules(connected = listOf("A", "C"), inSession = listOf("B"), required = 1))
+        assertEquals(listOf("B", "A"), chooseModules(connected = listOf("A", "B", "C"), inSession = listOf("B"), required = 2))
+        assertEquals(listOf("C"), chooseModules(connected = listOf("C"), inSession = listOf("A", "B"), required = 2))
+    }
+
+    @Test
+    fun assignsSidesByAddressUntilTheUserSwapsThem() {
+        val sides = sidesFor(listOf("BB:02", "AA:01"), chosen = null)!!
+        assertEquals("AA:01", sides.leftDeviceId)
+        assertEquals(SideAssignment.Method.MANUAL, sides.method)
+
+        val swapped = sides.swapped()
+        assertEquals(swapped, sidesFor(listOf("AA:01", "BB:02"), chosen = swapped))
+        assertEquals("AA:01", sidesFor(listOf("AA:01", "CC:03"), chosen = swapped)!!.leftDeviceId)
+        assertNull(sidesFor(listOf("AA:01"), chosen = swapped))
+    }
+
+    @Test
+    fun keepsTheLastSidesOfTheExercise() {
+        val sides = SideAssignment("AA:01", "BB:02", SideAssignment.Method.MANUAL)
+        val exercise = newTrainingExercise(template, template.trainingPlan(), startedAtMs = 10_000)
+            .withRecordedSet(set(1, reps = 5), nowMs = 20_000, sides = sides)
+            .withRecordedSet(set(2, reps = 3), nowMs = 30_000)
+
+        assertEquals(sides, exercise.result!!.sideAssignment)
+    }
+
+    @Test
+    fun movesTheBubbleTowardsTheFasterSide() {
+        assertEquals(0f, levelOffset(null), 0f)
+        assertEquals(0f, levelOffset(RepetitionSymmetry(100, null)), 0f)
+        assertEquals(-0.5f, levelOffset(RepetitionSymmetry(85, BodySide.LEFT)), 1e-6f)
+        assertEquals(1f, levelOffset(RepetitionSymmetry(40, BodySide.RIGHT)), 0f)
+        assertEquals("86 % · przewaga prawej", symmetryText(RepetitionSymmetry(86, BodySide.RIGHT)))
+    }
+
+    @Test
+    fun shortensModuleAddresses() {
+        assertEquals("…3F:A1", shortDeviceId("D4:8A:FC:12:3F:A1"))
+        assertEquals("module", shortDeviceId("module"))
     }
 
     private fun set(number: Int, reps: Int) = SetRecord(

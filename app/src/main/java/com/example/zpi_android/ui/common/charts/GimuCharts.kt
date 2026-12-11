@@ -71,6 +71,7 @@ object ChartColors {
     val Right = Color(0xFFA78BFA)
     val Primary = Cyan400
     val Secondary = Color(0xFF34D399)
+    val Caution = Color(0xFFFBBF24)
     val Warning = Red400
 }
 

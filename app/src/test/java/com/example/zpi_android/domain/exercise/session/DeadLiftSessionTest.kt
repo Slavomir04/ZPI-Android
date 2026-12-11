@@ -1,6 +1,7 @@
 package com.example.zpi_android.domain.exercise.session
 
 import com.example.zpi_android.data.ImuData
+import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.module.IModule
 import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.modules.motion.IMotionModule
@@ -45,8 +46,8 @@ class DeadLiftSessionTest {
     fun registersBothModulesOnTheChosenDevice() = runBlocking {
         session.open("sensor-1", scope)
 
-        assertEquals(setOf("sensor-1"), service.routes[session.phaseModuleId])
-        assertEquals(setOf("sensor-1"), service.routes[session.motionModuleId])
+        assertEquals(setOf("sensor-1"), service.routes[session.phaseModuleIdOf("sensor-1")])
+        assertEquals(setOf("sensor-1"), service.routes[session.motionModuleIdOf("sensor-1")])
         assertThrows(IllegalStateException::class.java) { runBlocking { session.open("sensor-1", scope) } }
         close()
     }
@@ -75,15 +76,15 @@ class DeadLiftSessionTest {
         motionFor(durationMs = 600, velocity = 0.0, acceleration = 0.0)
         assertEquals(2, motion.calibrations)
 
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 600))
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 600))
         motionFor(durationMs = 800, velocity = 0.6, acceleration = 2.0)
         assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-5)
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.RETURN, startMs + 1_400))
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.RETURN, startMs + 1_400))
         motionFor(durationMs = 800, velocity = -0.5, acceleration = -2.0)
         assertEquals(1, session.state.value.repetitionCount)
         assertEquals(2, motion.calibrations)
 
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.REST, startMs + 2_200))
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.REST, startMs + 2_200))
         motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
         assertEquals(3, motion.calibrations)
         assertEquals(2_200L, session.state.value.currentBottomPauseStartOffsetMs)
@@ -103,7 +104,7 @@ class DeadLiftSessionTest {
     @Test
     fun ignoresModuleDataWhenNoSetIsInProgress() = runBlocking {
         session.open("sensor-1", scope)
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
         motionFor(durationMs = 400, velocity = 0.0, acceleration = 0.0)
 
         assertEquals(0, motion.calibrations)
@@ -127,7 +128,7 @@ class DeadLiftSessionTest {
         motion.failCalibration = true
         sensorSample()
         assertNull(session.state.value.dataMissingSinceMs)
-        assertEquals(listOf(session.phaseModuleId, session.motionModuleId), service.resets)
+        assertEquals(listOf(session.phaseModuleIdOf("sensor-1"), session.motionModuleIdOf("sensor-1")), service.resets)
         assertEquals(1, motion.calibrations)
 
         motion.failCalibration = false
@@ -163,7 +164,7 @@ class DeadLiftSessionTest {
     fun trustsTheLiveVelocityAfterACalibrationDespiteTheModuleErrorEstimate() = runBlocking {
         session.open("sensor-1", scope)
         assertTrue(session.startSet())
-        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
         movingFor(steps = 3)
         assertTrue(session.state.value.isMotionReliable)
 
@@ -197,6 +198,139 @@ class DeadLiftSessionTest {
         scope.cancel()
     }
 
+    @Test
+    fun registersModulesOnEveryChosenDevice() = runBlocking {
+        val pair = TwoModules()
+        pair.session.open(listOf("sensor-1", "sensor-2"), scope)
+
+        for (deviceId in listOf("sensor-1", "sensor-2")) {
+            assertEquals(setOf(deviceId), service.routes[pair.session.phaseModuleIdOf(deviceId)])
+            assertEquals(setOf(deviceId), service.routes[pair.session.motionModuleIdOf(deviceId)])
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { TwoModules().session.open(listOf("sensor-1", "sensor-1"), scope) }
+        }
+        pair.session.close()
+        assertTrue(service.modules.isEmpty())
+        scope.cancel()
+    }
+
+    @Test
+    fun followsTheOtherPhaseDetectorWhenTheFirstModuleStopsSending() = runBlocking {
+        val pair = TwoModules()
+        val session = pair.session
+        session.open(listOf("sensor-1", "sensor-2"), scope)
+        assertTrue(session.startSet(SideAssignment("sensor-1", "sensor-2", SideAssignment.Method.MANUAL)))
+        val startMs = nowMs
+
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 100))
+        service.emit(session.phaseModuleIdOf("sensor-2"), PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 120))
+        repeat(20) {
+            nowMs += 84
+            sensorSample(deviceId = "sensor-2")
+        }
+        session.checkData()
+        assertTrue(service.resets.isEmpty())
+        assertEquals(setOf("sensor-1"), session.state.value.missingDeviceIds)
+        assertNull(session.state.value.dataMissingSinceMs)
+
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.REST, startMs + 900))
+        service.emit(session.phaseModuleIdOf("sensor-2"), PhaseDetectorState(MovementPhase.RETURN, startMs + 1_000))
+        assertEquals(MovementPhase.RETURN, session.state.value.phase)
+        assertEquals(1, session.state.value.repetitionCount)
+        assertEquals(1_000L, session.state.value.repetitions.single().endOffsetMs)
+
+        nowMs += 2_000
+        session.checkData()
+        assertEquals(setOf("sensor-1", "sensor-2"), session.state.value.missingDeviceIds)
+        assertEquals(nowMs - 2_000, session.state.value.dataMissingSinceMs)
+        session.close()
+        scope.cancel()
+    }
+
+    @Test
+    fun startsASetWhenOneOfTwoModulesCanBeCalibrated() = runBlocking {
+        val pair = TwoModules()
+        val session = pair.session
+        session.open(listOf("sensor-1", "sensor-2"), scope)
+        pair.motions[1].failCalibration = true
+        assertTrue(session.startSet())
+        assertEquals(listOf(1, 0), pair.motions.map { it.calibrations })
+        assertEquals(listOf(1, 0), pair.detectors.map { it.calibrations })
+
+        pair.motions[1].failCalibration = false
+        sensorSample(deviceId = "sensor-2")
+        sensorSample(deviceId = "sensor-2")
+        assertEquals(listOf(1, 1), pair.motions.map { it.calibrations })
+        assertEquals(listOf(1, 1), pair.detectors.map { it.calibrations })
+
+        assertTrue(session.finishSet()!!.hadDataGap)
+        session.close()
+        scope.cancel()
+    }
+
+    @Test
+    fun rejectsSidesOfOtherModules() = runBlocking {
+        val pair = TwoModules()
+        pair.session.open(listOf("sensor-1", "sensor-2"), scope)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            runBlocking { pair.session.startSet(SideAssignment("sensor-1", "sensor-3", SideAssignment.Method.MANUAL)) }
+        }
+        pair.session.close()
+        scope.cancel()
+    }
+
+    @Test
+    fun averagesTheLiveVelocityOfModulesLevelledAtAStop() = runBlocking {
+        val pair = TwoModules()
+        val session = pair.session
+        session.open(listOf("sensor-1", "sensor-2"), scope)
+        pair.motions[1].failCalibration = true
+        assertTrue(session.startSet())
+        service.emit(session.motionModuleIdOf("sensor-1"), MotionState(velY = 0.6, estimationStatus = MotionStatus.UNRELIABLE))
+        service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 3.0, estimationStatus = MotionStatus.UNRELIABLE))
+        assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-9)
+        assertTrue(session.state.value.isMotionReliable)
+
+        pair.motions[1].failCalibration = false
+        sensorSample(deviceId = "sensor-2")
+        service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 0.4, estimationStatus = MotionStatus.UNRELIABLE))
+        assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-9)
+
+        pair.stillFor(durationMs = 700, deviceId = "sensor-2")
+        assertEquals(listOf(1, 2), pair.motions.map { it.calibrations })
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 0.4, estimationStatus = MotionStatus.UNRELIABLE))
+        assertEquals(0.5, session.state.value.velocityMetersPerSecond, 1e-9)
+        session.close()
+        scope.cancel()
+    }
+
+    /** Session over two modules, each with its own fake phase detector and motion module. */
+    private inner class TwoModules {
+        val detectors = mutableListOf<FakePhaseDetector>()
+        val motions = mutableListOf<FakeMotionModule>()
+        val session = DeadLiftSession(
+            modules = service,
+            sensorData = sensorData,
+            createPhaseDetector = { FakePhaseDetector().also { detectors += it } },
+            createMotionModule = { FakeMotionModule().also { motions += it } },
+            clock = { nowMs },
+            finishDelayMs = 0,
+            watchdogPeriodMs = 3_600_000,
+        )
+
+        /** Barbell standing still at the module [deviceId]. */
+        fun stillFor(durationMs: Long, deviceId: String) {
+            val endMs = nowMs + durationMs
+            while (nowMs < endMs) {
+                nowMs += 16
+                service.emit(session.motionModuleIdOf(deviceId), MotionState(velY = nowMs % 1_000 * 1e-9, estimationStatus = MotionStatus.TRACKING))
+            }
+        }
+    }
+
     private fun motionFor(durationMs: Long, velocity: Double, acceleration: Double) {
         val endMs = nowMs + durationMs
         while (nowMs < endMs) {
@@ -206,7 +340,7 @@ class DeadLiftSessionTest {
                 accY = acceleration,
                 estimationStatus = MotionStatus.TRACKING,
             )
-            service.emit(session.motionModuleId, motion.current)
+            service.emit(session.motionModuleIdOf("sensor-1"), motion.current)
         }
     }
 
@@ -215,7 +349,7 @@ class DeadLiftSessionTest {
         repeat(steps) { step ->
             nowMs += 150
             sensorSample()
-            service.emit(session.motionModuleId, MotionState(velY = 0.4 + step * 1e-3, estimationStatus = MotionStatus.UNRELIABLE))
+            service.emit(session.motionModuleIdOf("sensor-1"), MotionState(velY = 0.4 + step * 1e-3, estimationStatus = MotionStatus.UNRELIABLE))
         }
     }
 

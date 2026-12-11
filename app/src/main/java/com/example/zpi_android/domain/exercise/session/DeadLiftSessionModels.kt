@@ -4,9 +4,12 @@ import com.example.zpi_android.domain.exercise.ChartData
 import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.PauseRecord
 import com.example.zpi_android.domain.exercise.RepRecord
+import com.example.zpi_android.domain.exercise.RepSymmetryRecord
 import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
+import com.example.zpi_android.domain.exercise.SideAssignment
+import com.example.zpi_android.domain.exercise.SymmetryRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise_data.charts.ChartSimplifier
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
@@ -14,7 +17,8 @@ import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 /**
  * One deadlift repetition: pulling the barbell up from the floor and lowering it back.
  * Times are in ms from the start of the set. Velocities are null until the movement has ended
- * and when it could not be measured.
+ * and when it could not be measured; with two modules they are the mean of both ends of the
+ * barbell, or of the one that was measured.
  */
 data class Repetition(
     val number: Int,
@@ -26,6 +30,8 @@ data class Repetition(
     /** Speed of lowering the barbell in m/s, positive; null as the upward velocities. */
     val meanEccentricVelocityMetersPerSecond: Double? = null,
     val peakEccentricVelocityMetersPerSecond: Double? = null,
+    /** Experimental; null with one module or when either module did not measure the pull. */
+    val symmetry: RepetitionSymmetry? = null,
 )
 
 /** Rest on the floor between lowering the barbell and the next pull, in ms from the start of the set. */
@@ -43,10 +49,12 @@ data class DeadLiftSessionState(
     val currentBottomPauseStartOffsetMs: Long? = null,
     /** Current vertical barbell velocity from the motion module, upwards positive. */
     val velocityMetersPerSecond: Double = 0.0,
-    /** False before the motion module is calibrated and when it has not been calibrated at a stop for long. */
+    /** False before a motion module is calibrated and when none has been calibrated at a stop for long. */
     val isMotionReliable: Boolean = false,
-    /** Epoch ms of the last data from the module when none has arrived for [DeadLiftSetTracker.DATA_GAP_MS]. */
+    /** Epoch ms of the last data from any module when none has arrived from all of them for [DeadLiftSetTracker.DATA_GAP_MS]. */
     val dataMissingSinceMs: Long? = null,
+    /** Modules that have sent no data for [DeadLiftSetTracker.DATA_GAP_MS]. */
+    val missingDeviceIds: Set<String> = emptySet(),
 ) {
     val isSetInProgress: Boolean get() = setStartedAtMs != null
     val repetitionCount: Int get() = repetitions.size
@@ -64,8 +72,13 @@ data class DeadLiftSetResult(
     val hadDataGap: Boolean,
     /** Vertical velocity after drift removal; null when some movement could not be measured reliably. */
     val velocity: MotionCurve?,
-    /** Vertical acceleration without gravity. */
+    /** Vertical acceleration without gravity; with sides assigned it is given per side instead. */
     val acceleration: MotionCurve?,
+    /** Null when the left module stopped sending data during the set. */
+    val accelerationLeft: MotionCurve? = null,
+    val accelerationRight: MotionCurve? = null,
+    /** Sides of the two modules during the set; null with one module. */
+    val sides: SideAssignment? = null,
 )
 
 fun DeadLiftSetResult.toSetRecord(
@@ -93,19 +106,40 @@ fun DeadLiftSetResult.toSetRecord(
             peakEccentricVelocityMetersPerSecond = it.peakEccentricVelocityMetersPerSecond,
         )
     },
+    symmetry = if (settings.symmetryTracking && sides != null) symmetryRecord() else null,
+)
+
+/** Repetitions without symmetry are left out, so a record without repetitions means it could not be measured. */
+fun DeadLiftSetResult.symmetryRecord(): SymmetryRecord = SymmetryRecord(
+    algorithmVersion = RepetitionSymmetry.ALGORITHM_VERSION,
+    isTestResult = true,
+    reps = repetitions.mapNotNull { repetition ->
+        repetition.symmetry?.let { RepSymmetryRecord(repetition.number, it.percent, it.dominantSide) }
+    },
 )
 
 fun DeadLiftSetResult.toSetCharts(setNumber: Int): SetCharts = SetCharts(
     setNumber = setNumber,
     velocity = velocity?.toChart(ChartKeys.VELOCITY, ChartSimplifier.VELOCITY_EPSILON),
-    acceleration = acceleration?.toChart(ChartKeys.COMBINED, ChartSimplifier.ACCELERATION_EPSILON),
+    acceleration = if (sides != null) {
+        chartOf(mapOfNotNull(ChartKeys.LEFT to accelerationLeft, ChartKeys.RIGHT to accelerationRight), ChartSimplifier.ACCELERATION_EPSILON)
+    } else {
+        acceleration?.toChart(ChartKeys.COMBINED, ChartSimplifier.ACCELERATION_EPSILON)
+    },
 )
 
-private fun MotionCurve.toChart(key: String, epsilon: Float): ChartData? {
-    if (timesOffsetMs.size < 2) return null
+private fun MotionCurve.toChart(key: String, epsilon: Float): ChartData? = chartOf(mapOf(key to this), epsilon)
+
+/** Curves of one chart share the time axis of the set. */
+private fun chartOf(curves: Map<String, MotionCurve>, epsilon: Float): ChartData? {
+    val times = curves.values.firstOrNull()?.timesOffsetMs ?: return null
+    if (times.size < 2 || curves.values.any { it.timesOffsetMs != times }) return null
     return ChartSimplifier.chart(
-        timesMs = timesOffsetMs.toLongArray(),
-        series = mapOf(key to FloatArray(values.size) { values[it].toFloat() }),
+        timesMs = times.toLongArray(),
+        series = curves.mapValues { (_, curve) -> FloatArray(curve.values.size) { curve.values[it].toFloat() } },
         epsilon = epsilon,
     )
 }
+
+private fun <K, V : Any> mapOfNotNull(vararg pairs: Pair<K, V?>): Map<K, V> =
+    pairs.mapNotNull { (key, value) -> value?.let { key to it } }.toMap()

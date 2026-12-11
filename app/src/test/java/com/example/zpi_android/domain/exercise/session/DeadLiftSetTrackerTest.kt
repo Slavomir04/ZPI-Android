@@ -1,7 +1,9 @@
 package com.example.zpi_android.domain.exercise.session
 
+import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.ChartKeys
 import com.example.zpi_android.domain.exercise.SetStep
+import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase.OUTBOUND
@@ -13,6 +15,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -203,7 +206,93 @@ class DeadLiftSetTrackerTest {
         assertTrue(charts.acceleration!!.valuesOf(ChartKeys.COMBINED) != null)
     }
 
+    @Test
+    fun comparesBothEndsOfTheBarbellWithTwoModules() {
+        val result = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8)).run()
+
+        assertEquals(3, result.repetitions.size)
+        for (repetition in result.repetitions) {
+            val symmetry = repetition.symmetry!!
+            assertEquals(80.0, symmetry.percent.toDouble(), 1.0)
+            assertEquals(BodySide.LEFT, symmetry.dominantSide)
+            assertEquals(0.9 * 2 / PI * PULL_VELOCITY, repetition.meanConcentricVelocityMetersPerSecond!!, 0.02)
+            assertEquals(0.9 * 2 / PI * LOWER_VELOCITY, repetition.meanEccentricVelocityMetersPerSecond!!, 0.02)
+        }
+        assertTrue(!result.hadDataGap)
+        assertNull(result.acceleration)
+    }
+
+    @Test
+    fun swappedSidesSwapTheDominantSide() {
+        val result = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8, swapped = true)).run()
+
+        for (repetition in result.repetitions) {
+            assertEquals(80.0, repetition.symmetry!!.percent.toDouble(), 1.0)
+            assertEquals(BodySide.RIGHT, repetition.symmetry.dominantSide)
+        }
+    }
+
+    @Test
+    fun keepsMeasuringWithOneModuleWhenTheOtherStopsSending() {
+        val lift = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8, stopsAt = 4_200))
+        val result = lift.run()
+
+        assertEquals(3, result.repetitions.size)
+        assertEquals(80.0, result.repetitions[0].symmetry!!.percent.toDouble(), 1.0)
+        assertNull(result.repetitions[1].symmetry)
+        assertNull(result.repetitions[2].symmetry)
+        assertEquals(2 / PI * PULL_VELOCITY, result.repetitions[2].meanConcentricVelocityMetersPerSecond!!, 0.02)
+        assertTrue(result.hadDataGap)
+        assertTrue(result.accelerationLeft != null)
+        assertNull(result.accelerationRight)
+        result.velocity!!.timesOffsetMs.zip(result.velocity.values).forEach { (offsetMs, value) ->
+            assertEquals(lift.trueVelocity(lift.startedAtMs + offsetMs), value, 0.02)
+        }
+        assertTrue(lift.stillTimes.any { it - lift.startedAtMs > 6_200 })
+    }
+
+    @Test
+    fun recalibratesEveryModuleOnItsOwnDuringStops() {
+        val lift = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8))
+        lift.run()
+
+        assertEquals(5, lift.calibrationTimes.size)
+        assertEquals(5, lift.rightCalibrationTimes.size)
+    }
+
+    @Test
+    fun storesSymmetryAndChartsOfBothSides() {
+        val result = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8, stopsAt = 4_200)).run()
+
+        val record = result.toSetRecord(1, null, TrackingSettingsStep(symmetryTracking = true))
+        val symmetry = record.symmetry!!
+        assertTrue(symmetry.isTestResult)
+        assertEquals(RepetitionSymmetry.ALGORITHM_VERSION, symmetry.algorithmVersion)
+        assertEquals(listOf(1), symmetry.reps.map { it.repNumber })
+        assertEquals(BodySide.LEFT, symmetry.reps.single().dominantSide)
+        assertNull(result.toSetRecord(1, null, TrackingSettingsStep(symmetryTracking = false)).symmetry)
+
+        val both = Lift(threeRepetitions(), right = RightModule(velocityScale = 0.8)).run().toSetCharts(1).acceleration!!
+        assertTrue(both.isDrawable)
+        assertTrue(both.valuesOf(ChartKeys.LEFT) != null && both.valuesOf(ChartKeys.RIGHT) != null)
+        assertNull(both.valuesOf(ChartKeys.COMBINED))
+        val leftOnly = result.toSetCharts(1).acceleration!!
+        assertTrue(leftOnly.valuesOf(ChartKeys.LEFT) != null)
+        assertNull(leftOnly.valuesOf(ChartKeys.RIGHT))
+    }
+
+    @Test
+    fun rejectsSidesThatDoNotNameItsModules() {
+        assertThrows(IllegalArgumentException::class.java) {
+            DeadLiftSetTracker(0, listOf(LEFT, RIGHT), SideAssignment(LEFT, "other", SideAssignment.Method.MANUAL))
+        }
+        assertThrows(IllegalArgumentException::class.java) { DeadLiftSetTracker(0, listOf(LEFT, LEFT)) }
+    }
+
     private data class Segment(val phase: MovementPhase, val durationMs: Long, var startMs: Long = 0)
+
+    /** Second module, on the right end of the barbell, whose end rises [velocityScale] times as fast. */
+    private data class RightModule(val velocityScale: Double, val stopsAt: Long? = null, val swapped: Boolean = false)
 
     /** Synthetic deadlift: velocity is a half sine in every movement, phases are reported 700 ms late. */
     private class Lift(
@@ -213,9 +302,11 @@ class DeadLiftSetTrackerTest {
         private val driftBurst: LongRange = LongRange.EMPTY,
         private val missingBetween: LongRange = LongRange.EMPTY,
         private val unmeasuredFrom: Long? = null,
+        private val right: RightModule? = null,
         val startedAtMs: Long = 1_000_000,
     ) {
         val calibrationTimes = mutableListOf<Long>()
+        val rightCalibrationTimes = mutableListOf<Long>()
         val stillTimes = mutableListOf<Long>()
 
         init {
@@ -252,7 +343,13 @@ class DeadLiftSetTrackerTest {
         }
 
         fun run(): DeadLiftSetResult {
-            val tracker = DeadLiftSetTracker(startedAtMs)
+            val tracker = if (right == null) {
+                DeadLiftSetTracker(startedAtMs)
+            } else {
+                val sides = SideAssignment(LEFT, RIGHT, SideAssignment.Method.MANUAL)
+                DeadLiftSetTracker(startedAtMs, listOf(LEFT, RIGHT), if (right.swapped) sides.swapped() else sides)
+            }
+            val leftId = if (right == null) DeadLiftSetTracker.SINGLE_DEVICE else LEFT
             val pending = segments.drop(1).toMutableList()
             var timeMs = startedAtMs
             while (timeMs <= endMs) {
@@ -261,25 +358,32 @@ class DeadLiftSetTrackerTest {
                     tracker.onPhase(segment.phase, segment.startMs)
                 }
                 val offsetMs = timeMs - startedAtMs
-                if (offsetMs == unmeasuredFrom) tracker.beginUnmeasured(timeMs)
+                if (offsetMs == unmeasuredFrom) tracker.beginUnmeasured(timeMs, leftId)
+                if (right != null && (right.stopsAt == null || offsetMs < right.stopsAt)) {
+                    tracker.onMotion(sample(timeMs, right.velocityScale), RIGHT)
+                    if (tracker.takeRestCalibration(RIGHT)) rightCalibrationTimes += timeMs
+                }
                 if (offsetMs in missingBetween) {
                     timeMs += SAMPLE_PERIOD_MS
                     continue
                 }
-                tracker.onMotion(
-                    MotionSample(
-                        timeMs = timeMs,
-                        velocity = trueVelocity(timeMs) + driftPerSecond * offsetMs / 1_000.0 + burstDrift(offsetMs),
-                        accelerationX = 0.0,
-                        accelerationY = trueAcceleration(timeMs),
-                        accelerationZ = 0.0,
-                    ),
-                )
+                tracker.onMotion(sample(timeMs, 1.0), leftId)
                 if (tracker.isStillAtRest) stillTimes += timeMs
-                if (tracker.takeRestCalibration()) calibrationTimes += timeMs
+                if (tracker.takeRestCalibration(leftId)) calibrationTimes += timeMs
                 timeMs += SAMPLE_PERIOD_MS
             }
             return tracker.finish(endMs)
+        }
+
+        private fun sample(timeMs: Long, scale: Double): MotionSample {
+            val offsetMs = timeMs - startedAtMs
+            return MotionSample(
+                timeMs = timeMs,
+                velocity = scale * trueVelocity(timeMs) + driftPerSecond * offsetMs / 1_000.0 + burstDrift(offsetMs),
+                accelerationX = 0.0,
+                accelerationY = scale * trueAcceleration(timeMs),
+                accelerationZ = 0.0,
+            )
         }
 
         private fun burstDrift(offsetMs: Long): Double {
@@ -304,5 +408,7 @@ class DeadLiftSetTrackerTest {
         const val LAG_MS = 700L
         const val SAMPLE_PERIOD_MS = 16L
         const val DRIFT_BURST_PER_SECOND = 2.0
+        const val LEFT = "AA:00:00:00:00:01"
+        const val RIGHT = "AA:00:00:00:00:02"
     }
 }

@@ -15,6 +15,7 @@ import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
+import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.session.DeadLiftSession
@@ -54,7 +55,9 @@ data class TrainingUiState(
     val plan: TrainingPlan? = null,
     val unavailableReason: String? = null,
     val connectedDeviceIds: List<String> = emptyList(),
-    val sessionDeviceId: String? = null,
+    val sessionDeviceIds: List<String> = emptyList(),
+    /** Sides of the two modules chosen for symmetry; they stay while a set uses only one module. */
+    val sides: SideAssignment? = null,
     val nextSetNumber: Int = 1,
     val recordedSets: List<SetRecord> = emptyList(),
     val lastSet: DeadLiftSetResult? = null,
@@ -68,9 +71,25 @@ data class TrainingUiState(
     val settings: TrackingSettingsStep get() = plan?.settings ?: TrackingSettingsStep()
     val plannedSetCount: Int get() = plan?.sets?.size ?: 0
     val nextPlannedSet: SetStep? get() = plan?.sets?.getOrNull(nextSetNumber - 1)
+    val requiredModules: Int get() = settings.requiredActiveDevices
+    val modulesForNextSet: List<String> get() = chooseModules(connectedDeviceIds, sessionDeviceIds, requiredModules)
     val canStartSet: Boolean get() = stage == TrainingStage.READY && connectedDeviceIds.isNotEmpty()
-    val isModuleDisconnected: Boolean get() = sessionDeviceId != null && sessionDeviceId !in connectedDeviceIds
+
+    /** True when the template measures symmetry, but the next set can use only one module. */
+    val isSymmetryUnavailable: Boolean get() = settings.symmetryTracking && modulesForNextSet.size < requiredModules
+    val disconnectedSessionDeviceIds: List<String> get() = sessionDeviceIds.filterNot { it in connectedDeviceIds }
+    val isModuleDisconnected: Boolean get() = disconnectedSessionDeviceIds.isNotEmpty()
     val isPreparing: Boolean get() = stage == TrainingStage.COUNTDOWN || stage == TrainingStage.CALIBRATING
+    private val isSetRunning: Boolean get() = isPreparing || stage == TrainingStage.IN_SET || stage == TrainingStage.FINISHING_SET
+
+    val sidesForNextSet: SideAssignment? get() = sides?.takeIf { settings.symmetryTracking && it.names(modulesForNextSet) }
+
+    /** Sides of the set in progress; null when it is measured without symmetry. */
+    val setSides: SideAssignment? get() = sides?.takeIf { settings.symmetryTracking && it.names(sessionDeviceIds) }
+
+    /** Sides follow the modules of the next set; during a set they stay as the set started. */
+    fun withSidesForNextSet(): TrainingUiState =
+        if (isSetRunning || !settings.symmetryTracking) this else copy(sides = sidesFor(modulesForNextSet, sides) ?: sides)
 }
 
 @HiltViewModel
@@ -107,7 +126,7 @@ class TrainingViewModel @Inject constructor(
         viewModelScope.launch {
             sensors.connectionStatesFlow.collect { states ->
                 val connected = states.filterValues { it == DeviceConnectionState.DEVICE_STATE_CONNECTED }.keys.sorted()
-                _uiState.update { it.copy(connectedDeviceIds = connected) }
+                _uiState.update { it.copy(connectedDeviceIds = connected).withSidesForNextSet() }
             }
         }
         viewModelScope.launch { session.state.collect { live -> _uiState.update { it.copy(live = live) } } }
@@ -116,18 +135,19 @@ class TrainingViewModel @Inject constructor(
     fun startSet() {
         val state = _uiState.value
         if (!state.canStartSet) return
-        val deviceId = state.sessionDeviceId?.takeIf { it in state.connectedDeviceIds } ?: state.connectedDeviceIds.first()
+        val deviceIds = state.modulesForNextSet
+        val sides = state.sidesForNextSet
         preparation = viewModelScope.launch {
             try {
-                if (state.sessionDeviceId != deviceId) {
-                    if (state.sessionDeviceId != null) {
+                if (state.sessionDeviceIds != deviceIds) {
+                    if (state.sessionDeviceIds.isNotEmpty()) {
                         session.close()
-                        _uiState.update { it.copy(sessionDeviceId = null) }
+                        _uiState.update { it.copy(sessionDeviceIds = emptyList()) }
                     }
                     withContext(Dispatchers.Default) {
                         // Module data is analysed off the main thread, so a busy screen cannot delay or drop it.
-                        session.open(deviceId, viewModelScope + Dispatchers.Default)
-                        _uiState.update { it.copy(sessionDeviceId = deviceId) }
+                        session.open(deviceIds, viewModelScope + Dispatchers.Default)
+                        _uiState.update { it.copy(sessionDeviceIds = deviceIds) }
                     }
                 }
                 for (seconds in state.settings.prepCountdownSeconds downTo 1) {
@@ -136,10 +156,11 @@ class TrainingViewModel @Inject constructor(
                 }
                 _uiState.update { it.copy(stage = TrainingStage.CALIBRATING, countdownSeconds = null) }
                 delay(CALIBRATION_HOLD_MS)
-                if (session.startSet()) {
+                if (session.startSet(sides)) {
                     _uiState.update { it.copy(stage = TrainingStage.IN_SET) }
                 } else {
-                    showReady("Brak danych z modułu. Sprawdź połączenie i spróbuj ponownie.")
+                    val modules = if (deviceIds.size > 1) "modułów" else "modułu"
+                    showReady("Brak danych z $modules. Sprawdź połączenie i spróbuj ponownie.")
                 }
             } catch (cancellation: CancellationException) {
                 throw cancellation
@@ -183,8 +204,15 @@ class TrainingViewModel @Inject constructor(
         }
     }
 
+    /** Swaps the left and right module before the next set. */
+    fun swapSides() {
+        _uiState.update { state ->
+            if (state.stage == TrainingStage.READY) state.copy(sides = state.sides?.swapped()) else state
+        }
+    }
+
     fun continueTraining() {
-        if (_uiState.value.stage == TrainingStage.SET_SUMMARY) _uiState.update { it.copy(stage = TrainingStage.READY) }
+        if (_uiState.value.stage == TrainingStage.SET_SUMMARY) _uiState.update { it.copy(stage = TrainingStage.READY).withSidesForNextSet() }
     }
 
     fun correctLastSet(reps: Int?, weightKg: Double?) {
@@ -228,11 +256,12 @@ class TrainingViewModel @Inject constructor(
     }
 
     fun reconnect() {
-        val deviceId = _uiState.value.sessionDeviceId ?: return
-        try {
-            sensors.connect(deviceId)
-        } catch (error: RuntimeException) {
-            _uiState.update { it.copy(message = "Nie udało się połączyć ponownie (${error.message})") }
+        for (deviceId in _uiState.value.disconnectedSessionDeviceIds) {
+            try {
+                sensors.connect(deviceId)
+            } catch (error: RuntimeException) {
+                _uiState.update { it.copy(message = "Nie udało się połączyć ponownie z modułem ${shortDeviceId(deviceId)} (${error.message})") }
+            }
         }
     }
 
@@ -258,7 +287,7 @@ class TrainingViewModel @Inject constructor(
             else -> {
                 template = loaded
                 _uiState.update {
-                    it.copy(stage = TrainingStage.READY, templateName = loaded.name, plan = loaded.trainingPlan())
+                    it.copy(stage = TrainingStage.READY, templateName = loaded.name, plan = loaded.trainingPlan()).withSidesForNextSet()
                 }
             }
         }
@@ -271,7 +300,7 @@ class TrainingViewModel @Inject constructor(
         val setNumber = state.nextSetNumber
         val now = nowMs()
         val record = result.toSetRecord(setNumber, plan.sets.getOrNull(setNumber - 1), plan.settings)
-        val updated = (exercise ?: newTrainingExercise(template, plan, result.startedAtMs)).withRecordedSet(record, now)
+        val updated = (exercise ?: newTrainingExercise(template, plan, result.startedAtMs)).withRecordedSet(record, now, result.sides)
         val exerciseId = exercises.upsert(updated)
         exercise = updated.copy(id = exerciseId)
         val charts = result.toSetCharts(setNumber)
@@ -305,7 +334,9 @@ class TrainingViewModel @Inject constructor(
     }
 
     private fun showReady(message: String?) {
-        _uiState.update { it.copy(stage = TrainingStage.READY, countdownSeconds = null, message = message ?: it.message) }
+        _uiState.update {
+            it.copy(stage = TrainingStage.READY, countdownSeconds = null, message = message ?: it.message).withSidesForNextSet()
+        }
     }
 
     private fun unavailable(reason: String) {

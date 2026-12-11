@@ -58,6 +58,7 @@ import com.example.zpi_android.ui.exercise.formatAcceleration
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatPercent
+import com.example.zpi_android.ui.exercise.formatSeconds
 import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatVolume
 import com.example.zpi_android.ui.exercise.formatWeight
@@ -69,6 +70,7 @@ import com.example.zpi_android.ui.theme.Slate500
 import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate900
 import com.example.zpi_android.ui.theme.Slate950
+import kotlin.math.abs
 
 private val TestAccent = Color(0xFFFBBF24)
 
@@ -125,6 +127,7 @@ fun SetSummaryContent(
         }
     }
     SetStatistics(record, settings)
+    PauseBarsPanel(record, settings)
     SetMotionCharts(record, settings, charts)
     SetChartPanels(record, settings, showTrace = charts?.acceleration?.isDrawable != true)
     if (editable) SetCorrectionPanel(record, onCorrect)
@@ -191,6 +194,56 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
         }
     }
     StatGrid(tiles)
+}
+
+/** Length of every bottom pause, coloured by how far it was from the pause time of the plan. */
+@Composable
+private fun PauseBarsPanel(record: SetRecord, settings: TrackingSettingsStep) {
+    if (!settings.pauseTracking) return
+    val bars = record.pauseBars(settings.pauseThresholdMillis)
+    if (bars.isEmpty()) return
+    val series = PauseDeviation.entries.map { level ->
+        ChartSeries(
+            pauseDeviationLabel(level),
+            bars.map { if (it.deviation == level) (it.durationMs ?: 0L) / 1000.0 else 0.0 },
+            pauseDeviationColor(level),
+        )
+    }
+    AppPanel {
+        PanelTitle("Pauzy na dole", "Słupek n: pauza po n. powtórzeniu · w planie ${formatSeconds(settings.pauseThresholdMillis)} s")
+        GimuBarChart(series = series, yUnit = "s", stacked = true, xLabels = bars.map { "${it.afterRep}" })
+        ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        bars.forEach { bar -> PauseBarText(bar) }
+    }
+}
+
+@Composable
+private fun PauseBarText(bar: PauseBar) {
+    val duration = bar.durationMs
+    val deviationMs = bar.deviationMs
+    val deviation = bar.deviation
+    if (duration == null || deviationMs == null || deviation == null) {
+        Text("Po ${bar.afterRep}. powtórzeniu: brak zapisanej pauzy", color = Slate500, fontSize = 13.sp)
+        return
+    }
+    val difference = if (deviation == PauseDeviation.CLOSE) "" else " (${if (deviationMs > 0) "+" else "−"}${formatPause(abs(deviationMs))})"
+    Text(
+        "Po ${bar.afterRep}. powtórzeniu: ${formatPause(duration)}$difference",
+        color = if (deviation == PauseDeviation.CLOSE) Slate400 else pauseDeviationColor(deviation),
+        fontSize = 13.sp,
+    )
+}
+
+private fun pauseDeviationLabel(level: PauseDeviation): String = when (level) {
+    PauseDeviation.CLOSE -> "Do 1 s od planu"
+    PauseDeviation.NOTICEABLE -> "1–2 s od planu"
+    PauseDeviation.LARGE -> "Ponad 2 s od planu"
+}
+
+private fun pauseDeviationColor(level: PauseDeviation): Color = when (level) {
+    PauseDeviation.CLOSE -> ChartColors.Secondary
+    PauseDeviation.NOTICEABLE -> ChartColors.Caution
+    PauseDeviation.LARGE -> ChartColors.Warning
 }
 
 @Composable
