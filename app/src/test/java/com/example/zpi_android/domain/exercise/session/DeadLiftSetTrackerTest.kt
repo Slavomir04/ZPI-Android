@@ -237,6 +237,42 @@ class DeadLiftSetTrackerTest {
     }
 
     @Test
+    fun keepsThePauseOnTheFloorWhenTheDetectorMistakesSettingUpForALowering() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tracker.onPhase(REST, 2_000)
+        tracker.onPhase(RETURN, 2_500)
+        tracker.onPhase(REST, 3_500)
+        tracker.onPhase(RETURN, 7_200)
+        assertEquals(3_500L, tracker.snapshot().currentBottomPauseStartOffsetMs)
+        tracker.onPhase(REST, 7_400)
+        tracker.onPhase(OUTBOUND, 7_500)
+        tracker.onPhase(REST, 8_500)
+        tracker.onPhase(RETURN, 9_000)
+        tracker.onPhase(REST, 10_000)
+
+        val result = tracker.finish(11_000)
+        assertEquals(listOf(BottomPause(3_500, 7_500)), result.bottomPauses)
+        assertEquals(listOf(3_500L, 10_000L), result.repetitions.map { it.endOffsetMs })
+    }
+
+    @Test
+    fun followsALoweringThatStopsOnlyBrieflyOnTheWayDown() {
+        val tracker = DeadLiftSetTracker(startedAtMs = 0)
+        tracker.onPhase(OUTBOUND, 1_000)
+        tracker.onPhase(REST, 2_000)
+        tracker.onPhase(RETURN, 2_500)
+        tracker.onPhase(REST, 3_000)
+        tracker.onPhase(RETURN, 3_200)
+        tracker.onPhase(REST, 3_800)
+        tracker.onPhase(OUTBOUND, 5_000)
+
+        val result = tracker.finish(6_000)
+        assertEquals(listOf(BottomPause(3_800, 5_000)), result.bottomPauses)
+        assertEquals(3_800L, result.repetitions.first().endOffsetMs)
+    }
+
+    @Test
     fun ignoresPhasesFromBeforeCalibrationButAcceptsSlightlyEarlyOnes() {
         val stale = DeadLiftSetTracker(startedAtMs = 10_000)
         stale.onPhase(OUTBOUND, 10_000 - DeadLiftSetTracker.STALE_PHASE_MS - 1)
