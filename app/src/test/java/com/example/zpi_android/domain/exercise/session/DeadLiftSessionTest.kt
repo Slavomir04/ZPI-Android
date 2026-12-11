@@ -1,0 +1,350 @@
+package com.example.zpi_android.domain.exercise.session
+
+import com.example.zpi_android.data.ImuData
+import com.example.zpi_android.domain.module.IModule
+import com.example.zpi_android.domain.module.IModuleService
+import com.example.zpi_android.domain.module.modules.motion.IMotionModule
+import com.example.zpi_android.domain.module.modules.motion.MotionState
+import com.example.zpi_android.domain.module.modules.motion.MotionStatus
+import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
+import com.example.zpi_android.domain.module.modules.phase.MovementPhase
+import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.runBlocking
+import kotlin.reflect.KClass
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DeadLiftSessionTest {
+    private val service = FakeModuleService()
+    private val detector = FakePhaseDetector()
+    private val motion = FakeMotionModule()
+    private var nowMs = 100_000L
+    private val sensorData = MutableSharedFlow<ImuData>(extraBufferCapacity = 64)
+    private val session = DeadLiftSession(
+        modules = service,
+        sensorData = sensorData,
+        createPhaseDetector = { detector },
+        createMotionModule = { motion },
+        clock = { nowMs },
+        finishDelayMs = 0,
+        watchdogPeriodMs = 3_600_000,
+    )
+    private val scope = CoroutineScope(Dispatchers.Unconfined + Job())
+
+    @Test
+    fun registersBothModulesOnTheChosenDevice() = runBlocking {
+        session.open("sensor-1", scope)
+
+        assertEquals(setOf("sensor-1"), service.routes[session.phaseModuleId])
+        assertEquals(setOf("sensor-1"), service.routes[session.motionModuleId])
+        assertThrows(IllegalStateException::class.java) { runBlocking { session.open("sensor-1", scope) } }
+        close()
+    }
+
+    @Test
+    fun startsASetOnlyAfterBothModulesAreCalibrated() = runBlocking {
+        session.open("sensor-1", scope)
+        motion.failCalibration = true
+        assertEquals(false, session.startSet())
+        assertTrue(!session.state.value.isSetInProgress)
+
+        motion.failCalibration = false
+        assertTrue(session.startSet())
+        assertEquals(1, motion.calibrations)
+        assertEquals(1, detector.calibrations)
+        assertEquals(nowMs, session.state.value.setStartedAtMs)
+        close()
+    }
+
+    @Test
+    fun countsRepetitionsAndRecalibratesWhileTheBarbellRests() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+        val startMs = nowMs
+
+        motionFor(durationMs = 600, velocity = 0.0, acceleration = 0.0)
+        assertEquals(2, motion.calibrations)
+
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, startMs + 600))
+        motionFor(durationMs = 800, velocity = 0.6, acceleration = 2.0)
+        assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-5)
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.RETURN, startMs + 1_400))
+        motionFor(durationMs = 800, velocity = -0.5, acceleration = -2.0)
+        assertEquals(1, session.state.value.repetitionCount)
+        assertEquals(2, motion.calibrations)
+
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.REST, startMs + 2_200))
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(3, motion.calibrations)
+        assertEquals(2_200L, session.state.value.currentBottomPauseStartOffsetMs)
+
+        motionFor(durationMs = 200, velocity = 0.3, acceleration = 0.0)
+        assertEquals(0.0, session.state.value.velocityMetersPerSecond, 0.0)
+
+        val result = session.finishSet()!!
+        assertEquals(startMs, result.startedAtMs)
+        assertEquals(1, result.repetitions.size)
+        assertEquals(nowMs - startMs, result.durationMs)
+        assertTrue(!session.state.value.isSetInProgress)
+        assertNull(session.finishSet())
+        close()
+    }
+
+    @Test
+    fun ignoresModuleDataWhenNoSetIsInProgress() = runBlocking {
+        session.open("sensor-1", scope)
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        motionFor(durationMs = 400, velocity = 0.0, acceleration = 0.0)
+
+        assertEquals(0, motion.calibrations)
+        assertEquals(MovementPhase.OUTBOUND, session.state.value.phase)
+        assertTrue(session.state.value.repetitions.isEmpty())
+        close()
+    }
+
+    @Test
+    fun reportsMissingDataAndRestartsTheModulesWhenDataReturns() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+        sensorSample()
+        assertNull(session.state.value.dataMissingSinceMs)
+
+        val lastDataMs = nowMs
+        nowMs += 2_000
+        session.checkData()
+        assertEquals(lastDataMs, session.state.value.dataMissingSinceMs)
+
+        motion.failCalibration = true
+        sensorSample()
+        assertNull(session.state.value.dataMissingSinceMs)
+        assertEquals(listOf(session.phaseModuleId, session.motionModuleId), service.resets)
+        assertEquals(1, motion.calibrations)
+
+        motion.failCalibration = false
+        sensorSample()
+        assertEquals(2, motion.calibrations)
+        sensorSample()
+        assertEquals(2, motion.calibrations)
+
+        assertTrue(session.finishSet()!!.hadDataGap)
+        close()
+    }
+
+    @Test
+    fun trustsTheLiveVelocityAfterABreakOnlyOnceTheModuleIsLevelledAtAStop() = runBlocking {
+        session.open("sensor-1", scope)
+        session.startSet()
+        sensorSample()
+        nowMs += 2_000
+        session.checkData()
+
+        sensorSample()
+        movingFor(steps = 2)
+        assertEquals(2, motion.calibrations)
+        assertTrue(!session.state.value.isMotionReliable)
+
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(3, motion.calibrations)
+        assertTrue(session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
+    fun trustsTheLiveVelocityAfterACalibrationDespiteTheModuleErrorEstimate() = runBlocking {
+        session.open("sensor-1", scope)
+        assertTrue(session.startSet())
+        service.emit(session.phaseModuleId, PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        movingFor(steps = 3)
+        assertTrue(session.state.value.isMotionReliable)
+
+        movingFor(steps = 70)
+        assertTrue(nowMs - 100_000L > DeadLiftSession.LIVE_VELOCITY_TRUST_MS)
+        assertTrue(!session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
+    fun ignoresDataOfOtherModules() = runBlocking {
+        session.open("sensor-1", scope)
+        nowMs += 2_000
+        session.checkData()
+        sensorSample(deviceId = "sensor-2")
+
+        assertEquals(100_000L, session.state.value.dataMissingSinceMs)
+        assertTrue(service.resets.isEmpty())
+        close()
+    }
+
+    @Test
+    fun removesItsModulesWhenClosed() = runBlocking {
+        session.open("sensor-1", scope)
+        session.close()
+
+        assertTrue(service.modules.isEmpty())
+        assertEquals(1, detector.closed)
+        assertEquals(1, motion.closed)
+        assertEquals(DeadLiftSessionState(), session.state.value)
+        scope.cancel()
+    }
+
+    private fun motionFor(durationMs: Long, velocity: Double, acceleration: Double) {
+        val endMs = nowMs + durationMs
+        while (nowMs < endMs) {
+            nowMs += 16
+            motion.current = MotionState(
+                velY = velocity + nowMs % 1_000 * 1e-9,
+                accY = acceleration,
+                estimationStatus = MotionStatus.TRACKING,
+            )
+            service.emit(session.motionModuleId, motion.current)
+        }
+    }
+
+    /** Barbell in motion without stops; the module marks its velocity unreliable, as it does during a repetition. */
+    private suspend fun movingFor(steps: Int) {
+        repeat(steps) { step ->
+            nowMs += 150
+            sensorSample()
+            service.emit(session.motionModuleId, MotionState(velY = 0.4 + step * 1e-3, estimationStatus = MotionStatus.UNRELIABLE))
+        }
+    }
+
+    private suspend fun sensorSample(deviceId: String = "sensor-1") {
+        nowMs += 16
+        sensorData.emit(
+            ImuData(
+                deviceId = deviceId,
+                controllerTimestampUs = nowMs * 1_000,
+                receptionTimestampUs = nowMs * 1_000,
+                refreshHz = 66,
+                accelRangeRaw = 1,
+                gyroRangeRaw = 1,
+                gyroX = 0,
+                gyroY = 0,
+                gyroZ = 0,
+                accelX = 0,
+                accelY = 8_192,
+                accelZ = 0,
+            ),
+        )
+    }
+
+    private suspend fun close() {
+        session.close()
+        scope.cancel()
+    }
+
+    private class FakeModuleService : IModuleService {
+        val modules = mutableMapOf<String, IModule<ImuData, *>>()
+        val routes = mutableMapOf<String, Set<String>>()
+        val resets = mutableListOf<String>()
+        private val states = mutableMapOf<String, MutableStateFlow<Any?>>()
+
+        fun emit(identifier: String, state: Any) {
+            states.getValue(identifier).value = state
+        }
+
+        override suspend fun cancel() = Unit
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <State : Any> registerModule(
+            moduleBuilder: () -> IModule<ImuData, State>,
+            routes: Set<String>,
+            identifier: String,
+            stateType: KClass<State>,
+        ): StateFlow<State?> {
+            val module = moduleBuilder().also { it.onStart() }
+            modules[identifier] = module
+            this.routes[identifier] = routes
+            val flow = MutableStateFlow<Any?>(module.getState())
+            states[identifier] = flow
+            return flow as StateFlow<State?>
+        }
+
+        override suspend fun deregisterModule(identifier: String) {
+            requireNotNull(modules.remove(identifier)).onClose()
+        }
+
+        override suspend fun contains(identifier: String): Boolean = identifier in modules
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <State : Any> modifyModule(
+            identifier: String,
+            stateType: KClass<State>,
+            modifierModule: (IModule<ImuData, State>) -> Unit,
+        ) {
+            val module = modules.getValue(identifier) as IModule<ImuData, State>
+            modifierModule(module)
+            states.getValue(identifier).value = module.getState()
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        override suspend fun <State : Any> getModuleState(identifier: String, stateType: KClass<State>): StateFlow<State?> =
+            states.getValue(identifier) as StateFlow<State?>
+
+        override suspend fun resetModule(identifier: String) {
+            resets += identifier
+            states.getValue(identifier).value = modules.getValue(identifier).reset()
+        }
+    }
+
+    private inner class FakePhaseDetector : IPhaseDetectorModule {
+        var calibrations = 0
+        var closed = 0
+        private var state = PhaseDetectorState(MovementPhase.REST, 0)
+
+        override fun calibrate() {
+            calibrations++
+            state = PhaseDetectorState(MovementPhase.REST, nowMs)
+        }
+
+        override fun onClose() {
+            closed++
+        }
+
+        override fun update(data: List<ImuData>): PhaseDetectorState = state
+
+        override fun getState(): PhaseDetectorState = state
+
+        override fun reset(): PhaseDetectorState = state
+    }
+
+    private class FakeMotionModule : IMotionModule {
+        var current = MotionState()
+        var failCalibration = false
+        var calibrations = 0
+        var zeroVelocityUpdates = 0
+        var closed = 0
+
+        override fun zeroVelocityUpdate() {
+            zeroVelocityUpdates++
+            current = current.copy(velX = 0.0, velY = 0.0, velZ = 0.0)
+        }
+
+        override fun calibrate() {
+            check(!failCalibration) { "Calibration requires sensor samples" }
+            calibrations++
+            current = MotionState(estimationStatus = MotionStatus.TRACKING)
+        }
+
+        override fun onClose() {
+            closed++
+        }
+
+        override fun update(data: List<ImuData>): MotionState = current
+
+        override fun getState(): MotionState = current
+
+        override fun reset(): MotionState = MotionState().also { current = it }
+    }
+}
