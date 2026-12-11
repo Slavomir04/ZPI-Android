@@ -4,7 +4,9 @@ import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.zpi_android.domain.exercise.Exercise
+import com.example.zpi_android.domain.exercise.ExerciseCharts
 import com.example.zpi_android.domain.exercise.ExerciseResult
+import com.example.zpi_android.domain.exercise.IExerciseDataRepository
 import com.example.zpi_android.domain.exercise.IExerciseTemplateRepository
 import com.example.zpi_android.domain.exercise.ExerciseTotals
 import com.example.zpi_android.domain.exercise.SetRecord
@@ -38,6 +40,7 @@ data class ExerciseSummaryUiState(
     val selectedSetNumber: Int? = null,
     val isSimulated: Boolean = false,
     val templateDeleted: Boolean = false,
+    val charts: ExerciseCharts? = null,
     val message: String? = null,
 ) {
     val selectedSet: SetRecord? get() = selectedSetNumber?.let { number -> result?.sets?.firstOrNull { it.setNumber == number } }
@@ -49,6 +52,7 @@ class ExerciseSummaryViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
     private val history: ExerciseHistory,
     private val templateRepository: IExerciseTemplateRepository,
+    private val exerciseData: IExerciseDataRepository,
 ) : ViewModel() {
 
     private val exerciseId: String = requireNotNull(savedStateHandle[NavArgs.EXERCISE_ID]) { "Brak id ćwiczenia" }
@@ -66,6 +70,7 @@ class ExerciseSummaryViewModel @Inject constructor(
         combine(entry, message) { entry, message ->
             val result = entry?.result
             val template = entry?.let { templateRepository.getById(it.templateId) }
+            val charts = if (setNumber == null) null else entry?.id?.let { loadCharts(it) }
             ExerciseSummaryUiState(
                 isLoading = false,
                 notFound = entry == null,
@@ -78,6 +83,7 @@ class ExerciseSummaryViewModel @Inject constructor(
                 selectedSetNumber = setNumber,
                 isSimulated = entry?.isSimulated == true,
                 templateDeleted = entry != null && template == null,
+                charts = charts,
                 message = message,
             )
         }.catch { error ->
@@ -102,6 +108,14 @@ class ExerciseSummaryViewModel @Inject constructor(
                 message.value = "Nie udało się zapisać korekty (${error.message})"
             }
         }
+    }
+
+    private suspend fun loadCharts(exerciseId: String): ExerciseCharts? = try {
+        exerciseData.getByExerciseId(exerciseId)?.charts
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (error: Exception) {
+        null
     }
 
     fun dismissMessage() {

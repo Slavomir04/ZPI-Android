@@ -12,6 +12,15 @@ class AuthErrorMessagesTest {
     fun `known auth errors have user messages`() {
         assertEquals("Nieprawidłowy e-mail lub hasło.", AuthException.InvalidCredentials.InvalidPassword().toAuthMessage())
         assertEquals("Brak połączenia z internetem. Spróbuj ponownie.", AuthException.NetworkUnavailable().toAuthMessage())
+        assertEquals(
+            "Potwierdź adres e-mail, klikając link z wiadomości, i zaloguj się ponownie.",
+            AuthException.EmailNotConfirmed().toAuthMessage(),
+        )
+        assertEquals("Zbyt wiele prób. Odczekaj chwilę i spróbuj ponownie.", AuthException.RateLimitExceeded().toAuthMessage())
+        assertEquals(
+            "Usługa logowania jest chwilowo niedostępna. Spróbuj ponownie później.",
+            AuthException.ServiceUnavailable().toAuthMessage(),
+        )
     }
 
     @Test

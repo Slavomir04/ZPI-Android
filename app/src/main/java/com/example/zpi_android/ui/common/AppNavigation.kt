@@ -47,6 +47,7 @@ import com.example.zpi_android.ui.exercise.editor.TemplateEditorRoute
 import com.example.zpi_android.ui.exercise.mounting.MountingGuideRoute
 import com.example.zpi_android.ui.exercise.summary.ExerciseSummaryRoute
 import com.example.zpi_android.ui.exercise.summary.SetSummaryRoute
+import com.example.zpi_android.ui.exercise.training.TrainingRoute
 import com.example.zpi_android.ui.history.HistoryRoute
 import com.example.zpi_android.ui.statistics.StatisticsRoute
 import com.example.zpi_android.ui.mainscreen.AccountInfo
@@ -138,7 +139,7 @@ fun AppNavigation(
                     onOpenHistory = { navigateTo(AppMenuItem.HISTORY) },
                     onOpenStatistics = { navigateTo(AppMenuItem.STATISTICS) },
                     onOpenExercise = { id -> navController.navigate(AppRoutes.exerciseSummary(id)) },
-                    onStartExercise = { _, _ -> },
+                    onStartExercise = { templateId, _ -> navController.navigate(AppRoutes.training(templateId)) },
                 ),
             )
             composable(AppDestination.EXERCISE_TEMPLATES.route) {
@@ -146,7 +147,7 @@ fun AppNavigation(
                     onAddTemplate = { navController.navigate(AppRoutes.templateEditor()) },
                     onEditTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id)) },
                     onCopyTemplate = { id -> navController.navigate(AppRoutes.templateEditor(id, copy = true)) },
-                    onStartExercise = { _, _ -> },
+                    onStartExercise = { templateId, _ -> navController.navigate(AppRoutes.training(templateId)) },
                 )
             }
             composable(
@@ -165,8 +166,33 @@ fun AppNavigation(
             ) {
                 TemplateEditorRoute(onClose = { navController.popBackStack() })
             }
+            composable(
+                route = AppRoutes.trainingPattern,
+                arguments = listOf(navArgument(NavArgs.TEMPLATE_ID) { type = NavType.StringType }),
+            ) {
+                TrainingRoute(
+                    onBack = { navController.popBackStack() },
+                    onOpenDevices = { navController.navigate(AppDestination.TRAINING_DEVICES.route) },
+                    onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) },
+                    onFinished = { exerciseId ->
+                        if (exerciseId == null) {
+                            navController.popBackStack()
+                        } else {
+                            navController.navigate(AppRoutes.exerciseSummary(exerciseId)) {
+                                popUpTo(AppRoutes.trainingPattern) { inclusive = true }
+                            }
+                        }
+                    },
+                )
+            }
             composable(AppDestination.DEVICE_CONNECTION.route) {
                 DeviceConnectionRoute(onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) })
+            }
+            composable(AppDestination.TRAINING_DEVICES.route) {
+                DeviceConnectionRoute(
+                    onOpenMountingGuide = { navController.navigate(AppDestination.MOUNTING_GUIDE.route) },
+                    onBack = { navController.popBackStack() },
+                )
             }
             composable(AppDestination.MOUNTING_GUIDE.route) {
                 MountingGuideRoute(onBack = { navController.popBackStack() })
