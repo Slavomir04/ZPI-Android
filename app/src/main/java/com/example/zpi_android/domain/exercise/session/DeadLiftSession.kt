@@ -27,7 +27,11 @@ import kotlin.time.Clock
  * Deadlift training with one or two measuring modules: registers a phase detector and a motion module for every
  * measuring module in [IModuleService], combines their states into repetitions, pauses on the floor and barbell
  * velocity, and calibrates every motion module again while the barbell rests, which levels it and zeroes its velocity.
- * Repetitions follow the phase detector of one module and switch to the other one when it stops sending data.
+ *
+ * One module leads every set: the one that sent clearly more data just before the set started. Repetitions, pauses
+ * and velocities follow it alone, also through short breaks in its data, because the phases of the other module may
+ * come late and taking them over moved the set back in time. Only when the leader sends nothing for [LEADER_LOSS_MS]
+ * does a module still sending data take over, from its next phase change.
  * With sides assigned for a set, two modules also give experimental symmetry of every pull.
  * Raw [sensorData] shows whether each module still sends data; after a break its modules start again.
  * Create one per training and call [close] when it ends.
@@ -55,6 +59,20 @@ class DeadLiftSession(
         var calibrationPending = false
         var calibratedAtMs: Long? = null
         var phaseCalibrated = false
+        private val recentDataAtMs = ArrayDeque<Long>()
+
+        fun addData(receivedAtMs: Long) {
+            recentDataAtMs.addLast(receivedAtMs)
+            recentDataCount(receivedAtMs)
+        }
+
+        /** Samples received in the last [LEADER_DATA_WINDOW_MS]. */
+        fun recentDataCount(nowMs: Long): Int {
+            while (recentDataAtMs.isNotEmpty() && recentDataAtMs.first() <= nowMs - LEADER_DATA_WINDOW_MS) {
+                recentDataAtMs.removeFirst()
+            }
+            return recentDataAtMs.size
+        }
     }
 
     private val sessionId = UUID.randomUUID().toString()
@@ -75,7 +93,7 @@ class DeadLiftSession(
     suspend fun open(deviceId: String, scope: CoroutineScope) = open(listOf(deviceId), scope)
 
     /**
-     * Starts analysing data of one or two modules in [scope]; repetitions follow the first one while it sends data.
+     * Starts analysing data of one or two modules in [scope]; the first one leads until a set chooses its leader.
      * @throws IllegalArgumentException without one or two different modules
      * @throws IllegalStateException if the session is already open
      */
@@ -128,9 +146,9 @@ class DeadLiftSession(
     }
 
     /**
-     * Calibrates the modules with the barbell resting on the floor and starts a new set. A module that cannot be
-     * calibrated yet is calibrated on its next data, but measured and its live velocity trusted only from its next
-     * still stop.
+     * Calibrates the modules with the barbell resting on the floor and starts a new set led by one of the calibrated
+     * modules, see [chooseLeader]. A module that cannot be calibrated yet is calibrated on its next data, but
+     * measured and its live velocity trusted only from its next still stop.
      * @param sides sides of the two modules, for symmetry; null to measure without it
      * @return false when no module has data to calibrate on yet
      * @throws IllegalStateException if the session is not open
@@ -143,7 +161,9 @@ class DeadLiftSession(
         }
         val calibrated = channels.filter { calibrate(it, phaseDetectorToo = true) }
         if (calibrated.isEmpty()) return@withLock false
-        val tracker = DeadLiftSetTracker(clock(), channels.map { it.deviceId }, sides)
+        val leader = chooseLeader(calibrated)
+        switchPhaseSource(leader)
+        val tracker = DeadLiftSetTracker(clock(), channels.map { it.deviceId }, sides, leader.deviceId)
         calibrated.forEach { it.calibratedAtMs = tracker.startedAtMs }
         for (channel in channels - calibrated.toSet()) {
             channel.calibrationPending = true
@@ -151,7 +171,6 @@ class DeadLiftSession(
             tracker.beginUnmeasured(tracker.startedAtMs, channel.deviceId)
         }
         this.tracker = tracker
-        if (calibrated.none { it === phaseSource }) switchPhaseSource(calibrated.first())
         publish()
         true
     }
@@ -170,14 +189,16 @@ class DeadLiftSession(
         }
     }
 
-    /** Marks the data of a module as missing when it has sent nothing for [DeadLiftSetTracker.DATA_GAP_MS]. */
+    /**
+     * Marks the data of a module as missing when it has sent nothing for [DeadLiftSetTracker.DATA_GAP_MS] and
+     * replaces a leader silent for [LEADER_LOSS_MS].
+     */
     internal suspend fun checkData() = mutex.withLock {
         val nowMs = clock()
         val silent = channels.filter { !it.dataMissing && nowMs - it.lastDataAtMs > DeadLiftSetTracker.DATA_GAP_MS }
-        if (silent.isEmpty()) return@withLock
         silent.forEach { it.dataMissing = true }
-        followSendingModule()
-        publish()
+        val replaced = replaceLostLeader(nowMs)
+        if (silent.isNotEmpty() || replaced) publish()
     }
 
     /** Stops analysis and removes the modules from [IModuleService]. */
@@ -205,10 +226,10 @@ class DeadLiftSession(
     private suspend fun onData(channel: Channel, receivedAtMs: Long) {
         val previousAtMs = channel.lastDataAtMs
         channel.lastDataAtMs = receivedAtMs
+        channel.addData(receivedAtMs)
         if (channel.dataMissing || receivedAtMs - previousAtMs > DeadLiftSetTracker.DATA_GAP_MS) {
             channel.dataMissing = false
             restartModulesAfterDataGap(channel, previousAtMs)
-            followSendingModule()
             publish()
         }
         if (channel.calibrationPending && calibrate(channel, phaseDetectorToo = !channel.phaseCalibrated)) {
@@ -269,24 +290,43 @@ class DeadLiftSession(
         tracker?.beginUnmeasured(lastDataAtMs, channel.deviceId)
     }
 
-    /** Repetitions follow the current phase detector while its module sends data, otherwise another module's one. */
-    private fun followSendingModule() {
-        if (phaseSource?.dataMissing == false) return
-        channels.firstOrNull { !it.dataMissing }?.let { switchPhaseSource(it) }
+    /**
+     * The module that sent the most data in the last [LEADER_DATA_WINDOW_MS] leads the set. The current leader keeps
+     * leading unless another module sent [LEADER_CHANGE_RATIO] times as much, so modules sending equally well do not
+     * swap from set to set.
+     */
+    private fun chooseLeader(candidates: List<Channel>): Channel {
+        val nowMs = clock()
+        val best = candidates.maxBy { it.recentDataCount(nowMs) }
+        val current = phaseSource?.takeIf { it in candidates } ?: return best
+        return if (best.recentDataCount(nowMs) > current.recentDataCount(nowMs) * LEADER_CHANGE_RATIO) best else current
+    }
+
+    /**
+     * A leader that has sent nothing for [LEADER_LOSS_MS] is replaced by a module still sending data. The set
+     * continues from the next phase change of the new leader, since its current phase may be late; its values count
+     * from the last data of the previous leader.
+     * @return true when the leader was replaced
+     */
+    private fun replaceLostLeader(nowMs: Long): Boolean {
+        val leader = phaseSource ?: return false
+        if (nowMs - leader.lastDataAtMs <= LEADER_LOSS_MS) return false
+        val replacement = channels.firstOrNull { it !== leader && !it.dataMissing } ?: return false
+        switchPhaseSource(replacement)
+        tracker?.changeLeader(replacement.deviceId, leader.lastDataAtMs)
+        return true
     }
 
     private fun switchPhaseSource(channel: Channel) {
         if (channel === phaseSource) return
         phaseSource = channel
-        channel.lastPhase?.let { tracker?.onPhase(it.phase, it.timestamp) }
     }
 
     private fun publish() {
         val set = tracker?.snapshot()
         val sending = channels.filter { !it.dataMissing }
         val nowMs = clock()
-        val trusted = sending.filter { it.isLiveVelocityTrusted(nowMs) }
-        val velocitySources = trusted.ifEmpty { sending }.ifEmpty { channels }
+        val velocitySource = phaseSource?.takeIf { !it.dataMissing } ?: sending.firstOrNull() ?: phaseSource
         _state.value = DeadLiftSessionState(
             setStartedAtMs = tracker?.startedAtMs,
             phase = phaseSource?.lastPhase?.phase ?: MovementPhase.UNKNOWN,
@@ -295,10 +335,11 @@ class DeadLiftSession(
             currentBottomPauseStartOffsetMs = set?.currentBottomPauseStartOffsetMs,
             velocityMetersPerSecond = when {
                 tracker?.isStillAtRest == true -> 0.0
-                velocitySources.isEmpty() -> 0.0
-                else -> velocitySources.map { it.liveVelocity() }.average()
+                velocitySource == null -> 0.0
+                else -> velocitySource.liveVelocity()
             },
-            isMotionReliable = trusted.isNotEmpty(),
+            isMotionReliable = velocitySource != null && !velocitySource.dataMissing &&
+                velocitySource.isLiveVelocityTrusted(nowMs),
             dataMissingSinceMs = channels.takeIf { it.isNotEmpty() && sending.isEmpty() }?.maxOf { it.lastDataAtMs },
             missingDeviceIds = channels.filter { it.dataMissing }.map { it.deviceId }.toSet(),
         )
@@ -325,6 +366,13 @@ class DeadLiftSession(
 
         /** Without a still stop for longer than this the live velocity may have drifted noticeably. */
         const val LIVE_VELOCITY_TRUST_MS = 10_000L
+
+        /** Data received in this time before a set shows which module sends it best. */
+        const val LEADER_DATA_WINDOW_MS = 2_000L
+        const val LEADER_CHANGE_RATIO = 1.2
+
+        /** Short breaks in the data of the leader are waited out; after this long it is lost. */
+        const val LEADER_LOSS_MS = 3_000L
 
         /** Fixed lag of the HMM phase detector (7 samples at 10 Hz) with a margin. */
         const val PHASE_DECISION_DELAY_MS = 1_000L
