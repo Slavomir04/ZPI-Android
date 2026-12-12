@@ -69,8 +69,6 @@ data class TemplateEditorUiState(
     val canAddSet: Boolean get() = sets.size < MAX_SETS
     val canRemoveSet: Boolean get() = sets.size > 1
     val hasSetErrors: Boolean get() = sets.any { it.repsError || it.weightError }
-    val requiredModules: Int
-        get() = if (symmetryTracking) TrackingSettingsStep.SYMMETRY_DEVICE_COUNT else 1
 
     companion object {
         const val MAX_SETS = 20

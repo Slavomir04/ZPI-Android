@@ -42,11 +42,16 @@ import androidx.compose.ui.unit.sp
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.ChartData
 import com.example.zpi_android.domain.exercise.ChartKeys
+import com.example.zpi_android.domain.exercise.ChartRange
 import com.example.zpi_android.domain.exercise.ExerciseResult
 import com.example.zpi_android.domain.exercise.ExerciseTotals
+import com.example.zpi_android.domain.exercise.RepRecord
 import com.example.zpi_android.domain.exercise.SetCharts
 import com.example.zpi_android.domain.exercise.SetRecord
+import com.example.zpi_android.domain.exercise.SymmetryRecord
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
+import com.example.zpi_android.domain.exercise.session.RepetitionSymmetry
+import com.example.zpi_android.domain.exercise.session.TiltRating
 import com.example.zpi_android.ui.common.charts.ChartColors
 import com.example.zpi_android.ui.common.charts.ChartLegend
 import com.example.zpi_android.ui.common.charts.ChartSeries
@@ -55,6 +60,7 @@ import com.example.zpi_android.ui.common.charts.GimuLineChart
 import com.example.zpi_android.ui.common.components.AppPanel
 import com.example.zpi_android.ui.common.components.PanelTitle
 import com.example.zpi_android.ui.exercise.formatAcceleration
+import com.example.zpi_android.ui.exercise.formatCentimeters
 import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatPercent
@@ -63,6 +69,10 @@ import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.formatVolume
 import com.example.zpi_android.ui.exercise.formatWeight
 import com.example.zpi_android.ui.exercise.setsCountLabel
+import com.example.zpi_android.ui.exercise.tilt
+import com.example.zpi_android.ui.exercise.tiltRatingLabel
+import com.example.zpi_android.ui.exercise.tiltText
+import com.example.zpi_android.ui.exercise.tiltThresholdsText
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Slate200
 import com.example.zpi_android.ui.theme.Slate400
@@ -75,7 +85,7 @@ import kotlin.math.abs
 private val TestAccent = Color(0xFFFBBF24)
 
 @Composable
-fun StatTile(label: String, value: String, modifier: Modifier = Modifier, note: String? = null, highlight: Boolean = false, isTest: Boolean = false) {
+fun StatTile(label: String, value: String, modifier: Modifier = Modifier, note: String? = null, highlight: Boolean = false) {
     Card(
         modifier = modifier,
         colors = CardDefaults.cardColors(containerColor = Slate950),
@@ -83,10 +93,7 @@ fun StatTile(label: String, value: String, modifier: Modifier = Modifier, note: 
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label, color = Slate400, fontSize = 12.sp)
-                if (isTest) TestBadge()
-            }
+            Text(label, color = Slate400, fontSize = 12.sp)
             Text(value, color = if (highlight) Cyan400 else Slate200, fontSize = 22.sp, fontWeight = FontWeight.Black)
             if (note != null) Text(note, color = Slate500, fontSize = 11.sp, lineHeight = 14.sp)
         }
@@ -105,9 +112,9 @@ fun StatGrid(tiles: List<@Composable (Modifier) -> Unit>) {
     }
 }
 
-// Etykieta danych, które nie są pomiarem: TEST, WYNIK TESTOWY, SYMULACJA.
+// Etykieta danych, które nie są pomiarem, np. SYMULACJA.
 @Composable
-fun TestBadge(text: String = "TEST") {
+fun TestBadge(text: String) {
     Surface(color = TestAccent.copy(alpha = 0.15f), shape = RoundedCornerShape(6.dp)) {
         Text(text, Modifier.padding(horizontal = 6.dp, vertical = 1.dp), color = TestAccent, fontSize = 9.sp, fontWeight = FontWeight.Black)
     }
@@ -173,7 +180,7 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
                             "Śr. prędkość ${direction.label}",
                             "${formatVelocity(mean)} m/s",
                             m,
-                            note = "z ${stats.measuredReps} powtórzeń",
+                            note = stats.repsNote,
                             highlight = direction == LiftDirection.UP,
                         )
                     }
@@ -187,9 +194,18 @@ private fun SetStatistics(record: SetRecord, settings: TrackingSettingsStep) {
                     "Średnia symetria",
                     symmetry.meanPercent?.let(::formatPercent) ?: "—",
                     m,
-                    note = if (symmetry.reps.isEmpty()) "brak sparowanych powtórzeń" else "z ${symmetry.reps.size} powtórzeń",
-                    isTest = symmetry.isTestResult,
+                    note = if (symmetry.reps.isEmpty()) "brak zmierzonych powtórzeń" else "z ${symmetry.reps.size} powtórzeń",
                 )
+            }
+            symmetry.tilts().maxByOrNull { (_, tilt) -> tilt.tiltDegrees }?.let { (number, tilt) ->
+                add { m ->
+                    StatTile(
+                        "Największy przechył",
+                        formatCentimeters(tilt.heightDifferenceCm),
+                        m,
+                        note = "powt. $number · ${tiltRatingLabel(tilt.rating)}",
+                    )
+                }
             }
         }
     }
@@ -246,6 +262,15 @@ private fun pauseDeviationColor(level: PauseDeviation): Color = when (level) {
     PauseDeviation.LARGE -> ChartColors.Warning
 }
 
+fun tiltRatingColor(rating: TiltRating): Color = when (rating) {
+    TiltRating.LEVEL -> ChartColors.Secondary
+    TiltRating.SLIGHT -> ChartColors.Caution
+    TiltRating.UNEVEN -> ChartColors.Warning
+}
+
+/** Tilts of the repetitions with their numbers; empty in results of the older velocity comparison. */
+private fun SymmetryRecord.tilts(): List<Pair<Int, RepetitionSymmetry>> = reps.mapNotNull { rep -> rep.tilt()?.let { rep.repNumber to it } }
+
 @Composable
 private fun SetMotionCharts(record: SetRecord, settings: TrackingSettingsStep, charts: SetCharts?) {
     if (!settings.movementDynamics && !settings.symmetryTracking) return
@@ -257,13 +282,25 @@ private fun SetMotionCharts(record: SetRecord, settings: TrackingSettingsStep, c
         }
         MotionChartPanel("Przyspieszenie sztangi", "W pionie, bez grawitacji", acceleration, "m/s²")
     }
-    val byRepetition = LiftDirection.entries.associateWith { direction -> record.reps.map { it.meanVelocity(direction) } }
     if (record.reps.count { rep -> LiftDirection.entries.any { rep.meanVelocity(it) != null } } >= 2) {
+        val means = LiftDirection.entries.associateWith { direction -> record.reps.map { it.meanVelocity(direction) } }
+        val peaks = LiftDirection.entries.associateWith { direction -> record.reps.map { it.peakVelocity(direction) } }
         AppPanel {
-            PanelTitle("Średnia prędkość w powtórzeniach", velocityBarsSubtitle("Spadek pod koniec serii pokazuje zmęczenie", byRepetition))
-            VelocityBars(byRepetition)
+            PanelTitle("Średnia prędkość w powtórzeniach", velocityBarsSubtitle("Spadek pod koniec serii pokazuje zmęczenie", means))
+            VelocityBars(means)
+            ApproximateRepsNote(record.reps)
+        }
+        AppPanel {
+            PanelTitle("Maksymalna prędkość w powtórzeniach", velocityBarsSubtitle("Najszybszy moment każdego ruchu", peaks))
+            VelocityBars(peaks)
+            ApproximateRepsNote(record.reps)
         }
     }
+}
+
+@Composable
+private fun ApproximateRepsNote(reps: List<RepRecord>) {
+    reps.approximateVelocityReps()?.let { Text("Przybliżona prędkość w powtórzeniach – $it", color = ChartColors.Caution, fontSize = 12.sp) }
 }
 
 /** Grouped bars of both directions; a missing measurement is drawn as 0, which the subtitle explains. */
@@ -297,18 +334,41 @@ private fun MotionChartPanel(title: String, subtitle: String, chart: ChartData, 
             negativeColor = directionColor(LiftDirection.DOWN).takeIf { item.key == ChartKeys.VELOCITY },
         )
     }
+    val approximate = velocitySegments(chart, x, chart.approximateRanges, "Przybliżona", ChartColors.Caution)
+    val missing = velocitySegments(chart, x, chart.missingRanges, "Brak pomiaru", Slate500)
     val legend = if (chart.series.any { it.key == ChartKeys.VELOCITY }) {
-        LiftDirection.entries.map { ChartSeries(it.label.replaceFirstChar(Char::uppercase), emptyList(), directionColor(it)) }
+        LiftDirection.entries.map { ChartSeries(it.label.replaceFirstChar(Char::uppercase), emptyList(), directionColor(it)) } +
+            listOfNotNull(approximate.firstOrNull(), missing.firstOrNull()).map { it.copy(values = emptyList(), x = null) }
     } else {
         series.takeIf { it.size > 1 }.orEmpty()
     }
     val zoomHint = if ((x.lastOrNull() ?: 0.0) > TRACE_MIN_VISIBLE_SECONDS * 2) " · rozsuń palce, aby przybliżyć" else ""
     AppPanel {
         PanelTitle(title, subtitle + zoomHint)
-        GimuLineChart(x = x, series = series, yUnit = unit, xUnit = "s", minY = null, minVisibleX = TRACE_MIN_VISIBLE_SECONDS)
+        GimuLineChart(
+            x = x,
+            series = series + approximate + missing,
+            yUnit = unit,
+            xUnit = "s",
+            minY = null,
+            minVisibleX = TRACE_MIN_VISIBLE_SECONDS,
+        )
         if (legend.isNotEmpty()) ChartLegend(legend)
+        velocityQualityText(approximate.isNotEmpty(), missing.isNotEmpty())?.let { Text(it, color = Slate500, fontSize = 12.sp) }
     }
 }
+
+/** Parts of the velocity line in [ranges], drawn over it in [color]. */
+private fun velocitySegments(chart: ChartData, x: List<Double>, ranges: List<ChartRange>, label: String, color: Color): List<ChartSeries> {
+    val values = chart.valuesOf(ChartKeys.VELOCITY)?.map(Float::toDouble) ?: return emptyList()
+    return ranges.mapNotNull(chart::pointsCovering).map { points -> ChartSeries(label, values.slice(points), color, x = x.slice(points)) }
+}
+
+private fun velocityQualityText(approximate: Boolean, missing: Boolean): String? = listOfNotNull(
+    "Przybliżona: błąd modułu w tym ruchu był za duży do pełnej korekty albo moduł nie był jeszcze wypoziomowany po przerwie w danych."
+        .takeIf { approximate },
+    "Brak pomiaru: zabrakło danych z modułu albo przybliżenie dawało niemożliwe prędkości; linia jest wtedy na 0.".takeIf { missing },
+).takeIf { it.isNotEmpty() }?.joinToString(" ")
 
 private fun chartLabel(key: String): String = when (key) {
     ChartKeys.LEFT -> "Lewe"
@@ -356,7 +416,9 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
             GimuBarChart(series = listOf(ChartSeries("Szczyt", record.reps.map { it.peakAccelerationMs2.toDouble() }, ChartColors.Primary)), yUnit = "m/s²")
         }
     }
-    record.symmetry?.takeIf { it.reps.isNotEmpty() }?.let { symmetry ->
+    val tilts = record.symmetry?.tilts().orEmpty()
+    if (tilts.isNotEmpty()) TiltBarsPanel(tilts)
+    record.symmetry?.takeIf { it.reps.isNotEmpty() && tilts.isEmpty() }?.let { symmetry ->
         // Jeden słupek na powtórzenie, w kolorze strony przeważającej.
         val left = symmetry.reps.map { if (it.dominantSide == BodySide.LEFT) it.symmetryPercent.toDouble() else 0.0 }
         val right = symmetry.reps.map { if (it.dominantSide == BodySide.RIGHT) it.symmetryPercent.toDouble() else 0.0 }
@@ -367,10 +429,7 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
             ChartSeries("Pełna symetria", even, ChartColors.Secondary),
         )
         AppPanel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Symetria powtórzeń", color = Slate200, fontWeight = FontWeight.Bold)
-                if (symmetry.isTestResult) TestBadge("WYNIK TESTOWY")
-            }
+            Text("Symetria powtórzeń", color = Slate200, fontWeight = FontWeight.Bold)
             Text(
                 "Średnia ${symmetry.meanPercent?.let(::formatPercent) ?: "—"} · 100 % = identycznie po obu stronach",
                 color = Slate500,
@@ -378,6 +437,29 @@ private fun SetChartPanels(record: SetRecord, settings: TrackingSettingsStep, sh
             )
             GimuBarChart(series = series, yUnit = "%", stacked = true, maxY = 100.0)
             ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        }
+    }
+}
+
+/** One bar per repetition: how much higher the higher end of the barbell was, in the colour of that end. */
+@Composable
+private fun TiltBarsPanel(tilts: List<Pair<Int, RepetitionSymmetry>>) {
+    val series = listOf(
+        ChartSeries("Lewy koniec wyżej", tilts.map { (_, tilt) -> if (tilt.higherSide == BodySide.LEFT) tilt.heightDifferenceCm else 0.0 }, ChartColors.Left),
+        ChartSeries("Prawy koniec wyżej", tilts.map { (_, tilt) -> if (tilt.higherSide == BodySide.RIGHT) tilt.heightDifferenceCm else 0.0 }, ChartColors.Right),
+    )
+    AppPanel {
+        Text("Przechył sztangi w powtórzeniach", color = Slate200, fontWeight = FontWeight.Bold)
+        Text(
+            "O ile wyżej był wyższy koniec · ${tiltThresholdsText()} · symetria to 100 % minus " +
+                "${formatWeight(RepetitionSymmetry.PERCENT_PER_DEGREE)} punkty za każdy stopień",
+            color = Slate500,
+            fontSize = 12.sp,
+        )
+        GimuBarChart(series = series, yUnit = "cm", stacked = true, xLabels = tilts.map { "${it.first}" })
+        ChartLegend(series.filter { s -> s.values.any { it > 0 } })
+        tilts.forEach { (number, tilt) ->
+            Text("Powt. $number: ${tiltText(tilt)} · ${tiltRatingLabel(tilt.rating)}", color = tiltRatingColor(tilt.rating), fontSize = 13.sp)
         }
     }
 }
@@ -532,7 +614,7 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
                             "Śr. prędkość ${direction.label}",
                             "${formatVelocity(mean)} m/s",
                             m,
-                            note = "z ${stats.measuredReps} powtórzeń",
+                            note = stats.repsNote,
                             highlight = direction == LiftDirection.UP,
                         )
                     }
@@ -548,7 +630,6 @@ fun ExerciseTotalsContent(result: ExerciseResult, totals: ExerciseTotals) {
                     totals.meanSymmetryPercent?.let(::formatPercent) ?: "—",
                     m,
                     note = "wszystkie powtórzenia",
-                    isTest = totals.symmetryIsTest,
                 )
             }
         }
@@ -582,10 +663,7 @@ private fun ExerciseCharts(result: ExerciseResult) {
     }
     if (sets.any { it.symmetry?.meanPercent != null }) {
         AppPanel {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Średnia symetria w seriach", color = Slate200, fontWeight = FontWeight.Bold)
-                if (sets.any { it.symmetry?.isTestResult == true }) TestBadge("WYNIK TESTOWY")
-            }
+            Text("Średnia symetria w seriach", color = Slate200, fontWeight = FontWeight.Bold)
             GimuBarChart(series = listOf(ChartSeries("Symetria", sets.map { it.symmetry?.meanPercent ?: 0.0 }, ChartColors.Right)), yUnit = "%", maxY = 100.0)
         }
     }

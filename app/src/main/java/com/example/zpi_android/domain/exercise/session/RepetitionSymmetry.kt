@@ -3,60 +3,59 @@ package com.example.zpi_android.domain.exercise.session
 import com.example.zpi_android.domain.exercise.BodySide
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /**
- * Experimental symmetry of one pull, from the upward velocity of the left and right end of the barbell measured
- * by two modules. The velocity profiles are compared at every sample of both modules, so an end that lags in the
- * middle of the pull lowers the result even when both ends reach the top together. 100% means both ends rose at
- * the same speed the whole time; profiles that differ only in scale give 100 · (1 − |L − R| / max(L, R)).
+ * Experimental symmetry of one pull from the tilt of the barbell, measured by one module: the largest angle between
+ * the barbell and its position on the floor before the pull, from the start of the pull until the lowering starts.
+ * An end that rises ahead of the other tilts the barbell, also when both ends reach the top together.
  */
 data class RepetitionSymmetry(
-    val percent: Int,
-    /** Side whose end rose faster; null when both rose equally. */
-    val dominantSide: BodySide?,
+    /** Largest tilt in degrees, never negative. */
+    val tiltDegrees: Double,
+    /** End of the barbell that was higher then; null when the barbell stayed level. */
+    val higherSide: BodySide?,
 ) {
-    companion object {
-        const val ALGORITHM_VERSION = "pull-velocity-profile-v1"
-        internal const val MIN_SAMPLES = 3
+    /** How much higher that end was, for loaded ends [LOADED_ENDS_DISTANCE_M] apart. */
+    val heightDifferenceCm: Double get() = LOADED_ENDS_DISTANCE_M * 100 * sin(Math.toRadians(tiltDegrees))
 
-        /** Velocities are corrected for drift and only their upward part counts; null without enough upward movement. */
-        internal fun of(left: TimedVelocities, right: TimedVelocities): RepetitionSymmetry? {
-            if (listOf(left, right).any { side -> side.size < MIN_SAMPLES || side.velocities.none { it > 0.0 } }) return null
-            var difference = 0.0
-            var scale = 0.0
-            var balance = 0.0
-            fun compare(leftVelocity: Double, rightVelocity: Double) {
-                val l = maxOf(leftVelocity, 0.0)
-                val r = maxOf(rightVelocity, 0.0)
-                difference += abs(l - r)
-                scale += maxOf(l, r)
-                balance += l - r
-            }
-            left.times.indices.forEach { compare(left.velocities[it], right.at(left.times[it])) }
-            right.times.indices.forEach { compare(left.at(right.times[it]), right.velocities[it]) }
-            if (scale <= 0.0) return null
-            val percent = (100 * (1 - difference / scale)).roundToInt().coerceIn(0, 100)
-            val dominant = when {
-                percent == 100 -> null
-                balance > 0 -> BodySide.LEFT
-                balance < 0 -> BodySide.RIGHT
-                else -> null
-            }
-            return RepetitionSymmetry(percent, dominant)
+    val rating: TiltRating
+        get() = when {
+            tiltDegrees <= LEVEL_MAX_DEGREES -> TiltRating.LEVEL
+            tiltDegrees <= SLIGHT_MAX_DEGREES -> TiltRating.SLIGHT
+            else -> TiltRating.UNEVEN
+        }
+
+    /** 100 for a level barbell, [PERCENT_PER_DEGREE] less for every degree of tilt. */
+    val percent: Int get() = (100 - PERCENT_PER_DEGREE * tiltDegrees).roundToInt().coerceIn(0, 100)
+
+    companion object {
+        const val ALGORITHM_VERSION = "bar-tilt-v2"
+
+        /** Between the middles of the plates of an olympic barbell. */
+        const val LOADED_ENDS_DISTANCE_M = 1.3
+
+        /** Straight pulls of a test bar tilted it by 1–2.4° in recordings, deliberately uneven ones by 14–29°. */
+        const val LEVEL_MAX_DEGREES = 2.5
+        const val SLIGHT_MAX_DEGREES = 5.0
+        const val PERCENT_PER_DEGREE = 4.0
+
+        /**
+         * Tilt rounded to 0.1°, as it is shown and rated.
+         * @param deviation tilt against the floor, positive when the right end is higher
+         */
+        internal fun of(deviation: Double): RepetitionSymmetry {
+            val degrees = (abs(deviation) * 10).roundToInt() / 10.0
+            return RepetitionSymmetry(
+                tiltDegrees = degrees,
+                higherSide = when {
+                    degrees == 0.0 -> null
+                    deviation > 0.0 -> BodySide.RIGHT
+                    else -> BodySide.LEFT
+                },
+            )
         }
     }
 }
 
-/** Velocity samples of one module in time order. */
-internal class TimedVelocities(val times: List<Long>, val velocities: List<Double>) {
-    val size: Int get() = times.size
-
-    /** Velocity at [timeMs] by linear interpolation; outside the samples the nearest one. */
-    fun at(timeMs: Long): Double {
-        val after = times.indexOfFirst { it >= timeMs }
-        if (after == -1) return velocities.last()
-        if (after == 0 || times[after] == timeMs) return velocities[after]
-        val fraction = (timeMs - times[after - 1]).toDouble() / (times[after] - times[after - 1])
-        return velocities[after - 1] + (velocities[after] - velocities[after - 1]) * fraction
-    }
-}
+enum class TiltRating { LEVEL, SLIGHT, UNEVEN }

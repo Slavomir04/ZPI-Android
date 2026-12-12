@@ -36,7 +36,6 @@ import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.SetStep
-import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.TrainingPlan
 import com.example.zpi_android.domain.exercise.session.BottomPause
@@ -60,12 +59,16 @@ import com.example.zpi_android.ui.exercise.formatClock
 import com.example.zpi_android.ui.exercise.formatPause
 import com.example.zpi_android.ui.exercise.formatVelocity
 import com.example.zpi_android.ui.exercise.summary.SetSummaryContent
-import com.example.zpi_android.ui.exercise.summary.TestBadge
+import com.example.zpi_android.ui.exercise.summary.tiltRatingColor
+import com.example.zpi_android.ui.exercise.tiltRatingLabel
+import com.example.zpi_android.ui.exercise.tiltText
+import com.example.zpi_android.ui.exercise.tiltThresholdsText
 import com.example.zpi_android.ui.theme.Cyan400
 import com.example.zpi_android.ui.theme.Red400
 import com.example.zpi_android.ui.theme.Slate200
 import com.example.zpi_android.ui.theme.Slate300
 import com.example.zpi_android.ui.theme.Slate400
+import com.example.zpi_android.ui.theme.Slate500
 import com.example.zpi_android.ui.theme.Slate800
 import com.example.zpi_android.ui.theme.Slate950
 import com.example.zpi_android.ui.theme.ZpiandroidTheme
@@ -96,7 +99,6 @@ fun TrainingRoute(
             onDiscardSet = viewModel::discardSet,
             onFinishTraining = viewModel::finishTraining,
             onContinue = viewModel::continueTraining,
-            onSwapSides = viewModel::swapSides,
             onCorrectSet = viewModel::correctLastSet,
             onReconnect = viewModel::reconnect,
             onDismissMessage = viewModel::dismissMessage,
@@ -114,7 +116,6 @@ data class TrainingActions(
     val onDiscardSet: () -> Unit = {},
     val onFinishTraining: () -> Unit = {},
     val onContinue: () -> Unit = {},
-    val onSwapSides: () -> Unit = {},
     val onCorrectSet: (reps: Int?, weightKg: Double?) -> Unit = { _, _ -> },
     val onReconnect: () -> Unit = {},
     val onDismissMessage: () -> Unit = {},
@@ -195,7 +196,7 @@ private fun ReadyContent(state: TrainingUiState, actions: TrainingActions) {
     ModulesPanel(state, actions)
     Text(
         "Postaw sztangę na podłodze. Po starcie aplikacja odliczy czas i skalibruje " +
-            (if (state.requiredModules > 1) "moduły" else "moduł") + " – nie ruszaj wtedy sztangą.",
+            (if (state.modulesForNextSet.size > 1) "moduły" else "moduł") + " – nie ruszaj wtedy sztangą.",
         color = Slate400,
         fontSize = 12.sp,
     )
@@ -210,49 +211,21 @@ private fun ReadyContent(state: TrainingUiState, actions: TrainingActions) {
 @Composable
 private fun ModulesPanel(state: TrainingUiState, actions: TrainingActions) {
     val modules = state.modulesForNextSet
-    val sides = state.sidesForNextSet
-    val warning = modules.isNotEmpty() && state.isSymmetryUnavailable
-    AppPanel(borderColor = if (warning) WarningAccent else Slate800, contentSpacing = 8.dp) {
-        when {
-            modules.isEmpty() -> PanelTitle(
-                if (state.requiredModules > 1) "Brak połączonych modułów" else "Brak połączonego modułu",
-                if (state.requiredModules > 1) {
-                    "Połącz dwa moduły pomiarowe – po jednym na każdym końcu sztangi."
-                } else {
-                    "Połącz moduł pomiarowy, aby rozpocząć serię."
-                },
+    AppPanel(contentSpacing = 8.dp) {
+        when (modules.size) {
+            0 -> PanelTitle("Brak połączonego modułu", "Połącz moduł pomiarowy, aby rozpocząć serię.")
+            1 -> PanelTitle("Moduł połączony", "Seria użyje modułu ${shortDeviceId(modules.single())}.")
+            else -> PanelTitle(
+                "Moduły połączone: ${modules.joinToString { shortDeviceId(it) }}",
+                "Wszystko liczy jeden moduł – ten, który wysyła więcej danych. Drugi jest zapasowy: " +
+                    "przejmuje serię, gdy pierwszy przestanie wysyłać dane.",
             )
-            warning -> PanelTitle(
-                "Połączony 1 z ${state.requiredModules} modułów",
-                "Seria zostanie zmierzona jednym modułem (${shortDeviceId(modules.single())}), bez symetrii. " +
-                    "Połącz drugi moduł, aby ją mierzyć.",
-            )
-            sides != null -> {
-                PanelTitle(
-                    "Moduły połączone",
-                    "Strony są przypisane według adresów modułów. Jeśli wynik wskazuje odwrotną stronę, zamień je przed serią.",
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    SideTile("Lewa strona", sides.leftDeviceId, ChartColors.Left, Modifier.weight(1f))
-                    SideTile("Prawa strona", sides.rightDeviceId, ChartColors.Right, Modifier.weight(1f))
-                }
-                OutlinedButton(onClick = actions.onSwapSides, modifier = Modifier.fillMaxWidth()) { Text("Zamień strony") }
-            }
-            else -> PanelTitle("Moduł połączony", "Seria użyje modułu ${shortDeviceId(modules.single())}.")
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.isModuleDisconnected) TextButton(onClick = actions.onReconnect) { Text("Połącz ponownie", color = Cyan400) }
             TextButton(onClick = actions.onOpenDevices) { Text("Urządzenia", color = Cyan400) }
             TextButton(onClick = actions.onOpenMountingGuide) { Text("Instrukcja montażu", color = Cyan400) }
         }
-    }
-}
-
-@Composable
-private fun SideTile(label: String, deviceId: String, color: Color, modifier: Modifier = Modifier) {
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(label, color = color, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Text(shortDeviceId(deviceId), color = Slate200, fontSize = 16.sp, fontWeight = FontWeight.Black)
     }
 }
 
@@ -267,7 +240,7 @@ private fun LastSetPanel(result: DeadLiftSetResult, savedSets: Int) {
         if (result.bottomPauses.isNotEmpty()) {
             Text("Pauzy na dole: ${result.bottomPauses.size}, łącznie ${formatPause(result.bottomPauses.sumOf { it.durationMs })}", color = Slate300, fontSize = 13.sp)
         }
-        if (result.hadDataGap) Text(dataGapText(result), color = Red400, fontSize = 12.sp)
+        if (result.hadDataGap) Text(DATA_GAP_TEXT, color = Red400, fontSize = 12.sp)
     }
 }
 
@@ -310,13 +283,13 @@ private fun SetContent(state: TrainingUiState, actions: TrainingActions) {
     } else if (live.missingDeviceIds.isNotEmpty()) {
         AppPanel(borderColor = WarningAccent, contentSpacing = 4.dp) {
             Text(
-                live.missingDeviceIds.joinToString { "Brak danych z modułu " + moduleName(state, it) },
+                live.missingDeviceIds.joinToString { "Brak danych z modułu " + shortDeviceId(it) },
                 color = WarningAccent,
                 fontWeight = FontWeight.Bold,
                 fontSize = 14.sp,
             )
             Text(
-                "Seria trwa dalej na drugim module. Powtórzenia z tego czasu nie będą miały symetrii.",
+                "Seria trwa dalej – liczy ją moduł, który wysyła dane.",
                 color = Slate300,
                 fontSize = 12.sp,
             )
@@ -369,37 +342,46 @@ private fun VelocityPanel(live: DeadLiftSessionState) {
             modifier = Modifier.fillMaxWidth(0.8f).align(Alignment.CenterHorizontally),
         )
         live.repetitions.asReversed().firstNotNullOfOrNull { repetition ->
-            velocityText(repetition.meanConcentricVelocityMetersPerSecond, repetition.meanEccentricVelocityMetersPerSecond)
-                ?.let { "Powtórzenie ${repetition.number}, średnio: $it" }
+            velocityText(
+                repetition.meanConcentricVelocityMetersPerSecond,
+                repetition.meanEccentricVelocityMetersPerSecond,
+                upApproximate = repetition.concentricApproximate,
+                downApproximate = repetition.eccentricApproximate,
+            )?.let { "Powtórzenie ${repetition.number}, średnio: $it" }
         }?.let { text ->
             Text(text, color = Slate300, fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
         }
     }
 }
 
-/** Symmetry is known when the barbell is back on the floor, so the level shows the last finished repetition. */
+/**
+ * The bubble shows the tilt of the barbell now; the result of a repetition is known at the latest when the barbell is
+ * back on the floor, so the text shows the last finished one.
+ */
 @Composable
 private fun SymmetryPanel(state: TrainingUiState) {
-    val sides = state.setSides
+    val tilt = state.live.tiltDegrees
     val last = state.live.repetitions.lastSymmetry()
     val symmetry = last?.symmetry
-    val paused = sides != null && state.live.missingDeviceIds.any { sides.sideOf(it) != null }
     AppPanel(contentSpacing = 8.dp) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Symetria ostatniego powtórzenia", color = Slate200, fontWeight = FontWeight.Bold)
-            TestBadge("WYNIK TESTOWY")
-        }
-        SpiritLevel(offset = levelOffset(symmetry), active = symmetry != null && !paused)
+        Text("Symetria – przechył sztangi", color = Slate200, fontWeight = FontWeight.Bold)
+        SpiritLevel(offset = levelOffset(tilt), active = tilt != null, marks = LEVEL_MARKS)
         Text(
-            when {
-                sides == null -> "Seria bez symetrii – mierzy ją jeden moduł."
-                paused -> "Symetria wstrzymana – brak danych z jednej strony."
-                last != null && symmetry != null -> symmetryText(symmetry) + " · powt. ${last.number}"
-                else -> "Wynik pojawi się, gdy po pierwszym powtórzeniu sztanga wróci na podłogę."
+            if (last != null && symmetry != null) {
+                "Powt. ${last.number}: ${tiltText(symmetry)} · ${tiltRatingLabel(symmetry.rating)}"
+            } else {
+                "Wynik pojawi się, gdy po pierwszym powtórzeniu sztanga wróci na podłogę."
             },
-            color = if (symmetry != null && !paused) Slate200 else Slate400,
+            color = symmetry?.let { tiltRatingColor(it.rating) } ?: Slate400,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text(
+            "Bańka pokazuje wyższy koniec na żywo · kreski: ${tiltThresholdsText()}",
+            color = Slate500,
+            fontSize = 11.sp,
             textAlign = TextAlign.Center,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -411,8 +393,8 @@ private fun SavedSetContent(state: TrainingUiState, actions: TrainingActions) {
     val record = state.lastRecord ?: return
     val nextSet = state.nextSetNumber
     ScreenHeader("Seria ${record.setNumber} zapisana", state.templateName)
-    state.lastSet?.takeIf { it.hadDataGap }?.let { result ->
-        AppPanel(borderColor = Red400) { Text(dataGapText(result), color = Red400, fontSize = 12.sp) }
+    if (state.lastSet?.hadDataGap == true) {
+        AppPanel(borderColor = Red400) { Text(DATA_GAP_TEXT, color = Red400, fontSize = 12.sp) }
     }
     SetSummaryContent(
         record = record,
@@ -504,15 +486,9 @@ private fun Progress(text: String) {
     }
 }
 
-private fun moduleName(state: TrainingUiState, deviceId: String): String =
-    state.setSides?.sideOf(deviceId)?.let(::sideLabel) ?: shortDeviceId(deviceId)
-
-private fun dataGapText(result: DeadLiftSetResult): String = if (result.sides != null) {
-    "W trakcie serii zabrakło danych z modułu. Powtórzenia z tego czasu nie mają symetrii, " +
-        "a ich prędkość pochodzi z drugiego modułu albo nie została zmierzona."
-} else {
-    "W trakcie serii zabrakło danych z modułu. Prędkość ruchów z tego czasu nie została zmierzona, a liczba powtórzeń może być niepełna."
-}
+private const val DATA_GAP_TEXT =
+    "W trakcie serii zabrakło danych z modułu. Prędkość ruchów z tego czasu jest przybliżona albo nie została zmierzona, " +
+        "a liczba powtórzeń i symetria mogą być niepełne."
 
 private fun phaseLabel(phase: MovementPhase): String = when (phase) {
     MovementPhase.OUTBOUND -> "W górę"
@@ -525,9 +501,13 @@ private const val TICK_MS = 200L
 private const val CONNECTION_LOST_MS = 5_000L
 private const val GAUGE_MAX_METERS_PER_SECOND = 1.5f
 
-/** "↑ 0.52 · ↓ 0.41 m/s", with the directions that were measured. */
-private fun velocityText(up: Double?, down: Double?): String? {
-    val parts = listOfNotNull(up?.let { "↑ ${formatVelocity(it)}" }, down?.let { "↓ ${formatVelocity(it)}" })
+/** "↑ 0.52 · ↓ ≈0.41 m/s", with the directions that were measured; "≈" marks a velocity that was only approximated. */
+private fun velocityText(up: Double?, down: Double?, upApproximate: Boolean = false, downApproximate: Boolean = false): String? {
+    fun mark(approximate: Boolean) = if (approximate) "≈" else ""
+    val parts = listOfNotNull(
+        up?.let { "↑ ${mark(upApproximate)}${formatVelocity(it)}" },
+        down?.let { "↓ ${mark(downApproximate)}${formatVelocity(it)}" },
+    )
     return if (parts.isEmpty()) null else parts.joinToString(" · ") + " m/s"
 }
 
@@ -612,14 +592,14 @@ private fun TrainingSavedSetPreview() {
     }
 }
 
-private val previewSides = SideAssignment("D4:8A:FC:12:3F:A1", "D4:8A:FC:12:72:0C", SideAssignment.Method.MANUAL)
+private val previewModules = listOf("D4:8A:FC:12:3F:A1", "D4:8A:FC:12:72:0C")
 
 @Preview(heightDp = 1100)
 @Composable
 private fun TrainingSymmetryInSetPreview() {
     val repetitions = listOf(
-        Repetition(1, 900, 3_100, 0.52, 0.81, 3.1, 0.44, 0.70, RepetitionSymmetry(93, BodySide.LEFT)),
-        Repetition(2, 3_900, 6_000, 0.49, 0.77, 2.9, 0.46, 0.73, RepetitionSymmetry(86, BodySide.RIGHT)),
+        Repetition(1, 900, 3_100, 0.52, 0.81, 3.1, 0.44, 0.70, RepetitionSymmetry(1.8, BodySide.LEFT)),
+        Repetition(2, 3_900, 6_000, 0.49, 0.77, 2.9, 0.46, 0.73, RepetitionSymmetry(3.4, BodySide.RIGHT)),
     )
     ZpiandroidTheme {
         TrainingScreen(
@@ -627,14 +607,14 @@ private fun TrainingSymmetryInSetPreview() {
                 stage = TrainingStage.IN_SET,
                 templateName = "Martwy ciąg – symetria",
                 plan = TrainingPlan(sets = listOf(SetStep(reps = 5, weightKg = 100.0)), settings = TrackingSettingsStep(symmetryTracking = true)),
-                connectedDeviceIds = listOf(previewSides.leftDeviceId, previewSides.rightDeviceId),
-                sessionDeviceIds = listOf(previewSides.leftDeviceId, previewSides.rightDeviceId),
-                sides = previewSides,
+                connectedDeviceIds = previewModules,
+                sessionDeviceIds = previewModules,
                 live = DeadLiftSessionState(
                     setStartedAtMs = System.currentTimeMillis() - 7_000,
                     phase = MovementPhase.REST,
                     repetitions = repetitions,
                     isMotionReliable = true,
+                    tiltDegrees = -1.2,
                 ),
             ),
             actions = TrainingActions(),
@@ -651,8 +631,7 @@ private fun TrainingReadyTwoModulesPreview() {
                 stage = TrainingStage.READY,
                 templateName = "Martwy ciąg – symetria",
                 plan = TrainingPlan(sets = List(3) { SetStep(reps = 5, weightKg = 100.0) }, settings = TrackingSettingsStep(symmetryTracking = true)),
-                connectedDeviceIds = listOf(previewSides.leftDeviceId, previewSides.rightDeviceId),
-                sides = previewSides,
+                connectedDeviceIds = previewModules,
             ),
             actions = TrainingActions(),
         )

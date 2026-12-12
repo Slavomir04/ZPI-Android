@@ -7,6 +7,7 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
+import com.example.zpi_android.domain.module.modules.phase.RestPosition
 import java.util.ArrayDeque
 import kotlin.time.Clock
 
@@ -62,6 +63,7 @@ class BMI270HmmPhaseDetector internal constructor(
     private var realtimePhaseEntryTimestampUs: Long? = null
     private val pendingTimestamps = ArrayDeque<Long>()
     private var finished = false
+    private var restingAt: RestPosition? = null
 
     var latestPrediction: Prediction? = null
         private set
@@ -116,7 +118,7 @@ class BMI270HmmPhaseDetector internal constructor(
                 val prepared = checkNotNull(preprocessor).update(values, sampleTimestampUs)
                 val probabilities = classifier.predict(checkNotNull(features).push(prepared))
                 val decoder = checkNotNull(decoder)
-                val label = decoder.push(probabilities)
+                val label = decoder.push(restingAt?.let { certainty(it.label) } ?: probabilities)
                 pendingTimestamps.addLast(sampleTimestampUs)
                 val realtimePhase = decoder.filtered().toMovementPhase()
                 if (realtimePhase != realtimeState.phase) realtimePhaseEntryTimestampUs = sampleTimestampUs
@@ -136,6 +138,12 @@ class BMI270HmmPhaseDetector internal constructor(
     }
 
     override fun getState(): PhaseDetectorState = state
+
+    /** The classifier often cannot tell a still barbell on the floor from one held up, so a known rest replaces it. */
+    override fun setRestingAt(position: RestPosition?) {
+        if (position != null && position != restingAt) decoder?.holdAt(position.label)
+        restingAt = position
+    }
 
     fun getRealtimeState(): PhaseDetectorState = realtimeState
 
@@ -270,6 +278,14 @@ class BMI270HmmPhaseDetector internal constructor(
         ): BMI270HmmPhaseDetector = BMI270HmmPhaseDetector(assets, calibrationSamples, modelAsset)
     }
 }
+
+private val RestPosition.label: Int
+    get() = when (this) {
+        RestPosition.START -> 0
+        RestPosition.END -> 2
+    }
+
+private fun certainty(label: Int) = DoubleArray(HmmModelConfig.PHASE_COUNT) { if (it == label) 1.0 else 0.0 }
 
 private fun Int.toMovementPhase(): MovementPhase = when (this) {
     0, 2 -> MovementPhase.REST

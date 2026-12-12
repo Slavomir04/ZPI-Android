@@ -77,6 +77,9 @@ data class RepRecord(
     /** Mean speed of lowering the barbell in m/s, positive; null when it was not measured. */
     val meanEccentricVelocityMetersPerSecond: Double? = null,
     val peakEccentricVelocityMetersPerSecond: Double? = null,
+    /** True when the velocity was only approximated: the module drifted too much or was not levelled after a break. */
+    val concentricVelocityApproximate: Boolean = false,
+    val eccentricVelocityApproximate: Boolean = false,
 )
 
 @Serializable
@@ -101,6 +104,8 @@ data class RepSymmetryRecord(
     val repNumber: Int,
     val symmetryPercent: Int,
     val dominantSide: BodySide? = null,
+    /** Largest tilt of the barbell in degrees, with [dominantSide] its higher end; null in results of the velocity comparison. */
+    val tiltDegrees: Double? = null,
 )
 
 /** Movement acceleration trace: maximum value in each intervalMs time window. */

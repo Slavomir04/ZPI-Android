@@ -184,13 +184,12 @@ private fun WeekCards(state: MainScreenUiState, actions: MainScreenActions) {
             value = symmetry?.let(::formatPercent) ?: "—",
             note = if (symmetry != null) "ostatni trening" else "brak pomiaru w ostatnim treningu",
             modifier = Modifier.weight(1f),
-            isTest = state.lastTraining?.rowSummary()?.symmetryIsTest == true && symmetry != null,
         )
     }
     if (week.includesSimulated) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             TestBadge("SYMULACJA")
-            Text("W tym tygodniu są dane testowe – to nie są pomiary.", color = Slate400, fontSize = 12.sp)
+            Text("W tym tygodniu są dane z symulacji – to nie są pomiary.", color = Slate400, fontSize = 12.sp)
         }
     }
 }
@@ -272,7 +271,6 @@ private fun MetricCard(
     note: String,
     modifier: Modifier,
     valueColor: Color? = null,
-    isTest: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     Card(
@@ -282,10 +280,7 @@ private fun MetricCard(
         shape = RoundedCornerShape(16.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(label, color = Slate400, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f, fill = false))
-                if (isTest) TestBadge()
-            }
+            Text(label, color = Slate400, fontSize = 12.sp, lineHeight = 16.sp)
             Text(value, color = valueColor ?: if (value == "—") Slate200 else Cyan400, fontSize = 27.sp, fontWeight = FontWeight.Black, maxLines = 1)
             Text(note, color = Slate500, fontSize = 10.sp, lineHeight = 14.sp)
         }
