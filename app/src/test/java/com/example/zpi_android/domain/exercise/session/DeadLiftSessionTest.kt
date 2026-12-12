@@ -11,6 +11,8 @@ import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
 import com.example.zpi_android.domain.module.modules.phase.RestPosition
+import com.example.zpi_android.domain.module.modules.tilt.IBarbelTiltCenter
+import com.example.zpi_android.domain.module.modules.tilt.impl.BarbellCenterTiltModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +44,7 @@ class DeadLiftSessionTest {
         sensorData = sensorData,
         createPhaseDetector = { detector },
         createMotionModule = { motion },
+        createTiltModule = { BarbellCenterTiltModule(it) },
         clock = { nowMs },
         finishDelayMs = 0,
         watchdogPeriodMs = 3_600_000,
@@ -49,11 +52,12 @@ class DeadLiftSessionTest {
     private val scope = CoroutineScope(Dispatchers.Unconfined + Job())
 
     @Test
-    fun registersBothModulesOnTheChosenDevice() = runBlocking {
+    fun registersItsModulesOnTheChosenDevice() = runBlocking {
         session.open("sensor-1", scope)
 
         assertEquals(setOf("sensor-1"), service.routes[session.phaseModuleIdOf("sensor-1")])
         assertEquals(setOf("sensor-1"), service.routes[session.motionModuleIdOf("sensor-1")])
+        assertEquals(setOf("sensor-1"), service.routes[session.tiltModuleIdOf("sensor-1")])
         assertThrows(IllegalStateException::class.java) { runBlocking { session.open("sensor-1", scope) } }
         close()
     }
@@ -148,11 +152,13 @@ class DeadLiftSessionTest {
         nowMs += 2_000
         session.checkData()
         assertEquals(lastDataMs, session.state.value.dataMissingSinceMs)
+        assertTrue(session.tiltModuleIdOf("sensor-1") !in service.modified)
 
         motion.failCalibration = true
         sensorSample()
         assertNull(session.state.value.dataMissingSinceMs)
         assertEquals(listOf(session.phaseModuleIdOf("sensor-1"), session.motionModuleIdOf("sensor-1")), service.resets)
+        assertTrue(session.tiltModuleIdOf("sensor-1") in service.modified)
         assertEquals(1, motion.calibrations)
 
         motion.failCalibration = false
@@ -282,6 +288,7 @@ class DeadLiftSessionTest {
         for (deviceId in listOf("sensor-1", "sensor-2")) {
             assertEquals(setOf(deviceId), service.routes[pair.session.phaseModuleIdOf(deviceId)])
             assertEquals(setOf(deviceId), service.routes[pair.session.motionModuleIdOf(deviceId)])
+            assertEquals(setOf(deviceId), service.routes[pair.session.tiltModuleIdOf(deviceId)])
         }
         assertThrows(IllegalArgumentException::class.java) {
             runBlocking { TwoModules().session.open(listOf("sensor-1", "sensor-1"), scope) }
@@ -505,6 +512,7 @@ class DeadLiftSessionTest {
             sensorData = sensorData,
             createPhaseDetector = { FakePhaseDetector().also { detectors += it } },
             createMotionModule = { FakeMotionModule().also { motions += it } },
+            createTiltModule = { BarbellCenterTiltModule(it) },
             clock = { nowMs },
             finishDelayMs = 0,
             watchdogPeriodMs = 3_600_000,
@@ -544,7 +552,10 @@ class DeadLiftSessionTest {
         }
     }
 
-    /** One sample of a module mounted with its Z axis along the barbell, towards the left end. */
+    /**
+     * One sample of a module mounted with its Z axis along the barbell, towards the left end, see
+     * [DeadLiftSession.tiltConfigurationOf].
+     */
     private suspend fun sensorSample(deviceId: String = "sensor-1") {
         nowMs += 16
         emitSensorSample(deviceId)
@@ -552,22 +563,22 @@ class DeadLiftSessionTest {
 
     private suspend fun emitSensorSample(deviceId: String) {
         val zElevation = Math.toRadians(-rightEndUpDegrees)
-        sensorData.emit(
-            ImuData(
-                deviceId = deviceId,
-                controllerTimestampUs = nowMs * 1_000,
-                receptionTimestampUs = nowMs * 1_000,
-                refreshHz = 66,
-                accelRangeRaw = 1,
-                gyroRangeRaw = 1,
-                gyroX = 0,
-                gyroY = 0,
-                gyroZ = 0,
-                accelX = 0,
-                accelY = (8_192 * cos(zElevation)).toInt().toShort(),
-                accelZ = (8_192 * sin(zElevation)).toInt().toShort(),
-            ),
+        val sample = ImuData(
+            deviceId = deviceId,
+            controllerTimestampUs = nowMs * 1_000,
+            receptionTimestampUs = nowMs * 1_000,
+            refreshHz = 66,
+            accelRangeRaw = 1,
+            gyroRangeRaw = 1,
+            gyroX = 0,
+            gyroY = 0,
+            gyroZ = 0,
+            accelX = 0,
+            accelY = (8_192 * cos(zElevation)).toInt().toShort(),
+            accelZ = (8_192 * sin(zElevation)).toInt().toShort(),
         )
+        sensorData.emit(sample)
+        service.route(sample)
     }
 
     private suspend fun close() {
@@ -579,11 +590,21 @@ class DeadLiftSessionTest {
         val modules = mutableMapOf<String, IModule<ImuData, *>>()
         val routes = mutableMapOf<String, Set<String>>()
         val resets = mutableListOf<String>()
+        val modified = mutableListOf<String>()
         private val states = mutableMapOf<String, MutableStateFlow<Any?>>()
 
         fun emit(identifier: String, state: Any) {
             (modules[identifier] as? FakePhaseDetector)?.current = state as PhaseDetectorState
             states.getValue(identifier).value = state
+        }
+
+        /** Passes [data] to the real tilt modules routed to its device; the fake modules follow [emit] only. */
+        fun route(data: ImuData) {
+            for ((identifier, module) in modules) {
+                if (module is IBarbelTiltCenter && data.deviceId in routes.getValue(identifier)) {
+                    states.getValue(identifier).value = module.update(listOf(data))
+                }
+            }
         }
 
         override suspend fun cancel() = Unit
@@ -616,6 +637,7 @@ class DeadLiftSessionTest {
             modifierModule: (IModule<ImuData, State>) -> Unit,
         ) {
             val module = modules.getValue(identifier) as IModule<ImuData, State>
+            modified += identifier
             modifierModule(module)
             states.getValue(identifier).value = module.getState()
         }

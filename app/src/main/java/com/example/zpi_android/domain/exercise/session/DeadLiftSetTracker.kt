@@ -5,6 +5,7 @@ import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.RestPosition
+import com.example.zpi_android.domain.module.modules.tilt.IBarbelTiltCenter
 import kotlin.math.abs
 
 internal data class SetSnapshot(
@@ -170,7 +171,7 @@ internal class DeadLiftSetTracker(
     }
 
     /**
-     * Tilt of the barbell at the module [deviceId] received at [timeMs], see [BarTiltEstimator]. Until the first pull
+     * Tilt of the barbell at the module [deviceId] received at [timeMs], see [IBarbelTiltCenter]. Until the first pull
      * the barbell lies on the floor since the set started, which gives the first floor tilt.
      */
     fun onTilt(timeMs: Long, degrees: Double, deviceId: String = primaryId) {

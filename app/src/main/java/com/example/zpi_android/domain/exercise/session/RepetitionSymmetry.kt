@@ -30,7 +30,7 @@ data class RepetitionSymmetry(
     val percent: Int get() = (100 - PERCENT_PER_DEGREE * tiltDegrees).roundToInt().coerceIn(0, 100)
 
     companion object {
-        const val ALGORITHM_VERSION = "bar-tilt-v1"
+        const val ALGORITHM_VERSION = "bar-tilt-v2"
 
         /** Between the middles of the plates of an olympic barbell. */
         const val LOADED_ENDS_DISTANCE_M = 1.3

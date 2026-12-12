@@ -1,11 +1,18 @@
 package com.example.zpi_android.domain.module.modules.tilt
 
+import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.imuSample
 import com.example.zpi_android.domain.module.modules.tilt.impl.BarbellCenterTiltModule
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class BarbellCenterTiltModuleTest {
@@ -251,7 +258,89 @@ class BarbellCenterTiltModuleTest {
         }
     }
 
+    @Test
+    fun followsTheTiltWhileTheBarbellAccelerates() {
+        val bar = Bar()
+        bar.hold(seconds = 1.0)
+        bar.turn(rightEndUpDps = 10.0, seconds = 1.0, force = 1.3, alongBarG = 0.3)
+
+        assertTrue(abs(bar.accelerometerOnly() - 10.0) > 5.0)
+        assertEquals(10.0, bar.tiltDegrees(), 0.3)
+        bar.hold(seconds = 1.0)
+        assertEquals(10.0, bar.tiltDegrees(), 0.2)
+    }
+
+    @Test
+    fun learnsTheGyroscopeOffsetWhileTheModuleStandsStill() {
+        val bar = Bar(gyroOffsetDps = 2.5)
+        bar.hold(seconds = 10.0)
+        bar.turn(rightEndUpDps = 5.0, seconds = 2.0, force = 1.3, alongBarG = 0.3)
+
+        assertEquals(10.0, bar.tiltDegrees(), 0.5)
+    }
+
     private fun stationarySamplesWithGyroscopeOffset() = (0..100).map { index ->
         imuSample(controllerTimestampUs = 10_000_000L + index * 100_000L, gyroY = 82)
+    }
+
+    /**
+     * Module on a barbell at 200 Hz, mounted as the training session expects: Z axis along the barbell towards the
+     * left end, X axis horizontal, so the barbell turns about X. Samples reach the module in batches of three, as
+     * ModuleService passes them 60 times a second.
+     */
+    private class Bar(private var rightEndUpDegrees: Double = 0.0, private val gyroOffsetDps: Double = 0.0) {
+        private val module = BarbellCenterTiltModule(
+            TiltSensorConfiguration("module", ImuAxis.Z, invertDirection = true),
+        )
+        private var timestampUs = 1_000_000L
+        private val batch = mutableListOf<ImuData>()
+        private var lastSample: ImuData? = null
+
+        fun hold(seconds: Double) = move(0.0, seconds, force = 1.0, alongBarG = 0.0)
+
+        fun turn(rightEndUpDps: Double, seconds: Double, force: Double, alongBarG: Double) =
+            move(rightEndUpDps, seconds, force, alongBarG)
+
+        fun tiltDegrees(): Double {
+            flush()
+            return requireNotNull(module.getState().center.rawTiltDegrees)
+        }
+
+        /** Angle of the last sample from the accelerometer alone. */
+        fun accelerometerOnly(): Double {
+            val sample = requireNotNull(lastSample)
+            return -Math.toDegrees(atan2(sample.accelZ.toDouble(), sample.accelY.toDouble()))
+        }
+
+        private fun move(rightEndUpDps: Double, seconds: Double, force: Double, alongBarG: Double) {
+            repeat((seconds * 200).roundToInt().coerceAtLeast(1)) {
+                timestampUs += 5_000
+                rightEndUpDegrees += rightEndUpDps * 0.005
+                val zElevation = Math.toRadians(-rightEndUpDegrees)
+                val sample = ImuData(
+                    deviceId = "module",
+                    controllerTimestampUs = timestampUs and 0xFFFF_FFFFL,
+                    receptionTimestampUs = timestampUs,
+                    refreshHz = 200,
+                    accelRangeRaw = 1,
+                    gyroRangeRaw = 1,
+                    accelX = 0,
+                    accelY = (force * cos(zElevation) * 8_192).roundToInt().toShort(),
+                    accelZ = ((force * sin(zElevation) + alongBarG) * 8_192).roundToInt().toShort(),
+                    gyroX = ((rightEndUpDps + gyroOffsetDps) * 32.768).roundToInt().toShort(),
+                    gyroY = 0,
+                    gyroZ = 0,
+                )
+                lastSample = sample
+                batch += sample
+                if (batch.size == 3) flush()
+            }
+        }
+
+        private fun flush() {
+            if (batch.isEmpty()) return
+            module.update(batch.toList())
+            batch.clear()
+        }
     }
 }

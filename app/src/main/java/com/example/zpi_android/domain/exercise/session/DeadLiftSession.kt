@@ -10,6 +10,11 @@ import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
 import com.example.zpi_android.domain.module.modules.phase.RestPosition
+import com.example.zpi_android.domain.module.modules.tilt.BarbellCenterTiltState
+import com.example.zpi_android.domain.module.modules.tilt.IBarbelTiltCenter
+import com.example.zpi_android.domain.module.modules.tilt.ImuAxis
+import com.example.zpi_android.domain.module.modules.tilt.TiltSensorConfiguration
+import com.example.zpi_android.domain.module.modules.tilt.TiltSensorState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
@@ -26,16 +31,17 @@ import java.util.UUID
 import kotlin.time.Clock
 
 /**
- * Deadlift training with one or two measuring modules: registers a phase detector and a motion module for every
- * measuring module in [IModuleService], combines their states into repetitions, pauses on the floor and barbell
- * velocity, and calibrates every motion module again while the barbell rests, which levels it and zeroes its velocity.
+ * Deadlift training with one or two measuring modules: registers a phase detector, a motion module and a tilt module
+ * for every measuring module in [IModuleService], combines their states into repetitions, pauses on the floor, barbell
+ * velocity and tilt, and calibrates every motion module again while the barbell rests, which levels it and zeroes its
+ * velocity.
  *
  * One module leads every set: the one that sent clearly more data just before the set started. Repetitions, pauses
  * and velocities follow it alone, also through short breaks in its data, because the phases of the other module may
  * come late and taking them over moved the set back in time. Only when the leader sends nothing for [LEADER_LOSS_MS]
  * does a module still sending data take over, from its next phase change.
- * Every module also measures the tilt of the barbell from its raw data, which gives the experimental symmetry of every
- * pull from the leading module alone.
+ * The tilt of the barbell at every module, see [tiltConfigurationOf], gives the experimental symmetry of every pull
+ * from the leading module alone.
  * While a module shows the barbell standing still on the floor or held up, its phase detector is told so, see
  * [DeadLiftSetTracker.restingAt].
  * Raw [sensorData] shows whether each module still sends data; after a break its modules start again.
@@ -46,18 +52,28 @@ class DeadLiftSession(
     private val sensorData: Flow<ImuData>,
     private val createPhaseDetector: () -> IPhaseDetectorModule,
     private val createMotionModule: () -> IMotionModule,
+    private val createTiltModule: (TiltSensorConfiguration) -> IBarbelTiltCenter,
     private val clock: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val finishDelayMs: Long = PHASE_DECISION_DELAY_MS,
     private val watchdogPeriodMs: Long = WATCHDOG_PERIOD_MS,
 ) {
     private data class CalibrationSample(val data: ImuData, val receivedAtMs: Long)
 
+    private data class Registration(
+        val channel: Channel,
+        val phases: StateFlow<PhaseDetectorState?>,
+        val motions: StateFlow<MotionState?>,
+        val tilts: StateFlow<BarbellCenterTiltState?>,
+    )
+
     private class Channel(
         val deviceId: String,
         val phaseModuleId: String,
         val motionModuleId: String,
+        val tiltModuleId: String,
         val phaseDetector: IPhaseDetectorModule,
         val motion: IMotionModule,
+        val tilt: IBarbelTiltCenter,
         var lastDataAtMs: Long,
     ) {
         var lastPhase: PhaseDetectorState? = null
@@ -68,7 +84,6 @@ class DeadLiftSession(
         var phaseCalibrated = false
         val calibrationSamples = ArrayDeque<CalibrationSample>()
         var restingAt: RestPosition? = null
-        val tilt = BarTiltEstimator()
         private val recentDataAtMs = ArrayDeque<Long>()
 
         fun discardOldCalibrationSamples(nowMs: Long) {
@@ -105,6 +120,8 @@ class DeadLiftSession(
 
     fun motionModuleIdOf(deviceId: String): String = "$MODULE_ID_PREFIX/$sessionId/$deviceId/motion"
 
+    fun tiltModuleIdOf(deviceId: String): String = "$MODULE_ID_PREFIX/$sessionId/$deviceId/tilt"
+
     /** Starts analysing data of the module [deviceId] in [scope]. */
     suspend fun open(deviceId: String, scope: CoroutineScope) = open(listOf(deviceId), scope)
 
@@ -125,8 +142,10 @@ class DeadLiftSession(
                     deviceId = deviceId,
                     phaseModuleId = phaseModuleIdOf(deviceId),
                     motionModuleId = motionModuleIdOf(deviceId),
+                    tiltModuleId = tiltModuleIdOf(deviceId),
                     phaseDetector = createPhaseDetector(),
                     motion = createMotionModule(),
+                    tilt = createTiltModule(tiltConfigurationOf(deviceId)),
                     lastDataAtMs = clock(),
                 )
                 val phases = modules.registerModule(
@@ -135,19 +154,23 @@ class DeadLiftSession(
                 val motions = modules.registerModule(
                     { channel.motion }, setOf(deviceId), channel.motionModuleId, MotionState::class,
                 ).also { registered += channel.motionModuleId }
-                Triple(channel, phases, motions)
+                val tilts = modules.registerModule(
+                    { channel.tilt }, setOf(deviceId), channel.tiltModuleId, BarbellCenterTiltState::class,
+                ).also { registered += channel.tiltModuleId }
+                Registration(channel, phases, motions, tilts)
             }
         } catch (error: Exception) {
             registered.forEach { modules.deregisterModule(it) }
             throw error
         }
-        channels = opened.map { it.first }
+        channels = opened.map { it.channel }
         phaseSource = channels.first()
         val byDevice = channels.associateBy { it.deviceId }
         collector = scope.launch {
-            for ((channel, phases, motions) in opened) {
+            for ((channel, phases, motions, tilts) in opened) {
                 launch { phases.filterNotNull().collect { mutex.withLock { onPhase(channel, it) } } }
                 launch { motions.filterNotNull().collect { mutex.withLock { onMotion(channel, it, clock()) } } }
+                launch { tilts.filterNotNull().collect { mutex.withLock { onTilt(channel, it.center, clock()) } } }
             }
             launch {
                 sensorData.collect { data ->
@@ -233,6 +256,7 @@ class DeadLiftSession(
             for (channel in channels) {
                 modules.deregisterModule(channel.phaseModuleId)
                 modules.deregisterModule(channel.motionModuleId)
+                modules.deregisterModule(channel.tiltModuleId)
             }
             channels = emptyList()
             phaseSource = null
@@ -263,7 +287,12 @@ class DeadLiftSession(
         if (channel.calibrationPending && calibrate(channel, receivedAtMs, phaseDetectorToo = !channel.phaseCalibrated)) {
             channel.calibrationPending = false
         }
-        channel.tilt.add(data)?.let { tracker?.onTilt(receivedAtMs, it, channel.deviceId) }
+    }
+
+    /** Received like motion states, so the tilt and the velocity of a module share one time base in the tracker. */
+    private fun onTilt(channel: Channel, tilt: TiltSensorState, receivedAtMs: Long) {
+        val degrees = tilt.rawTiltDegrees ?: return
+        tracker?.onTilt(receivedAtMs, degrees, channel.deviceId)
     }
 
     private suspend fun onMotion(channel: Channel, state: MotionState, receivedAtMs: Long) {
@@ -322,15 +351,15 @@ class DeadLiftSession(
 
     /**
      * After a break the modules would interpolate and integrate over the missing time, and after a module
-     * restart its clock starts from zero, so both are reset. The motion module is calibrated on the first data
-     * again, possibly in motion, so its movements are measured and its live velocity trusted only after it is
-     * levelled at the next still stop.
+     * restart its clock starts from zero, so they are reset. The tilt module starts from the accelerometer again but
+     * keeps its gyroscope offset. The motion module is calibrated on the first data again, possibly in motion, so its
+     * movements are measured and its live velocity trusted only after it is levelled at the next still stop.
      */
     private suspend fun restartModulesAfterDataGap(channel: Channel, lastDataAtMs: Long) {
         modules.resetModule(channel.phaseModuleId)
         modules.resetModule(channel.motionModuleId)
+        modules.modifyModule(channel.tiltModuleId, BarbellCenterTiltState::class) { channel.tilt.resetReadings() }
         channel.calibrationSamples.clear()
-        channel.tilt.reset()
         channel.lastMotion = MotionState()
         channel.calibrationPending = true
         channel.calibratedAtMs = null
@@ -426,5 +455,11 @@ class DeadLiftSession(
         /** Fixed lag of the HMM phase detector (7 samples at 10 Hz) with a margin. */
         const val PHASE_DECISION_DELAY_MS = 1_000L
         const val WATCHDOG_PERIOD_MS = 250L
+
+        /**
+         * A module mounted as the mounting guide shows has its Z axis along the barbell, pointing to the left end, so
+         * the right end is higher when that axis points down; the tilt is positive then.
+         */
+        fun tiltConfigurationOf(deviceId: String) = TiltSensorConfiguration(deviceId, ImuAxis.Z, invertDirection = true)
     }
 }

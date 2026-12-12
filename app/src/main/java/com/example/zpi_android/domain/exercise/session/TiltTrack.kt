@@ -1,8 +1,13 @@
 package com.example.zpi_android.domain.exercise.session
 
+import com.example.zpi_android.domain.module.IModuleService
+import com.example.zpi_android.domain.module.modules.tilt.IBarbelTiltCenter
 import kotlin.math.abs
 
-/** Tilt of the barbell measured by one module during a set, see [BarTiltEstimator], stamped with the epoch ms of reception. */
+/**
+ * Tilt of the barbell measured by one module during a set, see [IBarbelTiltCenter], stamped with the epoch ms of
+ * reception.
+ */
 internal class TiltTrack {
     private val times = ArrayList<Long>()
     private val values = ArrayList<Double>()
@@ -43,7 +48,7 @@ internal class TiltTrack {
     }
 
     companion object {
-        /** About 100 ms of samples of one module. */
-        const val MIN_LEVEL_SAMPLES = 20
+        /** About 100 ms of tilt states of one module, which [IModuleService] updates 60 times a second. */
+        const val MIN_LEVEL_SAMPLES = 6
     }
 }

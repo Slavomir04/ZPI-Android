@@ -26,6 +26,7 @@ import com.example.zpi_android.domain.exercise.trainingPlan
 import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.modules.motion.impl.Bmi270MotionModule
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
+import com.example.zpi_android.domain.module.modules.tilt.impl.BarbellCenterTiltModule
 import com.example.zpi_android.ui.common.NavArgs
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -94,6 +95,7 @@ class TrainingViewModel @Inject constructor(
         sensorData = sensors.imuDataFlow,
         createPhaseDetector = { BMI270HmmPhaseDetector.create(assets, DoubleArray(SENSOR_AXES)) },
         createMotionModule = { Bmi270MotionModule(MAX_VELOCITY_ERROR, DeadLiftSession.CALIBRATION_WINDOW_MS / 1_000.0) },
+        createTiltModule = { BarbellCenterTiltModule(it) },
     )
 
     private val _uiState = MutableStateFlow(TrainingUiState())
