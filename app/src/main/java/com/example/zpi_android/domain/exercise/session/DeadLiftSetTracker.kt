@@ -15,7 +15,10 @@ internal data class SetSnapshot(
  * Deadlift rules for one set. OUTBOUND is the pull up from the floor, RETURN the lowering, REST a stop.
  * A repetition starts with a pull and is counted when lowering starts; a pull still in progress when the
  * set ends is counted too. Pauses are counted only on the floor, between lowering and the next pull; a barbell
- * lying there cannot be lowered, so a lowering reported during a pause does not interrupt it.
+ * lying there cannot be lowered, so a lowering reported during a pause does not interrupt it. A lowering shorter
+ * than [MIN_LOWERING_MS] that does not continue one already going on does not bring the barbell down: the stop
+ * after it is no pause and the repetition goes on. A short pull from the floor without the acceleration of a real
+ * one does not interrupt a pause either.
  *
  * Phases arrive late, but carry the time at which they started. Velocity of every module is tracked
  * separately in a [MotionTrack], which also measures the live velocity error of its module at every still stop.
@@ -60,6 +63,15 @@ internal class DeadLiftSetTracker(
         var symmetry: RepetitionSymmetry? = null
     }
 
+    /** The set as it was before a pull from the floor started, to undo the pull. */
+    private class FloorPull(
+        val previous: RepetitionDraft?,
+        val previousLowering: Boolean,
+        val restStartMs: Long,
+        val lastMovement: MovementPhase?,
+        val pause: BottomPause?,
+    )
+
     private val tracks: Map<String, MotionTrack> = deviceIds.associateWith { MotionTrack(startedAtMs) }
     private val primaryId = deviceIds.first()
 
@@ -73,6 +85,8 @@ internal class DeadLiftSetTracker(
     private val repetitions = mutableListOf<RepetitionDraft>()
     private var current: RepetitionDraft? = null
     private var lowering = false
+    private var loweringStartedNow = false
+    private var floorPull: FloorPull? = null
     private val pauses = mutableListOf<BottomPause>()
 
     /** True while a confirmed stop lasts and the barbell stands still at every module still sending data; its velocity is then zero. */
@@ -87,8 +101,32 @@ internal class DeadLiftSetTracker(
         if (newPhase == MovementPhase.UNKNOWN || newPhase == phase) return
         if (timestampMs < startedAtMs - STALE_PHASE_MS) return
         val atMs = maxOf(timestampMs, phaseStartMs)
+        if (undoMovementOnTheFloor(atMs) && newPhase == phase) return
         if (isLoweringOnTheFloor(newPhase, atMs)) return
         changePhase(newPhase, atMs)
+    }
+
+    /**
+     * The phase detector can also mistake a small movement of a barbell lying on the floor, e.g. when the set is being
+     * ended, for a pull. Such a pull lasts shorter than [MIN_PULL_MS] and the leading module measures less acceleration
+     * than in any real one, so it is undone and the pause on the floor goes on.
+     * @return true when the pull from the floor ending at [endMs] was undone
+     */
+    private fun undoMovementOnTheFloor(endMs: Long): Boolean {
+        if (phase != MovementPhase.OUTBOUND) return false
+        val pull = floorPull ?: return false
+        floorPull = null
+        if (endMs - phaseStartMs >= MIN_PULL_MS) return false
+        val samples = tracks[leaderAt(phaseStartMs)]?.samplesIn(phaseStartMs..endMs).orEmpty()
+        if (samples.isEmpty() || samples.maxOf { abs(it.accelerationY) } >= MIN_PULL_ACCELERATION) return false
+        current = pull.previous
+        lowering = pull.previousLowering
+        lastMovement = pull.lastMovement
+        pull.pause?.let { pauses.remove(it) }
+        phase = MovementPhase.REST
+        phaseStartMs = pull.restStartMs
+        movementStartMs = null
+        return true
     }
 
     /**
@@ -140,8 +178,9 @@ internal class DeadLiftSetTracker(
 
     fun finish(endMs: Long): DeadLiftSetResult {
         val atMs = maxOf(endMs, phaseStartMs)
+        undoMovementOnTheFloor(atMs)
         if (phase != MovementPhase.REST) changePhase(MovementPhase.REST, atMs)
-        if (!lowering) current?.let { repetitions += it }
+        if (!lowering) current?.let(::count)
         current = null
         tracks.values.forEach { it.finish(atMs) }
         val snapshot = snapshot()
@@ -167,6 +206,7 @@ internal class DeadLiftSetTracker(
     }
 
     private fun changePhase(newPhase: MovementPhase, atMs: Long) {
+        var pause: BottomPause? = null
         when (phase) {
             MovementPhase.OUTBOUND -> {
                 current?.let {
@@ -176,16 +216,21 @@ internal class DeadLiftSetTracker(
                 lastMovement = MovementPhase.OUTBOUND
             }
             MovementPhase.RETURN -> {
-                if (lowering) {
-                    current?.let {
-                        it.lowerings += phaseStartMs..atMs
-                        it.endMs = atMs
+                if (atMs - phaseStartMs >= MIN_LOWERING_MS || (lowering && !loweringStartedNow)) {
+                    if (lowering) {
+                        current?.let {
+                            it.lowerings += phaseStartMs..atMs
+                            it.endMs = atMs
+                        }
                     }
+                    lastMovement = MovementPhase.RETURN
+                } else if (loweringStartedNow) {
+                    lowering = false
                 }
-                lastMovement = MovementPhase.RETURN
+                loweringStartedNow = false
             }
             MovementPhase.REST -> if (newPhase == MovementPhase.OUTBOUND && lastMovement == MovementPhase.RETURN) {
-                pauses += BottomPause(phaseStartMs - startedAtMs, atMs - startedAtMs)
+                pause = BottomPause(phaseStartMs - startedAtMs, atMs - startedAtMs).also { pauses += it }
             }
             MovementPhase.UNKNOWN -> Unit
         }
@@ -198,6 +243,11 @@ internal class DeadLiftSetTracker(
             MovementPhase.OUTBOUND -> {
                 if (movementStartMs == null) movementStartMs = atMs
                 if (current == null || lowering) {
+                    floorPull = if (phase == MovementPhase.REST) {
+                        FloorPull(current, lowering, phaseStartMs, lastMovement, pause)
+                    } else {
+                        null
+                    }
                     current = RepetitionDraft(atMs)
                     lowering = false
                 }
@@ -206,8 +256,9 @@ internal class DeadLiftSetTracker(
                 if (movementStartMs == null) movementStartMs = atMs
                 val repetition = current
                 if (repetition != null && !lowering) {
-                    repetitions += repetition
+                    count(repetition)
                     lowering = true
+                    loweringStartedNow = true
                 }
             }
             MovementPhase.UNKNOWN -> Unit
@@ -215,6 +266,11 @@ internal class DeadLiftSetTracker(
         phase = newPhase
         phaseStartMs = atMs
         tracks.values.forEach { it.onPhaseChanged() }
+    }
+
+    /** A repetition whose short lowering did not bring the barbell down is already counted. */
+    private fun count(repetition: RepetitionDraft) {
+        if (repetitions.lastOrNull() !== repetition) repetitions += repetition
     }
 
     private fun closeMovement(startMs: Long, endMs: Long) {
@@ -385,6 +441,16 @@ internal class DeadLiftSetTracker(
 
         /** After a stop this long following a lowering the barbell lies on the floor. */
         const val MIN_FLOOR_STOP_MS = 500L
+
+        /** Real lowerings of a deadlift last at least about a second; a shorter one is a twitch of the barbell held up. */
+        const val MIN_LOWERING_MS = 400L
+
+        /**
+         * A pull from the floor shorter than this whose acceleration in m/s² stays under [MIN_PULL_ACCELERATION] only
+         * moved the barbell lying there; real pulls accelerate it at several m/s².
+         */
+        const val MIN_PULL_MS = 500L
+        const val MIN_PULL_ACCELERATION = 1.0
 
         /** Longer than the calibration window of the motion module, so it averages only a still barbell. */
         const val STILL_WINDOW_MS = 600L
