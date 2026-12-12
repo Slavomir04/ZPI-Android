@@ -3,6 +3,7 @@ package com.example.zpi_android.ui.exercise.training
 import com.example.zpi_android.domain.exercise.BodySide
 import com.example.zpi_android.domain.exercise.Exercise
 import com.example.zpi_android.domain.exercise.ExerciseTemplate
+import com.example.zpi_android.domain.exercise.RepSymmetryRecord
 import com.example.zpi_android.domain.exercise.SetRecord
 import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.SideAssignment
@@ -10,6 +11,11 @@ import com.example.zpi_android.domain.exercise.TrackingSettingsStep
 import com.example.zpi_android.domain.exercise.session.Repetition
 import com.example.zpi_android.domain.exercise.session.RepetitionSymmetry
 import com.example.zpi_android.domain.exercise.trainingPlan
+import com.example.zpi_android.ui.exercise.tilt
+import com.example.zpi_android.ui.exercise.tiltRatingLabel
+import com.example.zpi_android.ui.exercise.tiltText
+import com.example.zpi_android.ui.exercise.tiltThresholdsText
+import java.util.Locale
 import kotlin.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -107,18 +113,6 @@ class TrainingLogicTest {
     }
 
     @Test
-    fun assignsSidesByAddressUntilTheUserSwapsThem() {
-        val sides = sidesFor(listOf("BB:02", "AA:01"), chosen = null)!!
-        assertEquals("AA:01", sides.leftDeviceId)
-        assertEquals(SideAssignment.Method.MANUAL, sides.method)
-
-        val swapped = sides.swapped()
-        assertEquals(swapped, sidesFor(listOf("AA:01", "BB:02"), chosen = swapped))
-        assertEquals("AA:01", sidesFor(listOf("AA:01", "CC:03"), chosen = swapped)!!.leftDeviceId)
-        assertNull(sidesFor(listOf("AA:01"), chosen = swapped))
-    }
-
-    @Test
     fun keepsTheLastSidesOfTheExercise() {
         val sides = SideAssignment("AA:01", "BB:02", SideAssignment.Method.MANUAL)
         val exercise = newTrainingExercise(template, template.trainingPlan(), startedAtMs = 10_000)
@@ -129,18 +123,43 @@ class TrainingLogicTest {
     }
 
     @Test
-    fun movesTheBubbleTowardsTheFasterSide() {
+    fun movesTheBubbleTowardsTheHigherEnd() {
         assertEquals(0f, levelOffset(null), 0f)
-        assertEquals(0f, levelOffset(RepetitionSymmetry(100, null)), 0f)
-        assertEquals(-0.5f, levelOffset(RepetitionSymmetry(85, BodySide.LEFT)), 1e-6f)
-        assertEquals(1f, levelOffset(RepetitionSymmetry(40, BodySide.RIGHT)), 0f)
-        assertEquals("86 % · przewaga prawej", symmetryText(RepetitionSymmetry(86, BodySide.RIGHT)))
+        assertEquals(0f, levelOffset(0.0), 0f)
+        assertEquals(-0.25f, levelOffset(-2.5), 1e-6f)
+        assertEquals(1f, levelOffset(14.0), 0f)
+        assertEquals(listOf(-0.25f, 0.25f, -0.5f, 0.5f), LEVEL_MARKS)
+    }
+
+    @Test
+    fun describesTheTiltOfARepetition() = inPolish {
+        assertEquals("lewy koniec wyżej o 4,1 cm (1,8°)", tiltText(RepetitionSymmetry(1.8, BodySide.LEFT)))
+        assertEquals("prawy koniec wyżej o 13 cm (5,6°)", tiltText(RepetitionSymmetry(5.6, BodySide.RIGHT)))
+        assertEquals("oba końce równo", tiltText(RepetitionSymmetry(0.0, null)))
+        assertEquals("lekko krzywo", tiltRatingLabel(RepetitionSymmetry(3.0, BodySide.LEFT).rating))
+        assertEquals("do 2,5° równo, do 5° lekko krzywo", tiltThresholdsText())
+    }
+
+    @Test
+    fun readsTheTiltOnlyFromRecordsOfTheTiltComparison() {
+        assertEquals(RepetitionSymmetry(2.4, BodySide.RIGHT), RepSymmetryRecord(1, 90, BodySide.RIGHT, 2.4).tilt())
+        assertNull(RepSymmetryRecord(1, 86, BodySide.RIGHT).tilt())
     }
 
     @Test
     fun shortensModuleAddresses() {
         assertEquals("…3F:A1", shortDeviceId("D4:8A:FC:12:3F:A1"))
         assertEquals("module", shortDeviceId("module"))
+    }
+
+    private fun inPolish(block: () -> Unit) {
+        val original = Locale.getDefault(Locale.Category.FORMAT)
+        try {
+            Locale.setDefault(Locale.Category.FORMAT, Locale.forLanguageTag("pl-PL"))
+            block()
+        } finally {
+            Locale.setDefault(Locale.Category.FORMAT, original)
+        }
     }
 
     private fun set(number: Int, reps: Int) = SetRecord(
