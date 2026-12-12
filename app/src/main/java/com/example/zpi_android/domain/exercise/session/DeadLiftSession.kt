@@ -32,7 +32,8 @@ import kotlin.time.Clock
  * and velocities follow it alone, also through short breaks in its data, because the phases of the other module may
  * come late and taking them over moved the set back in time. Only when the leader sends nothing for [LEADER_LOSS_MS]
  * does a module still sending data take over, from its next phase change.
- * With sides assigned for a set, two modules also give experimental symmetry of every pull.
+ * Every module also measures the tilt of the barbell from its raw data, which gives the experimental symmetry of every
+ * pull from the leading module alone.
  * Raw [sensorData] shows whether each module still sends data; after a break its modules start again.
  * Create one per training and call [close] when it ends.
  */
@@ -59,6 +60,7 @@ class DeadLiftSession(
         var calibrationPending = false
         var calibratedAtMs: Long? = null
         var phaseCalibrated = false
+        val tilt = BarTiltEstimator()
         private val recentDataAtMs = ArrayDeque<Long>()
 
         fun addData(receivedAtMs: Long) {
@@ -134,7 +136,7 @@ class DeadLiftSession(
                 launch { motions.filterNotNull().collect { mutex.withLock { onMotion(channel, it, clock()) } } }
             }
             launch {
-                sensorData.collect { data -> byDevice[data.deviceId]?.let { mutex.withLock { onData(it, clock()) } } }
+                sensorData.collect { data -> byDevice[data.deviceId]?.let { mutex.withLock { onData(it, data, clock()) } } }
             }
             launch {
                 while (true) {
@@ -149,7 +151,7 @@ class DeadLiftSession(
      * Calibrates the modules with the barbell resting on the floor and starts a new set led by one of the calibrated
      * modules, see [chooseLeader]. A module that cannot be calibrated yet is calibrated on its next data, but
      * measured and its live velocity trusted only from its next still stop.
-     * @param sides sides of the two modules, for symmetry; null to measure without it
+     * @param sides sides of the two modules, for acceleration curves of both ends; null without them
      * @return false when no module has data to calibrate on yet
      * @throws IllegalStateException if the session is not open
      * @throws IllegalArgumentException if [sides] do not name the modules of the session
@@ -223,7 +225,7 @@ class DeadLiftSession(
         publish()
     }
 
-    private suspend fun onData(channel: Channel, receivedAtMs: Long) {
+    private suspend fun onData(channel: Channel, data: ImuData, receivedAtMs: Long) {
         val previousAtMs = channel.lastDataAtMs
         channel.lastDataAtMs = receivedAtMs
         channel.addData(receivedAtMs)
@@ -235,6 +237,7 @@ class DeadLiftSession(
         if (channel.calibrationPending && calibrate(channel, phaseDetectorToo = !channel.phaseCalibrated)) {
             channel.calibrationPending = false
         }
+        channel.tilt.add(data)?.let { tracker?.onTilt(receivedAtMs, it, channel.deviceId) }
     }
 
     private suspend fun onMotion(channel: Channel, state: MotionState, receivedAtMs: Long) {
@@ -284,6 +287,7 @@ class DeadLiftSession(
     private suspend fun restartModulesAfterDataGap(channel: Channel, lastDataAtMs: Long) {
         modules.resetModule(channel.phaseModuleId)
         modules.resetModule(channel.motionModuleId)
+        channel.tilt.reset()
         channel.lastMotion = MotionState()
         channel.calibrationPending = true
         channel.calibratedAtMs = null
@@ -340,6 +344,7 @@ class DeadLiftSession(
             },
             isMotionReliable = velocitySource != null && !velocitySource.dataMissing &&
                 velocitySource.isLiveVelocityTrusted(nowMs),
+            tiltDegrees = velocitySource?.let { tracker?.liveTilt(it.deviceId) },
             dataMissingSinceMs = channels.takeIf { it.isNotEmpty() && sending.isEmpty() }?.maxOf { it.lastDataAtMs },
             missingDeviceIds = channels.filter { it.dataMissing }.map { it.deviceId }.toSet(),
         )
