@@ -17,7 +17,8 @@ data class TiltSensorState(
     /** Absolute inclination in [-90, 90] degrees; null when gravity cannot be measured. */
     val rawTiltDegrees: Double? = null,
     val calibrationOffsetDegrees: Double? = null,
-    val updatedInLastBatch: Boolean = false,
+    /** Reception time of the last sample used for the tilt estimate, in monotonic microseconds. */
+    val lastUpdatedAtUs: Long? = null,
 ) {
     val isCalibrated: Boolean get() = calibrationOffsetDegrees != null
 

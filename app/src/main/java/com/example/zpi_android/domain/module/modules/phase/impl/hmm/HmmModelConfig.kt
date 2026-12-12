@@ -6,60 +6,57 @@ import kotlin.math.abs
 @Serializable
 internal data class HmmModelConfig(
     val formatVersion: Int,
-    val accelCutoffHz: Double,
-    val gyroCutoffHz: Double,
-    val inputName: String,
-    val probabilitiesOutputName: String,
-    val featureNames: List<String>,
-    val baseChannels: List<String>,
-    val windows: List<Int>,
-    val statistics: List<String>,
-    val lagChannels: List<String>,
-    val lags: List<Int>,
+    val preprocessing: ImuPreprocessing,
+    val features: List<ImuFeature>,
     val classes: List<Int>,
-    val prior: List<Double>,
-    val transition: List<List<Double>>,
-    val parent: List<Int>,
     val initial: List<Double>,
     val lag: Int,
     val tau: Double,
-    val baselineHalflifeSeconds: Double,
-    val motionWindow: Int,
-    val accelRangeRaw: Int,
-    val gyroRangeRaw: Int,
-    val sensorUnits: String,
-    val aggregationPeriodUs: Long,
+    val sparseTransition: SparseTransition,
 ) {
+    val statesPerPhase: Int get() = initial.size / PHASE_COUNT
+
     fun validate() {
-        require(formatVersion == 2 && sensorUnits == "bmi270_lsb" && aggregationPeriodUs == 0L)
-        require(accelCutoffHz == 5.0 && gyroCutoffHz == 10.0)
-        require(baseChannels == BASE_CHANNELS)
-        require(windows.isNotEmpty() && windows.all { it > 0 })
-        require(statistics == listOf("mean", "std", "min", "max"))
-        require(lagChannels.all { it in baseChannels } && lags.all { it > 0 })
-        val expectedFeatures = baseChannels + windows.flatMap { window ->
-            statistics.flatMap { statistic -> baseChannels.map { "${it}_${statistic}$window" } }
-        } + lags.flatMap { lag -> lagChannels.map { "${it}_lag$lag" } }
-        require(featureNames == expectedFeatures) { "Unsupported feature order" }
-        require(classes.isNotEmpty() && classes.distinct() == classes && classes.all { it in 0..3 })
-        require(prior.size == 4 && prior.all { it.isFinite() && it > 0.0 })
-        require(parent.isNotEmpty() && parent.all { it in 0..3 })
-        require(initial.size == parent.size && initial.isDistribution())
-        require(transition.size == parent.size && transition.all {
-            it.size == parent.size && it.isDistribution()
-        })
+        require(formatVersion == FORMAT_VERSION) { "Unsupported phase detector format: $formatVersion" }
+        preprocessing.validate()
+        require(features.isNotEmpty()) { "Missing ONNX input features" }
+        features.forEach { it.validate() }
+        require(classes.size >= 2 && classes.distinct() == classes && classes.all { it in 0 until PHASE_COUNT }) {
+            "Invalid phase classes"
+        }
+        require(initial.size % PHASE_COUNT == 0 && initial.isDistribution()) { "Invalid initial HSMM state distribution" }
+        sparseTransition.validate(initial.size)
         require(lag >= 0 && tau.isFinite() && tau > 0.0)
-        require(baselineHalflifeSeconds.isFinite() && baselineHalflifeSeconds > 0.0)
-        require(motionWindow > 0 && accelRangeRaw in 0..3 && gyroRangeRaw in 0..4)
     }
 
     private fun List<Double>.isDistribution(): Boolean =
         all { it.isFinite() && it >= 0.0 } && abs(sum() - 1.0) < 1e-8
 
     companion object {
-        val BASE_CHANNELS = listOf(
-            "ax", "ay", "az", "gx", "gy", "gz",
-            "linear_acc", "acc_norm", "gyro_norm", "ay_centered", "ay_diff", "ay_std",
-        )
+        const val FORMAT_VERSION = 7
+        const val PHASE_COUNT = 4
+        const val ACCEL_RANGE_RAW = 1
+        const val GYRO_RANGE_RAW = 1
+        const val INPUT_NAME = "features"
+        const val PROBABILITIES_OUTPUT_NAME = "probabilities"
+    }
+}
+
+@Serializable
+internal data class SparseTransition(
+    val rowOffsets: List<Int>,
+    val targets: List<Int>,
+    val probabilities: List<Double>,
+) {
+    fun validate(states: Int) {
+        require(rowOffsets.size == states + 1 && rowOffsets.first() == 0 && rowOffsets.last() == targets.size)
+        require(targets.size == probabilities.size && targets.all { it in 0 until states })
+        require(probabilities.all { it.isFinite() && it >= 0.0 })
+        for (row in 0 until states) {
+            val start = rowOffsets[row]
+            val end = rowOffsets[row + 1]
+            require(start >= 0 && end > start && end <= targets.size)
+            require(abs((start until end).sumOf { probabilities[it] } - 1.0) < 1e-8)
+        }
     }
 }

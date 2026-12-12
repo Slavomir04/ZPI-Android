@@ -28,18 +28,19 @@ internal class OnnxPhaseClassifier(model: ByteArray) : PhaseClassifier {
     init {
         try {
             val metadata = requireNotNull(session.metadata.customMetadata["phase_detector"]) {
-                "ONNX model is missing phase_detector metadata; use export_onnx.py"
+                "ONNX model is missing phase_detector metadata. Export it with src.main."
             }
             config = Json.decodeFromString<HmmModelConfig>(metadata).also { it.validate() }
-            val input = session.inputInfo[config.inputName]?.info as? TensorInfo
+            val featureCount = config.features.size
+            val input = session.inputInfo[HmmModelConfig.INPUT_NAME]?.info as? TensorInfo
             require(input?.type == OnnxJavaType.FLOAT && input.shape.size == 2 &&
-                input.shape[1] == config.featureNames.size.toLong()) { "Invalid ONNX input" }
-            val output = session.outputInfo[config.probabilitiesOutputName]?.info as? TensorInfo
+                input.shape[1] == featureCount.toLong()) { "Invalid ONNX input" }
+            val output = session.outputInfo[HmmModelConfig.PROBABILITIES_OUTPUT_NAME]?.info as? TensorInfo
             require(output?.type == OnnxJavaType.FLOAT && output.shape.size == 2 &&
                 output.shape[1] == config.classes.size.toLong()) { "Invalid ONNX output" }
-            buffer = ByteBuffer.allocateDirect(config.featureNames.size * Float.SIZE_BYTES)
+            buffer = ByteBuffer.allocateDirect(featureCount * Float.SIZE_BYTES)
                 .order(ByteOrder.nativeOrder()).asFloatBuffer()
-            tensor = OnnxTensor.createTensor(environment, buffer, longArrayOf(1, config.featureNames.size.toLong()))
+            tensor = OnnxTensor.createTensor(environment, buffer, longArrayOf(1, featureCount.toLong()))
         } catch (exception: Exception) {
             session.close()
             throw exception
@@ -47,15 +48,15 @@ internal class OnnxPhaseClassifier(model: ByteArray) : PhaseClassifier {
     }
 
     override fun predict(features: DoubleArray): DoubleArray {
-        require(features.size == config.featureNames.size && features.all { it.isFinite() })
+        require(features.size == config.features.size && features.all { it.isFinite() })
         buffer.clear()
         for (value in features) buffer.put(value.toFloat())
         buffer.rewind()
-        return session.run(mapOf(config.inputName to tensor)).use { result ->
-            val output = result.get(config.probabilitiesOutputName).orElseThrow().value as Array<*>
+        return session.run(mapOf(HmmModelConfig.INPUT_NAME to tensor)).use { result ->
+            val output = result.get(HmmModelConfig.PROBABILITIES_OUTPUT_NAME).orElseThrow().value as Array<*>
             val probabilities = output.single() as FloatArray
             require(probabilities.size == config.classes.size)
-            DoubleArray(4).also { posterior ->
+            DoubleArray(HmmModelConfig.PHASE_COUNT).also { posterior ->
                 for ((index, state) in config.classes.withIndex()) posterior[state] = probabilities[index].toDouble()
             }
         }

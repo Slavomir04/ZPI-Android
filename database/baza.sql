@@ -49,7 +49,6 @@ CREATE TABLE app."EXERCISE" (
     status          TEXT NOT NULL,
     created_at      BIGINT NOT NULL,
     updated_at      BIGINT NOT NULL,
-    deleted_at      BIGINT,
 
     CONSTRAINT exercise_status_check CHECK (status IN ('CREATED', 'IN_PROGRESS', 'FINISHED', 'CANCELED')),
     CHECK (counted_sets >= 0),

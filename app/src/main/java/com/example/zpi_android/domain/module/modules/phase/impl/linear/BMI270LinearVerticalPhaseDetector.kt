@@ -35,6 +35,7 @@ class BMI270LinearVerticalPhaseDetector(
 
     private var state = PhaseDetectorState()
     private var referenceAccelerationG = 1.0
+    private var calibrationDeviceIds = emptySet<String>()
     private val lastSamples = mutableMapOf<String, ImuData>()
     private var lastTimestampUs = Long.MIN_VALUE
     private var pendingPhase = MovementPhase.UNKNOWN
@@ -67,10 +68,26 @@ class BMI270LinearVerticalPhaseDetector(
 
     override fun getState(): PhaseDetectorState = state
 
-    override fun calibrate() {
-        referenceAccelerationG = checkNotNull(
-            lastSamples.values.maxByOrNull { it.receptionTimestampUs }?.accelerationInG(),
-        ) { "Calibration requires a current sensor sample" }
+    override fun calibrate(samples: List<ImuData>) {
+        val firstSample = samples.firstOrNull() ?: return
+        val knownDevices = (lastSamples.keys + calibrationDeviceIds).ifEmpty { setOf(firstSample.deviceId) }
+        require(samples.all { it.deviceId in knownDevices }) {
+            "Calibration samples must come from devices used by this detector"
+        }
+
+        var sum = 0.0
+        var count = 0
+        val calibratedDevices = mutableSetOf<String>()
+        for (sample in samples) {
+            val acceleration = sample.accelerationInG() ?: continue
+            sum += acceleration
+            count++
+            calibratedDevices += sample.deviceId
+        }
+        if (count == 0 || sum == 0.0) return
+
+        referenceAccelerationG = sum / count
+        calibrationDeviceIds = calibratedDevices
         pendingPhase = MovementPhase.REST
         pendingSinceUs = null
         state = PhaseDetectorState(MovementPhase.REST)

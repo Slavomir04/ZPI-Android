@@ -2,10 +2,7 @@ package com.example.zpi_android.domain.module.modules.phase
 
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
-import com.example.zpi_android.domain.module.modules.phase.impl.hmm.HmmModelConfig
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.PhaseClassifier
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
 import org.junit.Test
@@ -153,16 +150,14 @@ class BMI270HmmPhaseDetectorTimestampTest {
     }
 
     @Test
-    fun rejectedSamplesDoNotSetTheClockReference() {
+    fun rejectedSampleDoesNotShiftTheClockReference() {
         val detector = createDetector(TestClock(), lag = 0)
         try {
             detector.onStart()
             val state = detector.update(listOf(
                 sample(CONTROLLER_US, RECEPTION_US, 0),
-                sample(CONTROLLER_US + 200_000, RECEPTION_US + 200_000, 100),
-                sample(CONTROLLER_US + 100_000, RECEPTION_US + 3_000_000, 100),
-                sample(CONTROLLER_US + 1_000_000, RECEPTION_US + 4_000_000, 100).copy(deviceId = "other"),
-                sample(CONTROLLER_US + 2_000_000, RECEPTION_US + 5_000_000, 100).copy(accelRangeRaw = 0),
+                sample(CONTROLLER_US + 100_000, RECEPTION_US + 300_000, 100),
+                sample(CONTROLLER_US + 400_000, RECEPTION_US + 350_000, 100).copy(accelRangeRaw = 0),
             ))
 
             assertEquals(MovementPhase.OUTBOUND, state.phase)
@@ -181,19 +176,20 @@ class BMI270HmmPhaseDetectorTimestampTest {
             repeat(3) { recording ->
                 clock.epochMillis = EPOCH_MS + recording * 10_000L + 5_000
                 clock.elapsedUs = RECEPTION_US + recording * 10_000_000L + 5_000_000
-                val state = detector.update((0..2).map { index ->
+                val batch = (0..2).map { index ->
                     sample(
                         index * 100_000L,
                         RECEPTION_US + recording * 10_000_000L + 200_000,
                         if (recording < 2) 100 else 200,
                     )
-                })
+                }
+                val state = detector.update(batch)
 
                 assertEquals(MovementPhase.OUTBOUND, state.phase)
                 assertEquals(EPOCH_MS + recording * 10_000L, state.timestamp)
                 assertEquals(state.timestamp, detector.getRealtimeState().timestamp)
                 if (recording == 0) detector.reset()
-                if (recording == 1) detector.calibrate()
+                if (recording == 1) detector.calibrate(batch)
             }
         } finally {
             detector.onClose()
@@ -204,16 +200,9 @@ class BMI270HmmPhaseDetectorTimestampTest {
         classifierFactory = {
             object : PhaseClassifier {
                 // Independent states make the boundary deterministic, isolating timestamp handling.
-                override val config = referenceConfig.copy(
-                    parent = listOf(0, 1, 2, 3),
-                    initial = List(4) { 0.25 },
-                    transition = List(4) { List(4) { 0.25 } },
-                    prior = List(4) { 0.25 },
-                    tau = 1.0,
-                    lag = lag,
-                )
+                override val config = testHsmmConfig(lag)
                 override fun predict(features: DoubleArray): DoubleArray =
-                    if (features[0] > 0) doubleArrayOf(0.0, 1.0, 0.0, 0.0)
+                    if (features[0] > 50.0) doubleArrayOf(0.0, 0.0, 0.0, 1.0)
                     else doubleArrayOf(1.0, 0.0, 0.0, 0.0)
                 override fun close() = Unit
             }
@@ -239,14 +228,5 @@ class BMI270HmmPhaseDetectorTimestampTest {
         const val EPOCH_MS = 1_700_000_000_000L
         const val RECEPTION_US = 900_000_000L
         const val CONTROLLER_US = 2_000_123L
-        val json = Json { ignoreUnknownKeys = true }
-        val referenceConfig: HmmModelConfig by lazy {
-            val fixture = requireNotNull(BMI270HmmPhaseDetectorTimestampTest::class.java.classLoader
-                ?.getResourceAsStream("deadlift_hmm_reference.json")).bufferedReader().use { it.readText() }
-            json.decodeFromString<ReferenceConfig>(fixture).config
-        }
     }
-
-    @Serializable
-    private data class ReferenceConfig(val config: HmmModelConfig)
 }

@@ -1,4 +1,4 @@
-package com.example.zpi_android.data.powersync.exercise
+package com.example.zpi_android.data.powersync
 
 import com.powersync.PowerSyncException
 import kotlinx.coroutines.CancellationException

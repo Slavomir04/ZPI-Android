@@ -55,6 +55,8 @@ class DeadLiftSessionTest {
     @Test
     fun startsASetOnlyAfterBothModulesAreCalibrated() = runBlocking {
         session.open("sensor-1", scope)
+        assertEquals(false, session.startSet())
+        sensorSample()
         motion.failCalibration = true
         assertEquals(false, session.startSet())
         assertTrue(!session.state.value.isSetInProgress)
@@ -70,6 +72,7 @@ class DeadLiftSessionTest {
     @Test
     fun countsRepetitionsAndRecalibratesWhileTheBarbellRests() = runBlocking {
         session.open("sensor-1", scope)
+        sensorSample()
         session.startSet()
         val startMs = nowMs
 
@@ -116,6 +119,7 @@ class DeadLiftSessionTest {
     @Test
     fun reportsMissingDataAndRestartsTheModulesWhenDataReturns() = runBlocking {
         session.open("sensor-1", scope)
+        sensorSample()
         session.startSet()
         sensorSample()
         assertNull(session.state.value.dataMissingSinceMs)
@@ -134,6 +138,7 @@ class DeadLiftSessionTest {
         motion.failCalibration = false
         sensorSample()
         assertEquals(2, motion.calibrations)
+        assertTrue(motion.lastCalibrationSamples.all { it.controllerTimestampUs > lastDataMs * 1_000 })
         sensorSample()
         assertEquals(2, motion.calibrations)
 
@@ -144,6 +149,7 @@ class DeadLiftSessionTest {
     @Test
     fun trustsTheLiveVelocityAfterABreakOnlyOnceTheModuleIsLevelledAtAStop() = runBlocking {
         session.open("sensor-1", scope)
+        sensorSample()
         session.startSet()
         sensorSample()
         nowMs += 2_000
@@ -163,6 +169,7 @@ class DeadLiftSessionTest {
     @Test
     fun trustsTheLiveVelocityAfterACalibrationDespiteTheModuleErrorEstimate() = runBlocking {
         session.open("sensor-1", scope)
+        sensorSample()
         assertTrue(session.startSet())
         service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
         movingFor(steps = 3)
@@ -170,6 +177,28 @@ class DeadLiftSessionTest {
 
         movingFor(steps = 70)
         assertTrue(nowMs - 100_000L > DeadLiftSession.LIVE_VELOCITY_TRUST_MS)
+        assertTrue(!session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
+    fun refreshesLiveVelocityTrustWhenRestCalibrationFallsBackToZeroVelocity() = runBlocking {
+        session.open("sensor-1", scope)
+        sensorSample()
+        assertTrue(session.startSet())
+        val startMs = nowMs
+
+        motion.failCalibration = true
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(1, motion.calibrations)
+        assertEquals(1, motion.zeroVelocityUpdates)
+
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        movingFor(steps = 58)
+        assertTrue(nowMs - startMs > DeadLiftSession.LIVE_VELOCITY_TRUST_MS)
+        assertTrue(session.state.value.isMotionReliable)
+
+        movingFor(steps = 5)
         assertTrue(!session.state.value.isMotionReliable)
         close()
     }
@@ -220,6 +249,8 @@ class DeadLiftSessionTest {
         val pair = TwoModules()
         val session = pair.session
         session.open(listOf("sensor-1", "sensor-2"), scope)
+        sensorSample(deviceId = "sensor-1")
+        sensorSample(deviceId = "sensor-2")
         assertTrue(session.startSet(SideAssignment("sensor-1", "sensor-2", SideAssignment.Method.MANUAL)))
         val startMs = nowMs
 
@@ -253,16 +284,19 @@ class DeadLiftSessionTest {
         val pair = TwoModules()
         val session = pair.session
         session.open(listOf("sensor-1", "sensor-2"), scope)
-        pair.motions[1].failCalibration = true
+        sensorSample(deviceId = "sensor-1")
         assertTrue(session.startSet())
         assertEquals(listOf(1, 0), pair.motions.map { it.calibrations })
         assertEquals(listOf(1, 0), pair.detectors.map { it.calibrations })
 
-        pair.motions[1].failCalibration = false
         sensorSample(deviceId = "sensor-2")
         sensorSample(deviceId = "sensor-2")
         assertEquals(listOf(1, 1), pair.motions.map { it.calibrations })
         assertEquals(listOf(1, 1), pair.detectors.map { it.calibrations })
+        for ((index, deviceId) in listOf("sensor-1", "sensor-2").withIndex()) {
+            assertEquals(listOf(deviceId), pair.motions[index].lastCalibrationSamples.map { it.deviceId })
+            assertEquals(pair.motions[index].lastCalibrationSamples, pair.detectors[index].lastCalibrationSamples)
+        }
 
         assertTrue(session.finishSet()!!.hadDataGap)
         session.close()
@@ -286,14 +320,13 @@ class DeadLiftSessionTest {
         val pair = TwoModules()
         val session = pair.session
         session.open(listOf("sensor-1", "sensor-2"), scope)
-        pair.motions[1].failCalibration = true
+        sensorSample(deviceId = "sensor-1")
         assertTrue(session.startSet())
         service.emit(session.motionModuleIdOf("sensor-1"), MotionState(velY = 0.6, estimationStatus = MotionStatus.UNRELIABLE))
         service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 3.0, estimationStatus = MotionStatus.UNRELIABLE))
         assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-9)
         assertTrue(session.state.value.isMotionReliable)
 
-        pair.motions[1].failCalibration = false
         sensorSample(deviceId = "sensor-2")
         service.emit(session.motionModuleIdOf("sensor-2"), MotionState(velY = 0.4, estimationStatus = MotionStatus.UNRELIABLE))
         assertEquals(0.6, session.state.value.velocityMetersPerSecond, 1e-9)
@@ -322,19 +355,21 @@ class DeadLiftSessionTest {
         )
 
         /** Barbell standing still at the module [deviceId]. */
-        fun stillFor(durationMs: Long, deviceId: String) {
+        suspend fun stillFor(durationMs: Long, deviceId: String) {
             val endMs = nowMs + durationMs
             while (nowMs < endMs) {
                 nowMs += 16
+                emitSensorSample(deviceId)
                 service.emit(session.motionModuleIdOf(deviceId), MotionState(velY = nowMs % 1_000 * 1e-9, estimationStatus = MotionStatus.TRACKING))
             }
         }
     }
 
-    private fun motionFor(durationMs: Long, velocity: Double, acceleration: Double) {
+    private suspend fun motionFor(durationMs: Long, velocity: Double, acceleration: Double) {
         val endMs = nowMs + durationMs
         while (nowMs < endMs) {
             nowMs += 16
+            emitSensorSample("sensor-1")
             motion.current = MotionState(
                 velY = velocity + nowMs % 1_000 * 1e-9,
                 accY = acceleration,
@@ -355,6 +390,10 @@ class DeadLiftSessionTest {
 
     private suspend fun sensorSample(deviceId: String = "sensor-1") {
         nowMs += 16
+        emitSensorSample(deviceId)
+    }
+
+    private suspend fun emitSensorSample(deviceId: String) {
         sensorData.emit(
             ImuData(
                 deviceId = deviceId,
@@ -434,10 +473,12 @@ class DeadLiftSessionTest {
 
     private inner class FakePhaseDetector : IPhaseDetectorModule {
         var calibrations = 0
+        var lastCalibrationSamples = emptyList<ImuData>()
         var closed = 0
         private var state = PhaseDetectorState(MovementPhase.REST, 0)
 
-        override fun calibrate() {
+        override fun calibrate(samples: List<ImuData>) {
+            lastCalibrationSamples = samples
             calibrations++
             state = PhaseDetectorState(MovementPhase.REST, nowMs)
         }
@@ -457,6 +498,7 @@ class DeadLiftSessionTest {
         var current = MotionState()
         var failCalibration = false
         var calibrations = 0
+        var lastCalibrationSamples = emptyList<ImuData>()
         var zeroVelocityUpdates = 0
         var closed = 0
 
@@ -465,8 +507,9 @@ class DeadLiftSessionTest {
             current = current.copy(velX = 0.0, velY = 0.0, velZ = 0.0)
         }
 
-        override fun calibrate() {
+        override fun calibrate(samples: List<ImuData>) {
             check(!failCalibration) { "Calibration requires sensor samples" }
+            lastCalibrationSamples = samples
             calibrations++
             current = MotionState(estimationStatus = MotionStatus.TRACKING)
         }

@@ -1,11 +1,11 @@
 package com.example.zpi_android.data.powersync.exercise.queries
 
 import com.example.zpi_android.data.powersync.dateRangeSql
-import com.example.zpi_android.data.powersync.entity.ExerciseEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseEntity.Companion.toExerciseEntity
-import com.example.zpi_android.data.powersync.entity.ExerciseTemplateEntity
+import com.example.zpi_android.data.powersync.exercise.ExerciseEntity
+import com.example.zpi_android.data.powersync.exercise.ExerciseEntity.Companion.toExerciseEntity
 import com.example.zpi_android.data.powersync.exercise.toDomain
 import com.example.zpi_android.data.powersync.rangeSql
+import com.example.zpi_android.data.powersync.template.ExerciseTemplateEntity
 import com.example.zpi_android.data.powersync.toSql
 import com.example.zpi_android.domain.common.Page
 import com.example.zpi_android.domain.common.PageRequest
@@ -167,12 +167,12 @@ internal object ExerciseQueries {
             """
                 INSERT INTO ${ExerciseEntity.tableName}
                     (id, user_id, template_id, name_snapshot, description, result, counted_sets, started_at, ended_at,
-                        status, created_at, updated_at, deleted_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """.trimIndent(),
             listOf(
                 entity.id, entity.userId, entity.templateId, entity.nameSnapshot, entity.description, entity.result,
-                entity.countedSets, entity.startedAt, entity.endedAt, entity.status, entity.createdAt, entity.updatedAt, entity.deletedAt,
+                entity.countedSets, entity.startedAt, entity.endedAt, entity.status, entity.createdAt, entity.updatedAt,
             ),
         )
     }
@@ -205,8 +205,7 @@ internal object ExerciseQueries {
     private fun toExercise(cursor: SqlCursor): Exercise = cursor.toExerciseEntity().toDomain()
 
     private const val ACCESSIBLE = """
-        exercise.deleted_at IS NULL AND template.deleted_at IS NULL
-        AND exercise.user_id = ? AND template.user_id = exercise.user_id
+        template.deleted_at IS NULL AND exercise.user_id = ? AND template.user_id = exercise.user_id
     """
 
     private val SELECT_EXERCISES = """

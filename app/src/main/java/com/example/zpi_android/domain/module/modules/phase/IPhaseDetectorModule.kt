@@ -8,7 +8,7 @@ interface IPhaseDetectorModule : IModule<ImuData, PhaseDetectorState>{
     /**
      * Set reference point
      */
-    fun calibrate()
+    fun calibrate(samples:List<ImuData>)
 }
 
 enum class MovementPhase { OUTBOUND, RETURN, REST, UNKNOWN }

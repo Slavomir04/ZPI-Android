@@ -110,7 +110,7 @@ class TrainingViewModel @Inject constructor(
         modules = modules,
         sensorData = sensors.imuDataFlow,
         createPhaseDetector = { BMI270HmmPhaseDetector.create(assets, DoubleArray(SENSOR_AXES)) },
-        createMotionModule = { Bmi270MotionModule(MAX_VELOCITY_ERROR, CALIBRATION_WINDOW_SECONDS) },
+        createMotionModule = { Bmi270MotionModule(MAX_VELOCITY_ERROR, DeadLiftSession.CALIBRATION_WINDOW_MS / 1_000.0) },
     )
 
     private val _uiState = MutableStateFlow(TrainingUiState())
@@ -348,7 +348,6 @@ class TrainingViewModel @Inject constructor(
     private companion object {
         const val SENSOR_AXES = 6
         const val CALIBRATION_HOLD_MS = 1_500L
-        const val CALIBRATION_WINDOW_SECONDS = 0.5
         const val MAX_VELOCITY_ERROR = 1.0
     }
 }

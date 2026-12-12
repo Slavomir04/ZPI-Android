@@ -6,18 +6,18 @@ config:
 streams:
   devices:
     auto_subscribe: true
-    query: SELECT * FROM app."DEVICE"
+    query: SELECT * FROM app."DEVICE" WHERE deleted_at IS NULL
 
   shared_templates:
     auto_subscribe: true
     queries:
-      - SELECT * FROM app."EXERCISE_TEMPLATE" WHERE user_id IS NULL
+      - SELECT * FROM app."EXERCISE_TEMPLATE" WHERE user_id IS NULL AND deleted_at IS NULL
       - |
         SELECT "EXERCISE_TEMPLATE_DEVICE".*
         FROM app."EXERCISE_TEMPLATE_DEVICE"
         INNER JOIN app."EXERCISE_TEMPLATE"
           ON "EXERCISE_TEMPLATE_DEVICE".id_exercise_template = "EXERCISE_TEMPLATE".id
-        WHERE "EXERCISE_TEMPLATE".user_id IS NULL
+        WHERE "EXERCISE_TEMPLATE".user_id IS NULL AND "EXERCISE_TEMPLATE".deleted_at IS NULL
 
   user_data:
     auto_subscribe: true

@@ -73,6 +73,11 @@ android {
         getByName("test").resources.srcDirs("src/sharedTest/resources", "src/main/assets")
         getByName("androidTest").assets.srcDir("src/sharedTest/resources")
     }
+    testOptions {
+        unitTests {
+            isReturnDefaultValues = true
+        }
+    }
 }
 
 dependencies {

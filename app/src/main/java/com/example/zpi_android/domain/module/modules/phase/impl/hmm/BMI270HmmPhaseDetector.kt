@@ -2,12 +2,12 @@ package com.example.zpi_android.domain.module.modules.phase.impl.hmm
 
 import android.content.res.AssetManager
 import android.os.SystemClock
+import android.util.Log
 import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
 import java.util.ArrayDeque
-import kotlin.math.roundToInt
 import kotlin.time.Clock
 
 class BMI270HmmPhaseDetector internal constructor(
@@ -16,10 +16,12 @@ class BMI270HmmPhaseDetector internal constructor(
     private val currentTimeMillis: () -> Long = { Clock.System.now().toEpochMilliseconds() },
     private val elapsedRealtimeUs: () -> Long = { SystemClock.elapsedRealtimeNanos() / 1_000L },
 ) : IPhaseDetectorModule {
+    constructor(assets: AssetManager) : this(assets, DoubleArray(6))
+
     constructor(
         assets: AssetManager,
         calibrationOffsets: DoubleArray,
-        modelAsset: String = MODEL_ASSET,
+        modelAsset: String = HSMM_PIPELINE_45_ASSET,
     ) : this(
         classifierFactory = { OnnxPhaseClassifier(assets.open(modelAsset).use { it.readBytes() }) },
         calibrationOffsets = calibrationOffsets,
@@ -28,7 +30,7 @@ class BMI270HmmPhaseDetector internal constructor(
     constructor(
         assets: AssetManager,
         calibrationSamples: List<ImuData>,
-        modelAsset: String = MODEL_ASSET,
+        modelAsset: String = HSMM_PIPELINE_45_ASSET,
     ) : this(assets, DoubleArray(6), modelAsset) {
         calibrate(calibrationSamples)
     }
@@ -44,8 +46,6 @@ class BMI270HmmPhaseDetector internal constructor(
     private var calibrationOffsets = calibrationOffsets.copyOf().also {
         require(it.size == 6 && it.all { offset -> offset.isFinite() })
     }
-    private var calibrationDevice: String? = null
-    private var calibrationRanges: Pair<Int, Int>? = null
     private var classifier: PhaseClassifier? = null
     private var config: HmmModelConfig? = null
     private var preprocessor: ImuPhasePreprocessor? = null
@@ -53,7 +53,6 @@ class BMI270HmmPhaseDetector internal constructor(
     private var decoder: FixedLagHmmDecoder? = null
     private var state = PhaseDetectorState(MovementPhase.REST)
     private var realtimeState = state
-    private var deviceId: String? = null
     private var lastSample: ImuData? = null
     private var timestampUs: Long? = null
     private var nextSampleTimestampUs: Long? = null
@@ -74,7 +73,6 @@ class BMI270HmmPhaseDetector internal constructor(
         val classifier = classifierFactory()
         try {
             val config = classifier.config.also { it.validate() }
-            calibrationRanges?.let { require(it == (config.accelRangeRaw to config.gyroRangeRaw)) }
             this.config = config
             this.classifier = classifier
             reset()
@@ -90,7 +88,6 @@ class BMI270HmmPhaseDetector internal constructor(
         val classifier = checkNotNull(classifier) { "Detector has not been started" }
         if (data.isEmpty()) return state
         check(!finished) { "Call reset() before processing a new recording" }
-        val config = checkNotNull(config)
         val orderingTimestampUs = lastSample?.controllerTimestampUs ?: data.first().controllerTimestampUs
         val ordered = data.sortedWith(
             compareBy<ImuData> { it.receptionTimestampUs }.thenBy { sample ->
@@ -102,32 +99,36 @@ class BMI270HmmPhaseDetector internal constructor(
             },
         )
         for (sample in ordered) {
-            if (deviceId != null && sample.deviceId != deviceId) continue
-            if (sample.accelRangeRaw != config.accelRangeRaw || sample.gyroRangeRaw != config.gyroRangeRaw) continue
+            if (!sample.matchesModelRanges()) {
+                Log.w(this.javaClass.simpleName, "RangeRaw differ!!!")
+                continue
+            }
             val previous = lastSample
-            if (previous != null && sample.receptionTimestampUs < previous.receptionTimestampUs) continue
+            if (previous != null && sample.receptionTimestampUs < previous.receptionTimestampUs){
+                Log.d(this.javaClass.simpleName, "receptionTimestampUs inconstancy")
+                continue
+            }
             val deltaUs = if (previous == null) 0L else sample.controllerDeltaUs(previous)
             if (sample.controllerTimestampUs < 0 || (previous != null && deltaUs <= 0)) continue
             val currentTimestamp = timestampUs?.plus(deltaUs) ?: sample.controllerTimestampUs
             updateClockReference(sample, currentTimestamp)
-            for (resampled in resampleToFixedHzRate(sample, currentTimestamp)) {
-                val prepared = checkNotNull(preprocessor).update(resampled, resampled.controllerTimestampUs)
+            for ((sampleTimestampUs, values) in resampleToFixedHzRate(sample, currentTimestamp)) {
+                val prepared = checkNotNull(preprocessor).update(values, sampleTimestampUs)
                 val probabilities = classifier.predict(checkNotNull(features).push(prepared))
                 val decoder = checkNotNull(decoder)
                 val label = decoder.push(probabilities)
-                pendingTimestamps.addLast(resampled.controllerTimestampUs)
+                pendingTimestamps.addLast(sampleTimestampUs)
                 val realtimePhase = decoder.filtered().toMovementPhase()
-                if (realtimePhase != realtimeState.phase) realtimePhaseEntryTimestampUs = resampled.controllerTimestampUs
-                realtimeState = updateState(realtimeState, realtimePhase, resampled.controllerTimestampUs)
+                if (realtimePhase != realtimeState.phase) realtimePhaseEntryTimestampUs = sampleTimestampUs
+                realtimeState = updateState(realtimeState, realtimePhase, sampleTimestampUs)
                 if (label != null) {
                     val phase = label.toMovementPhase()
-                    val sampleTimestampUs = pendingTimestamps.removeFirst()
-                    if (phase != state.phase) phaseEntryTimestampUs = sampleTimestampUs
-                    state = updateState(state, phase, sampleTimestampUs)
-                    latestPrediction = Prediction(phase, sampleTimestampUs, currentTimestamp)
+                    val predictionTimestampUs = pendingTimestamps.removeFirst()
+                    if (phase != state.phase) phaseEntryTimestampUs = predictionTimestampUs
+                    state = updateState(state, phase, predictionTimestampUs)
+                    latestPrediction = Prediction(phase, predictionTimestampUs, currentTimestamp)
                 }
             }
-            deviceId = sample.deviceId
             lastSample = sample
             timestampUs = currentTimestamp
         }
@@ -150,8 +151,8 @@ class BMI270HmmPhaseDetector internal constructor(
     }
 
     override fun reset(): PhaseDetectorState {
-        preprocessor = config?.let { ImuPhasePreprocessor(it, calibrationOffsets) }
-        features = config?.let { ImuPhaseFeatures(it) }
+        preprocessor = config?.let { ImuPhasePreprocessor(it.preprocessing, calibrationOffsets) }
+        features = config?.let { ImuPhaseFeatures(it.features) }
         decoder = config?.let { FixedLagHmmDecoder(it) }
         pendingTimestamps.clear()
         lastSample = null
@@ -162,35 +163,20 @@ class BMI270HmmPhaseDetector internal constructor(
         phaseEntryTimestampUs = null
         realtimePhaseEntryTimestampUs = null
         latestPrediction = null
-        deviceId = calibrationDevice
         finished = false
         state = PhaseDetectorState(MovementPhase.REST)
         realtimeState = state
         return state
     }
 
-    override fun calibrate() {
-        val sample = checkNotNull(lastSample) { "Calibration requires a current sensor sample" }
-        calibrate(listOf(sample))
-    }
-
-    fun calibrate(samples: List<ImuData>) {
-        require(samples.isNotEmpty()) { "Calibration requires samples from one device" }
-        val first = samples.first()
-        require(samples.all {
-            it.deviceId == first.deviceId && it.accelRangeRaw == first.accelRangeRaw &&
-                it.gyroRangeRaw == first.gyroRangeRaw
-        }) { "Calibration requires one device and consistent sensor ranges" }
-        val ranges = first.accelRangeRaw to first.gyroRangeRaw
-        config?.let { require(ranges == (it.accelRangeRaw to it.gyroRangeRaw)) }
+    override fun calibrate(samples: List<ImuData>) {
+        if (samples.isEmpty() || samples.any { !it.matchesModelRanges() }) return
         val offsets = DoubleArray(6)
         for (sample in samples) {
             val values = sample.sensorValues()
             for (index in offsets.indices) offsets[index] += values[index]
         }
         calibrationOffsets = DoubleArray(6) { offsets[it] / samples.size }
-        calibrationDevice = first.deviceId
-        calibrationRanges = ranges
         reset()
     }
 
@@ -205,36 +191,36 @@ class BMI270HmmPhaseDetector internal constructor(
     }
 
     /** Interpolates at SAMPLE_RATE_HZ using controller time, preserving the grid between batches. */
-    private fun resampleToFixedHzRate(sample: ImuData, currentTimestampUs: Long): List<ImuData> {
+    private fun resampleToFixedHzRate(
+        sample: ImuData,
+        currentTimestampUs: Long,
+    ): List<ResampledImu> {
         val previous = lastSample
+        val currentValues = sample.sensorValues()
         if (previous == null) {
             nextSampleTimestampUs = currentTimestampUs + SAMPLE_PERIOD_US
-            return listOf(sample.copy(controllerTimestampUs = currentTimestampUs, refreshHz = SAMPLE_RATE_HZ))
+            return listOf(ResampledImu(currentTimestampUs, currentValues))
         }
+        val previousValues = previous.sensorValues()
         val previousTimestampUs = checkNotNull(timestampUs)
         var nextTimestampUs = checkNotNull(nextSampleTimestampUs)
-        val result = mutableListOf<ImuData>()
+        val intervalUs = (currentTimestampUs - previousTimestampUs).toDouble()
+        val result = mutableListOf<ResampledImu>()
         while (nextTimestampUs <= currentTimestampUs) {
-            val fraction = (nextTimestampUs - previousTimestampUs).toDouble() /
-                (currentTimestampUs - previousTimestampUs)
-            fun interpolate(from: Short, to: Short): Short =
-                (from + (to - from) * fraction).roundToInt().toShort()
-
-            result.add(sample.copy(
-                controllerTimestampUs = nextTimestampUs,
-                refreshHz = SAMPLE_RATE_HZ,
-                accelX = interpolate(previous.accelX, sample.accelX),
-                accelY = interpolate(previous.accelY, sample.accelY),
-                accelZ = interpolate(previous.accelZ, sample.accelZ),
-                gyroX = interpolate(previous.gyroX, sample.gyroX),
-                gyroY = interpolate(previous.gyroY, sample.gyroY),
-                gyroZ = interpolate(previous.gyroZ, sample.gyroZ),
-            ))
+            val elapsedUs = (nextTimestampUs - previousTimestampUs).toDouble()
+            val values = DoubleArray(currentValues.size) { index ->
+                val from = previousValues[index]
+                val to = currentValues[index]
+                if (nextTimestampUs == currentTimestampUs) to else from + (to - from) / intervalUs * elapsedUs
+            }
+            result.add(ResampledImu(nextTimestampUs, values))
             nextTimestampUs += SAMPLE_PERIOD_US
         }
         nextSampleTimestampUs = nextTimestampUs
         return result
     }
+
+    private data class ResampledImu(val timestampUs: Long, val values: DoubleArray)
 
     private fun updateClockReference(sample: ImuData, sampleTimestampUs: Long) {
         val receptionOffsetUs = receptionToEpochOffsetUs ?: (currentTimeMillis() * 1_000L - elapsedRealtimeUs())
@@ -266,30 +252,34 @@ class BMI270HmmPhaseDetector internal constructor(
         )
 
     companion object {
-        const val MODEL_ASSET = "deadlift_histgb_hmm.onnx"
+        const val HSMM_PIPELINE_45_ASSET = "deadlift_histgb_hsmm_pipeline45.onnx"
+        const val HSMM_PIPELINE_180_ASSET = "deadlift_histgb_hsmm_pipeline180.onnx"
         private const val SAMPLE_RATE_HZ = 10
         private const val SAMPLE_PERIOD_US = 1_000_000L / SAMPLE_RATE_HZ
 
         fun create(
             assets: AssetManager,
             calibrationOffsets: DoubleArray,
-            modelAsset: String = MODEL_ASSET,
+            modelAsset: String = HSMM_PIPELINE_45_ASSET,
         ): BMI270HmmPhaseDetector = BMI270HmmPhaseDetector(assets, calibrationOffsets, modelAsset)
 
         fun create(
             assets: AssetManager,
             calibrationSamples: List<ImuData>,
-            modelAsset: String = MODEL_ASSET,
+            modelAsset: String = HSMM_PIPELINE_45_ASSET,
         ): BMI270HmmPhaseDetector = BMI270HmmPhaseDetector(assets, calibrationSamples, modelAsset)
     }
 }
 
 private fun Int.toMovementPhase(): MovementPhase = when (this) {
     0, 2 -> MovementPhase.REST
-    1 -> MovementPhase.OUTBOUND
-    3 -> MovementPhase.RETURN
-    else -> error("Invalid HMM state: $this")
+    1 -> MovementPhase.RETURN
+    3 -> MovementPhase.OUTBOUND
+    else -> error("Invalid HSMM phase: $this")
 }
+
+private fun ImuData.matchesModelRanges(): Boolean =
+    accelRangeRaw == HmmModelConfig.ACCEL_RANGE_RAW && gyroRangeRaw == HmmModelConfig.GYRO_RANGE_RAW
 
 private fun ImuData.controllerDeltaUs(previous: ImuData): Long {
     val delta = controllerTimestampUs - previous.controllerTimestampUs

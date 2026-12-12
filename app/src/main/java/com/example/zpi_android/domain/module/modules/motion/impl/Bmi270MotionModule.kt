@@ -12,7 +12,7 @@ import kotlin.math.sqrt
 
 /**
  * Velocity [m/s] and linear acceleration [m/s^2] in the frame set by [calibrate].
- * Calibration averages the latest available window while the device is stationary.
+ * Calibration averages the latest window of supplied stationary samples.
  * Y points up, X follows the sensor's X projection (or Z when X is vertical).
  * Reliability uses an estimated drift from typical datasheet errors, not a guaranteed bound.
  * @param maximumVelocityTolerance allowed estimated velocity error in m/s.
@@ -27,7 +27,6 @@ class Bmi270MotionModule(
         require(calibrationWindowSeconds.isFinite() && calibrationWindowSeconds > 0.0)
     }
 
-    private val history = ArrayDeque<ImuData>()
     private var state = MotionState()
     private var lastSample: ImuData? = null
     private var calibrated = false
@@ -50,12 +49,30 @@ class Bmi270MotionModule(
         )
     }
 
-    override fun calibrate() {
-        check(history.isNotEmpty()) { "Calibration requires sensor samples" }
-        val acceleration = history.fold(Vector3()) { sum, sample -> sum + sample.acceleration() } *
-            (1.0 / history.size)
+    override fun calibrate(samples: List<ImuData>) {
+        if (samples.isEmpty()) return
+        val deviceId = lastSample?.deviceId ?: samples.first().deviceId
+        require(samples.all { it.deviceId == deviceId }) { "Calibration requires samples from device $deviceId" }
+        val first = samples.firstOrNull { it.controllerTimestampUs >= 0 } ?: return
+        val window = ArrayDeque<ImuData>()
+        for (sample in orderedSamples(samples, first.controllerTimestampUs)) {
+            if (sample.accelRangeRaw !in 0..3 || sample.gyroRangeRaw !in 0..4) continue
+            if (sampleDeltaUs(sample, window.lastOrNull()) == null) continue
+            window.addLast(sample)
+            while (window.size > 1 && controllerDeltaUs(
+                    sample.controllerTimestampUs, window.first().controllerTimestampUs,
+                ) / 1_000_000.0 > calibrationWindowSeconds) {
+                window.removeFirst()
+            }
+        }
+        val latest = window.lastOrNull() ?: return
+        val acceleration = window.fold(Vector3()) { sum, sample -> sum + sample.acceleration() } *
+            (1.0 / window.size)
         val magnitude = acceleration.length()
-        check(magnitude > 1e-9) { "Calibration requires a non-zero gravity reference" }
+        if (magnitude <= 1e-9) return
+        val angularBias = window.fold(Vector3()) { sum, sample -> sum + sample.angularVelocity() } *
+            (1.0 / window.size)
+        val angularVelocity = latest.angularVelocity() - angularBias
 
         axisY = acceleration * (1.0 / magnitude)
         val horizontal = if (abs(axisY.x) < 0.9) Vector3(1.0, 0.0, 0.0) else Vector3(0.0, 0.0, 1.0)
@@ -63,9 +80,9 @@ class Bmi270MotionModule(
         axisX = projected * (1.0 / projected.length())
         axisZ = axisX.cross(axisY)
         gravityMagnitude = magnitude
-        gyroBias = history.fold(Vector3()) { sum, sample -> sum + sample.angularVelocity() } *
-            (1.0 / history.size)
-        lastAngularVelocity = history.last().angularVelocity() - gyroBias
+        gyroBias = angularBias
+        lastAngularVelocity = angularVelocity
+        lastSample = latest
         orientationError = 0.0
         velocityError = 0.0
         calibrated = true
@@ -75,27 +92,12 @@ class Bmi270MotionModule(
     override fun update(data: List<ImuData>): MotionState {
         if (data.isEmpty()) return state
         val referenceTimestampUs = lastSample?.controllerTimestampUs ?: data.first().controllerTimestampUs
-        val ordered = data.sortedWith(
-            compareBy<ImuData> { it.receptionTimestampUs }
-                .thenBy { controllerDeltaUs(it.controllerTimestampUs, referenceTimestampUs) },
-        )
-        for (sample in ordered) {
-            val previous = lastSample
-            val deltaUs = previous?.let {
-                controllerDeltaUs(sample.controllerTimestampUs, it.controllerTimestampUs)
-            } ?: 0L
-            if (sample.controllerTimestampUs < 0 || (previous != null &&
-                    (deltaUs <= 0 || sample.receptionTimestampUs < previous.receptionTimestampUs))) continue
+        for (sample in orderedSamples(data, referenceTimestampUs)) {
+            val deltaUs = sampleDeltaUs(sample, lastSample) ?: continue
 
             val measuredAcceleration = sample.acceleration()
             val angularVelocity = sample.angularVelocity() - gyroBias
             lastSample = sample
-            history.addLast(sample)
-            while (history.size > 1 && controllerDeltaUs(
-                    sample.controllerTimestampUs, history.first().controllerTimestampUs,
-                ) / 1_000_000.0 > calibrationWindowSeconds) {
-                history.removeFirst()
-            }
             if (!calibrated) continue
 
             val dt = deltaUs / 1_000_000.0
@@ -134,7 +136,6 @@ class Bmi270MotionModule(
     override fun getState(): MotionState = state
 
     override fun reset(): MotionState {
-        history.clear()
         lastSample = null
         calibrated = false
         axisX = Vector3(1.0, 0.0, 0.0)
@@ -147,6 +148,19 @@ class Bmi270MotionModule(
         velocityError = 0.0
         state = MotionState()
         return state
+    }
+
+    private fun orderedSamples(samples: List<ImuData>, referenceTimestampUs: Long): List<ImuData> =
+        samples.sortedWith(
+            compareBy<ImuData> { it.receptionTimestampUs }
+                .thenBy { controllerDeltaUs(it.controllerTimestampUs, referenceTimestampUs) },
+        )
+
+    private fun sampleDeltaUs(sample: ImuData, previous: ImuData?): Long? {
+        if (sample.controllerTimestampUs < 0) return null
+        if (previous == null) return 0L
+        val deltaUs = controllerDeltaUs(sample.controllerTimestampUs, previous.controllerTimestampUs)
+        return deltaUs.takeIf { it > 0 && sample.receptionTimestampUs >= previous.receptionTimestampUs }
     }
 
     private fun rotateAxes(rotation: Vector3) {

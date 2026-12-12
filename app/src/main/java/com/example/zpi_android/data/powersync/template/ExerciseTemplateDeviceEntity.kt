@@ -1,5 +1,8 @@
-package com.example.zpi_android.data.powersync.entity
+package com.example.zpi_android.data.powersync.template
 
+import com.example.zpi_android.data.powersync.entity.EntityColumn
+import com.example.zpi_android.data.powersync.entity.EntityColumns
+import com.example.zpi_android.data.powersync.entity.PowerSyncEntityDefinition
 import com.powersync.db.SqlCursor
 import com.powersync.db.getString
 

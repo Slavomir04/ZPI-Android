@@ -5,6 +5,7 @@ import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.module.IModuleService
 import com.example.zpi_android.domain.module.modules.motion.IMotionModule
 import com.example.zpi_android.domain.module.modules.motion.MotionState
+import com.example.zpi_android.domain.module.modules.motion.MotionStatus
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 import com.example.zpi_android.domain.module.modules.phase.PhaseDetectorState
@@ -41,6 +42,8 @@ class DeadLiftSession(
     private val finishDelayMs: Long = PHASE_DECISION_DELAY_MS,
     private val watchdogPeriodMs: Long = WATCHDOG_PERIOD_MS,
 ) {
+    private data class CalibrationSample(val data: ImuData, val receivedAtMs: Long)
+
     private class Channel(
         val deviceId: String,
         val phaseModuleId: String,
@@ -55,6 +58,13 @@ class DeadLiftSession(
         var calibrationPending = false
         var calibratedAtMs: Long? = null
         var phaseCalibrated = false
+        val calibrationSamples = ArrayDeque<CalibrationSample>()
+
+        fun discardOldCalibrationSamples(nowMs: Long) {
+            while (calibrationSamples.firstOrNull()?.let { nowMs - it.receivedAtMs > CALIBRATION_WINDOW_MS } == true) {
+                calibrationSamples.removeFirst()
+            }
+        }
     }
 
     private val sessionId = UUID.randomUUID().toString()
@@ -116,7 +126,9 @@ class DeadLiftSession(
                 launch { motions.filterNotNull().collect { mutex.withLock { onMotion(channel, it, clock()) } } }
             }
             launch {
-                sensorData.collect { data -> byDevice[data.deviceId]?.let { mutex.withLock { onData(it, clock()) } } }
+                sensorData.collect { data ->
+                    byDevice[data.deviceId]?.let { channel -> mutex.withLock { onData(channel, data, clock()) } }
+                }
             }
             launch {
                 while (true) {
@@ -141,13 +153,18 @@ class DeadLiftSession(
         require(sides == null || setOf(sides.leftDeviceId, sides.rightDeviceId) == channels.map { it.deviceId }.toSet()) {
             "Sides must name the modules of the session"
         }
-        val calibrated = channels.filter { calibrate(it, phaseDetectorToo = true) }
+        val calibrationAtMs = clock()
+        val calibrated = channels.filter { calibrate(it, calibrationAtMs, phaseDetectorToo = true) }
         if (calibrated.isEmpty()) return@withLock false
         val tracker = DeadLiftSetTracker(clock(), channels.map { it.deviceId }, sides)
-        calibrated.forEach { it.calibratedAtMs = tracker.startedAtMs }
+        for (channel in calibrated) {
+            channel.calibrationPending = false
+            channel.calibratedAtMs = tracker.startedAtMs
+        }
         for (channel in channels - calibrated.toSet()) {
             channel.calibrationPending = true
             channel.calibratedAtMs = null
+            channel.phaseCalibrated = false
             tracker.beginUnmeasured(tracker.startedAtMs, channel.deviceId)
         }
         this.tracker = tracker
@@ -202,7 +219,7 @@ class DeadLiftSession(
         publish()
     }
 
-    private suspend fun onData(channel: Channel, receivedAtMs: Long) {
+    private suspend fun onData(channel: Channel, data: ImuData, receivedAtMs: Long) {
         val previousAtMs = channel.lastDataAtMs
         channel.lastDataAtMs = receivedAtMs
         if (channel.dataMissing || receivedAtMs - previousAtMs > DeadLiftSetTracker.DATA_GAP_MS) {
@@ -211,7 +228,11 @@ class DeadLiftSession(
             followSendingModule()
             publish()
         }
-        if (channel.calibrationPending && calibrate(channel, phaseDetectorToo = !channel.phaseCalibrated)) {
+        channel.discardOldCalibrationSamples(receivedAtMs)
+        if (data.controllerTimestampUs >= 0) {
+            channel.calibrationSamples.addLast(CalibrationSample(data, receivedAtMs))
+        }
+        if (channel.calibrationPending && calibrate(channel, receivedAtMs, phaseDetectorToo = !channel.phaseCalibrated)) {
             channel.calibrationPending = false
         }
     }
@@ -231,9 +252,7 @@ class DeadLiftSession(
                 channel.deviceId,
             )
             if (tracker.takeRestCalibration(channel.deviceId)) {
-                try {
-                    modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.calibrate() }
-                } catch (error: IllegalStateException) {
+                if (!calibrate(channel, receivedAtMs, phaseDetectorToo = false)) {
                     modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.zeroVelocityUpdate() }
                 }
                 channel.calibratedAtMs = receivedAtMs
@@ -243,15 +262,26 @@ class DeadLiftSession(
     }
 
     /** @return false when the module has no data to calibrate on yet */
-    private suspend fun calibrate(channel: Channel, phaseDetectorToo: Boolean): Boolean = try {
-        modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.calibrate() }
-        if (phaseDetectorToo) {
-            modules.modifyModule(channel.phaseModuleId, PhaseDetectorState::class) { channel.phaseDetector.calibrate() }
-            channel.phaseCalibrated = true
+    private suspend fun calibrate(channel: Channel, nowMs: Long, phaseDetectorToo: Boolean): Boolean {
+        channel.discardOldCalibrationSamples(nowMs)
+        val samples = channel.calibrationSamples.map { it.data }
+        if (samples.isEmpty()) return false
+
+        return try {
+            modules.modifyModule(channel.motionModuleId, MotionState::class) {
+                channel.motion.calibrate(samples)
+                check(channel.motion.getState().estimationStatus == MotionStatus.TRACKING)
+            }
+            if (phaseDetectorToo) {
+                modules.modifyModule(channel.phaseModuleId, PhaseDetectorState::class) {
+                    channel.phaseDetector.calibrate(samples)
+                }
+                channel.phaseCalibrated = true
+            }
+            true
+        } catch (error: IllegalStateException) {
+            false
         }
-        true
-    } catch (error: IllegalStateException) {
-        false
     }
 
     /**
@@ -263,6 +293,7 @@ class DeadLiftSession(
     private suspend fun restartModulesAfterDataGap(channel: Channel, lastDataAtMs: Long) {
         modules.resetModule(channel.phaseModuleId)
         modules.resetModule(channel.motionModuleId)
+        channel.calibrationSamples.clear()
         channel.lastMotion = MotionState()
         channel.calibrationPending = true
         channel.calibratedAtMs = null
@@ -316,6 +347,7 @@ class DeadLiftSession(
 
     companion object {
         const val MODULE_ID_PREFIX = "deadlift-session"
+        internal const val CALIBRATION_WINDOW_MS = 500L
 
         /** Without a stop for longer than this the live velocity may have drifted noticeably. */
         const val LIVE_VELOCITY_TRUST_MS = 10_000L
