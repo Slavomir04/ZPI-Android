@@ -252,11 +252,10 @@ class DeadLiftSession(
                 channel.deviceId,
             )
             if (tracker.takeRestCalibration(channel.deviceId)) {
-                if (calibrate(channel, receivedAtMs, phaseDetectorToo = false)) {
-                    channel.calibratedAtMs = receivedAtMs
-                } else {
+                if (!calibrate(channel, receivedAtMs, phaseDetectorToo = false)) {
                     modules.modifyModule(channel.motionModuleId, MotionState::class) { channel.motion.zeroVelocityUpdate() }
                 }
+                channel.calibratedAtMs = receivedAtMs
             }
         }
         publish()

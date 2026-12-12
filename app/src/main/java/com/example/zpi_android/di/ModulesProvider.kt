@@ -9,7 +9,7 @@ import com.example.zpi_android.domain.module.modules.motion.IMotionModule
 import com.example.zpi_android.domain.module.modules.motion.impl.Bmi270MotionModule
 import com.example.zpi_android.domain.module.modules.phase.IPhaseDetectorModule
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
-import com.example.zpi_android.domain.module.modules.tilt.IBarbelLCenter
+import com.example.zpi_android.domain.module.modules.tilt.IBarbelTiltCenter
 import com.example.zpi_android.domain.module.modules.tilt.TiltSensorConfiguration
 import com.example.zpi_android.domain.module.modules.tilt.impl.BarbellCenterTiltModule
 import dagger.Module
@@ -52,7 +52,7 @@ class ModulesProvider {
     @Singleton
     fun provideBarbelCenterFactory(): (
         configuration: TiltSensorConfiguration?,
-    ) -> IBarbelLCenter = { configuration ->
+    ) -> IBarbelTiltCenter = { configuration ->
         BarbellCenterTiltModule(configuration)
     }
 

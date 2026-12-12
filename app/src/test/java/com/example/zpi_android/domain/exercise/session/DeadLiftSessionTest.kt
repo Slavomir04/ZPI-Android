@@ -182,6 +182,28 @@ class DeadLiftSessionTest {
     }
 
     @Test
+    fun refreshesLiveVelocityTrustWhenRestCalibrationFallsBackToZeroVelocity() = runBlocking {
+        session.open("sensor-1", scope)
+        sensorSample()
+        assertTrue(session.startSet())
+        val startMs = nowMs
+
+        motion.failCalibration = true
+        motionFor(durationMs = 700, velocity = 0.0, acceleration = 0.0)
+        assertEquals(1, motion.calibrations)
+        assertEquals(1, motion.zeroVelocityUpdates)
+
+        service.emit(session.phaseModuleIdOf("sensor-1"), PhaseDetectorState(MovementPhase.OUTBOUND, nowMs))
+        movingFor(steps = 58)
+        assertTrue(nowMs - startMs > DeadLiftSession.LIVE_VELOCITY_TRUST_MS)
+        assertTrue(session.state.value.isMotionReliable)
+
+        movingFor(steps = 5)
+        assertTrue(!session.state.value.isMotionReliable)
+        close()
+    }
+
+    @Test
     fun ignoresDataOfOtherModules() = runBlocking {
         session.open("sensor-1", scope)
         nowMs += 2_000
