@@ -51,7 +51,6 @@ data class TemplateProgress(
     val bestWeightKg: Double?,
     val bestVolumeKg: Double?,
     val volumeChangePercent: Double?,
-    val symmetryIsTest: Boolean,
     val includesSimulated: Boolean,
 )
 
@@ -122,7 +121,6 @@ object StatisticsCalculator {
             bestWeightKg = points.mapNotNull { it.maxWeightKg }.maxOrNull(),
             bestVolumeKg = volumes.maxOrNull(),
             volumeChangePercent = change,
-            symmetryIsTest = runs.any { run -> run.result!!.sets.any { it.symmetry?.isTestResult == true } },
             includesSimulated = runs.any { it.isSimulated },
         )
     }

@@ -33,13 +33,14 @@ import com.example.zpi_android.ui.theme.Slate950
 import com.example.zpi_android.ui.theme.ZpiandroidTheme
 
 /**
- * Spirit level of the barbell: the bubble stands in the middle for a symmetric pull and moves towards the side
- * whose end rose faster.
+ * Spirit level of the barbell: the bubble stands in the middle while the barbell is level and moves towards its
+ * higher end.
  * @param offset bubble position from -1 (left end) to 1 (right end), see [levelOffset]
  * @param active false greys the bubble out while there is no result
+ * @param marks positions of short marks, on the same scale as [offset]
  */
 @Composable
-fun SpiritLevel(offset: Float, active: Boolean, modifier: Modifier = Modifier) {
+fun SpiritLevel(offset: Float, active: Boolean, modifier: Modifier = Modifier, marks: List<Float> = emptyList()) {
     val position by animateFloatAsState(offset.coerceIn(-1f, 1f), animationSpec = tween(BUBBLE_ANIMATION_MS), label = "levelBubble")
     BoxWithConstraints(
         modifier
@@ -53,6 +54,9 @@ fun SpiritLevel(offset: Float, active: Boolean, modifier: Modifier = Modifier) {
         Text("L", color = ChartColors.Left, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterStart).padding(start = 12.dp))
         Text("P", color = ChartColors.Right, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp))
         Box(Modifier.align(Alignment.Center).width(2.dp).fillMaxHeight().background(Slate500))
+        for (mark in marks) {
+            Box(Modifier.align(Alignment.Center).offset(x = travel * mark).width(1.dp).fillMaxHeight(MARK_HEIGHT).background(Slate500))
+        }
         Box(
             Modifier
                 .align(Alignment.Center)
@@ -66,6 +70,7 @@ fun SpiritLevel(offset: Float, active: Boolean, modifier: Modifier = Modifier) {
 
 private val LEVEL_HEIGHT = 36.dp
 private val BUBBLE_SIZE = 26.dp
+private const val MARK_HEIGHT = 0.5f
 private const val BUBBLE_ANIMATION_MS = 400
 
 @Preview
@@ -74,7 +79,7 @@ private fun SpiritLevelPreview() {
     ZpiandroidTheme {
         Column(Modifier.background(Slate950).padding(16.dp)) {
             SpiritLevel(offset = 0f, active = false)
-            SpiritLevel(offset = -0.45f, active = true, modifier = Modifier.padding(top = 12.dp))
+            SpiritLevel(offset = -0.45f, active = true, modifier = Modifier.padding(top = 12.dp), marks = LEVEL_MARKS)
             SpiritLevel(offset = 1f, active = true, modifier = Modifier.padding(top = 12.dp))
         }
     }

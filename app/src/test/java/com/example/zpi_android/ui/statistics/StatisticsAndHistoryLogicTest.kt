@@ -165,7 +165,6 @@ class StatisticsAndHistoryLogicTest {
         assertEquals(440.0, progress.bestVolumeKg!!, 0.0)
         assertEquals(10.0, progress.volumeChangePercent!!, 1e-9)
         assertEquals(listOf(82.0, 91.0), progress.points.map { it.symmetryPercent })
-        assertTrue(progress.symmetryIsTest)
         assertNull(StatisticsCalculator.progress(list, "brak"))
         assertNull(StatisticsCalculator.progress(list, "squat")!!.volumeChangePercent)
     }

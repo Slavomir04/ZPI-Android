@@ -2,6 +2,7 @@ package com.example.zpi_android.domain.exercise.session
 
 import com.example.zpi_android.domain.exercise.ChartData
 import com.example.zpi_android.domain.exercise.ChartKeys
+import com.example.zpi_android.domain.exercise.ChartRange
 import com.example.zpi_android.domain.exercise.PauseRecord
 import com.example.zpi_android.domain.exercise.RepRecord
 import com.example.zpi_android.domain.exercise.RepSymmetryRecord
@@ -17,8 +18,7 @@ import com.example.zpi_android.domain.module.modules.phase.MovementPhase
 /**
  * One deadlift repetition: pulling the barbell up from the floor and lowering it back.
  * Times are in ms from the start of the set. Velocities are null until the movement has ended
- * and when it could not be measured; with two modules they are the mean of both ends of the
- * barbell, or of the one that was measured.
+ * and when it could not be measured; with two modules they come from the module leading the set.
  */
 data class Repetition(
     val number: Int,
@@ -30,8 +30,11 @@ data class Repetition(
     /** Speed of lowering the barbell in m/s, positive; null as the upward velocities. */
     val meanEccentricVelocityMetersPerSecond: Double? = null,
     val peakEccentricVelocityMetersPerSecond: Double? = null,
-    /** Experimental; null with one module or when either module did not measure the pull. */
+    /** Experimental; null when the leading module did not measure the tilt of the barbell during the pull. */
     val symmetry: RepetitionSymmetry? = null,
+    /** True when the upward or downward velocities were only approximated, see [MotionTrack]. */
+    val concentricApproximate: Boolean = false,
+    val eccentricApproximate: Boolean = false,
 )
 
 /** Rest on the floor between lowering the barbell and the next pull, in ms from the start of the set. */
@@ -51,6 +54,11 @@ data class DeadLiftSessionState(
     val velocityMetersPerSecond: Double = 0.0,
     /** False before a motion module is calibrated and when none has been calibrated at a stop for long. */
     val isMotionReliable: Boolean = false,
+    /**
+     * Tilt of the barbell now against its tilt on the floor before the last pull, in degrees, positive when the right
+     * end is higher; null when no set is in progress or the module has not measured the barbell on the floor yet.
+     */
+    val tiltDegrees: Double? = null,
     /** Epoch ms of the last data from any module when none has arrived from all of them for [DeadLiftSetTracker.DATA_GAP_MS]. */
     val dataMissingSinceMs: Long? = null,
     /** Modules that have sent no data for [DeadLiftSetTracker.DATA_GAP_MS]. */
@@ -61,16 +69,22 @@ data class DeadLiftSessionState(
 }
 
 /** Values of one quantity in time, in ms from the start of the set. */
-data class MotionCurve(val timesOffsetMs: List<Long>, val values: List<Double>)
+/** Ranges are in ms from the set start, like the times; outside them the velocity was measured. */
+data class MotionCurve(
+    val timesOffsetMs: List<Long>,
+    val values: List<Double>,
+    val approximateRangesMs: List<LongRange> = emptyList(),
+    val missingRangesMs: List<LongRange> = emptyList(),
+)
 
 data class DeadLiftSetResult(
     val startedAtMs: Long,
     val durationMs: Long,
     val repetitions: List<Repetition>,
     val bottomPauses: List<BottomPause>,
-    /** True when the module sent no data for a while; movements from that time have no velocity. */
+    /** True when the module sent no data for a while; movements from that time have no or approximate velocity. */
     val hadDataGap: Boolean,
-    /** Vertical velocity after drift removal; null when some movement could not be measured reliably. */
+    /** Vertical velocity after drift removal, with approximate and missing movements marked. */
     val velocity: MotionCurve?,
     /** Vertical acceleration without gravity; with sides assigned it is given per side instead. */
     val acceleration: MotionCurve?,
@@ -104,9 +118,11 @@ fun DeadLiftSetResult.toSetRecord(
             peakConcentricVelocityMetersPerSecond = it.peakConcentricVelocityMetersPerSecond,
             meanEccentricVelocityMetersPerSecond = it.meanEccentricVelocityMetersPerSecond,
             peakEccentricVelocityMetersPerSecond = it.peakEccentricVelocityMetersPerSecond,
+            concentricVelocityApproximate = it.concentricApproximate,
+            eccentricVelocityApproximate = it.eccentricApproximate,
         )
     },
-    symmetry = if (settings.symmetryTracking && sides != null) symmetryRecord() else null,
+    symmetry = if (settings.symmetryTracking) symmetryRecord() else null,
 )
 
 /** Repetitions without symmetry are left out, so a record without repetitions means it could not be measured. */
@@ -114,13 +130,18 @@ fun DeadLiftSetResult.symmetryRecord(): SymmetryRecord = SymmetryRecord(
     algorithmVersion = RepetitionSymmetry.ALGORITHM_VERSION,
     isTestResult = true,
     reps = repetitions.mapNotNull { repetition ->
-        repetition.symmetry?.let { RepSymmetryRecord(repetition.number, it.percent, it.dominantSide) }
+        repetition.symmetry?.let { RepSymmetryRecord(repetition.number, it.percent, it.higherSide, it.tiltDegrees) }
     },
 )
 
 fun DeadLiftSetResult.toSetCharts(setNumber: Int): SetCharts = SetCharts(
     setNumber = setNumber,
-    velocity = velocity?.toChart(ChartKeys.VELOCITY, ChartSimplifier.VELOCITY_EPSILON),
+    velocity = velocity?.let { curve ->
+        curve.toChart(ChartKeys.VELOCITY, ChartSimplifier.VELOCITY_EPSILON)?.copy(
+            approximateRanges = curve.approximateRangesMs.map { it.toChartRange() },
+            missingRanges = curve.missingRangesMs.map { it.toChartRange() },
+        )
+    },
     acceleration = if (sides != null) {
         chartOf(mapOfNotNull(ChartKeys.LEFT to accelerationLeft, ChartKeys.RIGHT to accelerationRight), ChartSimplifier.ACCELERATION_EPSILON)
     } else {
@@ -129,6 +150,8 @@ fun DeadLiftSetResult.toSetCharts(setNumber: Int): SetCharts = SetCharts(
 )
 
 private fun MotionCurve.toChart(key: String, epsilon: Float): ChartData? = chartOf(mapOf(key to this), epsilon)
+
+private fun LongRange.toChartRange(): ChartRange = ChartRange(first.toInt(), last.toInt())
 
 /** Curves of one chart share the time axis of the set. */
 private fun chartOf(curves: Map<String, MotionCurve>, epsilon: Float): ChartData? {

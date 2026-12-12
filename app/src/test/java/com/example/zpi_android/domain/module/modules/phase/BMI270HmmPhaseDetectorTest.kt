@@ -4,11 +4,13 @@ import com.example.zpi_android.data.ImuData
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.AccNormMode
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.BMI270HmmPhaseDetector
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.FeatureOperation
+import com.example.zpi_android.domain.module.modules.phase.impl.hmm.HmmModelConfig
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuChannel
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuFeature
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuPhaseFeatures
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.ImuPhasePreprocessor
 import com.example.zpi_android.domain.module.modules.phase.impl.hmm.PhaseClassifier
+import com.example.zpi_android.domain.module.modules.phase.impl.hmm.SparseTransition
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
@@ -74,6 +76,84 @@ class BMI270HmmPhaseDetectorTest {
         } finally {
             detector.onClose()
         }
+    }
+
+    @Test
+    fun aToldRestAtTheStartKeepsTheNextMovementAnOutboundOne() {
+        val restAtTheTop = doubleArrayOf(0.05, 0.03, 0.9, 0.02)
+        val pull = doubleArrayOf(0.02, 0.01, 0.02, 0.95)
+        assertEquals(listOf(MovementPhase.REST), phasesAfterAStillStop(null, restAtTheTop, pull))
+        assertEquals(
+            listOf(MovementPhase.REST, MovementPhase.OUTBOUND, MovementPhase.REST),
+            phasesAfterAStillStop(RestPosition.START, restAtTheTop, pull),
+        )
+    }
+
+    @Test
+    fun aToldRestAtTheEndKeepsTheNextMovementAReturn() {
+        val restOnTheFloor = doubleArrayOf(0.9, 0.02, 0.05, 0.03)
+        val lowering = doubleArrayOf(0.02, 0.95, 0.02, 0.01)
+        assertEquals(
+            listOf(MovementPhase.REST, MovementPhase.RETURN, MovementPhase.REST),
+            phasesAfterAStillStop(RestPosition.END, restOnTheFloor, lowering),
+        )
+    }
+
+    /**
+     * Phases of a recording in which the classifier sees [stillStop] for a long time and then [movement], while the
+     * detector is told [told] until the movement starts. The model follows the order of the deadlift model: rest on
+     * the floor (0), pull (3), rest at the top (2), lowering (1), and like it does not pass through a phase at once.
+     */
+    private fun phasesAfterAStillStop(told: RestPosition?, stillStop: DoubleArray, movement: DoubleArray): List<MovementPhase> {
+        var step = 0
+        val detector = BMI270HmmPhaseDetector(
+            classifierFactory = {
+                object : PhaseClassifier {
+                    override val config = orderedHsmmConfig()
+                    override fun predict(features: DoubleArray): DoubleArray =
+                        (if (step++ in 40 until 46) movement else stillStop).copyOf()
+                    override fun close() = Unit
+                }
+            },
+            calibrationOffsets = DoubleArray(6),
+            elapsedRealtimeUs = { 0L },
+        )
+        val phases = mutableListOf<MovementPhase>()
+        try {
+            detector.onStart()
+            detector.setRestingAt(told)
+            for (index in 0 until 70) {
+                if (index == 40) detector.setRestingAt(null)
+                val timestampUs = index * 100_000L
+                val sample = sample(timestampUs, 0)
+                val phase = detector.update(listOf(sample)).phase
+                if (phases.lastOrNull() != phase) phases += phase
+            }
+        } finally {
+            detector.onClose()
+        }
+        return phases
+    }
+
+    /** Every phase lasts at least [statesPerPhase] steps and is followed by the next one in the deadlift. */
+    private fun orderedHsmmConfig(statesPerPhase: Int = 4): HmmModelConfig {
+        val next = mapOf(0 to 3, 3 to 2, 2 to 1, 1 to 0)
+        val states = HmmModelConfig.PHASE_COUNT * statesPerPhase
+        val rows = (0 until states).map { state ->
+            if (state % statesPerPhase < statesPerPhase - 1) {
+                listOf(state + 1 to 1.0)
+            } else {
+                listOf(state to 0.9, next.getValue(state / statesPerPhase) * statesPerPhase to 0.1)
+            }
+        }
+        return testHsmmConfig().copy(
+            initial = List(states) { 1.0 / states },
+            sparseTransition = SparseTransition(
+                rowOffsets = rows.runningFold(0) { offset, row -> offset + row.size },
+                targets = rows.flatten().map { it.first },
+                probabilities = rows.flatten().map { it.second },
+            ),
+        )
     }
 
     @Test

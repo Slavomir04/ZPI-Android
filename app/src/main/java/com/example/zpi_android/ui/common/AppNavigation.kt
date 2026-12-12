@@ -1,15 +1,14 @@
 package com.example.zpi_android.ui.common
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -17,7 +16,6 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -26,7 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +37,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.zpi_android.R
 import com.example.zpi_android.ui.auth.LoginScreenRoute
 import com.example.zpi_android.ui.auth.RegisterScreenRoute
 import com.example.zpi_android.ui.deviceconnection.DeviceConnectionRoute
@@ -261,12 +260,13 @@ private fun AppBottomBar(route: String?, onSelect: (AppMenuItem) -> Unit) {
 
 @Composable
 private fun SplashScreen() {
+    // Logo w tym samym miejscu i rozmiarze co na systemowym ekranie startowym, żeby przejście było niewidoczne.
     Box(Modifier.fillMaxSize().background(Slate950), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(20.dp)) {
-            Surface(Modifier.size(52.dp), RoundedCornerShape(14.dp), color = Cyan400) {
-                Box(contentAlignment = Alignment.Center) { Text("G", color = Color.Black, fontSize = 28.sp, fontWeight = FontWeight.Black) }
-            }
-            CircularProgressIndicator(color = Cyan400, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
-        }
+        Image(painterResource(R.drawable.splash_logo), contentDescription = "GIMU", modifier = Modifier.size(288.dp))
+        CircularProgressIndicator(
+            color = Cyan400,
+            strokeWidth = 2.dp,
+            modifier = Modifier.size(24.dp).offset(y = 96.dp),
+        )
     }
 }
