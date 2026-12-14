@@ -56,18 +56,18 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
     }
 
     @Test
-    fun pipeline45MeetsAccuracyAndMacroF1Thresholds() {
+    fun pipeline44MeetsAccuracyAndMacroF1Thresholds() {
         val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
-        assertModelQuality("hsmmPipeline45", ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(assets))
+        assertModelQuality("hsmmPipeline44", ModulesProvider().provideHsmmPipeline44PhaseDetectorFactory(assets))
     }
 
     @Test
-    fun pipeline45ComparedWithThresholdDetectorOnSameRecording() {
+    fun pipeline44ComparedWithThresholdDetectorOnSameRecording() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val recordingName = "dead_lift_8"
         val hsmm = evaluateRecording(
             recordingName,
-            ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(instrumentation.targetContext.assets),
+            ModulesProvider().provideHsmmPipeline44PhaseDetectorFactory(instrumentation.targetContext.assets),
         )
         val recording = readCsv("$recordingsPath/$recordingName/opis_raw_data.csv")
         val detector = BMI270LinearVerticalPhaseDetector.create()
@@ -90,7 +90,7 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
         val summary = buildString {
             appendLine()
             appendLine("Confusion matrices use REST, OUTBOUND, RETURN for the expected rows and predicted columns.")
-            for ((name, scores) in listOf("hsmmPipeline45" to hsmm, "threshold" to threshold)) {
+            for ((name, scores) in listOf("hsmmPipeline44" to hsmm, "threshold" to threshold)) {
                 appendLine("$name ${recordingSummary(scores)}")
                 val matrix = scores.getJSONArray("confusion_matrix")
                 for (row in 0 until matrix.length()) appendLine(matrix.getJSONArray(row))
@@ -260,13 +260,13 @@ class BMI270HmmPhaseDetectorInstrumentedTest {
     }
 
     @Test
-        fun androidHsmmPipeline45MatchesPythonOnFilteredRecording() {
-            val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
-            assertPipelineMatchesPython(
-                "deadlift_hsmm_pipeline45_reference.json",
-                ModulesProvider().provideHsmmPipeline45PhaseDetectorFactory(assets),
-            )
-        }
+    fun androidHsmmPipeline44MatchesPythonOnFilteredRecording() {
+        val assets = InstrumentationRegistry.getInstrumentation().targetContext.assets
+        assertPipelineMatchesPython(
+            "deadlift_hsmm_pipeline44_reference.json",
+            ModulesProvider().providePhaseDetectorFactory(assets),
+        )
+    }
 
         @Test
         fun androidHsmmPipeline180MatchesPythonOnFilteredRecording() {

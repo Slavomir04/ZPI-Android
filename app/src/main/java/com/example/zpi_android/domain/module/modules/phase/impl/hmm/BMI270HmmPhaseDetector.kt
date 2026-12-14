@@ -22,7 +22,7 @@ class BMI270HmmPhaseDetector internal constructor(
     constructor(
         assets: AssetManager,
         calibrationOffsets: DoubleArray,
-        modelAsset: String = HSMM_PIPELINE_45_ASSET,
+        modelAsset: String = HSMM_PIPELINE_44_ASSET,
     ) : this(
         classifierFactory = { OnnxPhaseClassifier(assets.open(modelAsset).use { it.readBytes() }) },
         calibrationOffsets = calibrationOffsets,
@@ -31,7 +31,7 @@ class BMI270HmmPhaseDetector internal constructor(
     constructor(
         assets: AssetManager,
         calibrationSamples: List<ImuData>,
-        modelAsset: String = HSMM_PIPELINE_45_ASSET,
+        modelAsset: String = HSMM_PIPELINE_44_ASSET,
     ) : this(assets, DoubleArray(6), modelAsset) {
         calibrate(calibrationSamples)
     }
@@ -260,7 +260,7 @@ class BMI270HmmPhaseDetector internal constructor(
         )
 
     companion object {
-        const val HSMM_PIPELINE_45_ASSET = "deadlift_histgb_hsmm_pipeline45.onnx"
+        const val HSMM_PIPELINE_44_ASSET = "deadlift_histgb_hsmm_pipeline44.onnx"
         const val HSMM_PIPELINE_180_ASSET = "deadlift_histgb_hsmm_pipeline180.onnx"
         private const val SAMPLE_RATE_HZ = 10
         private const val SAMPLE_PERIOD_US = 1_000_000L / SAMPLE_RATE_HZ
@@ -268,13 +268,13 @@ class BMI270HmmPhaseDetector internal constructor(
         fun create(
             assets: AssetManager,
             calibrationOffsets: DoubleArray,
-            modelAsset: String = HSMM_PIPELINE_45_ASSET,
+            modelAsset: String = HSMM_PIPELINE_44_ASSET,
         ): BMI270HmmPhaseDetector = BMI270HmmPhaseDetector(assets, calibrationOffsets, modelAsset)
 
         fun create(
             assets: AssetManager,
             calibrationSamples: List<ImuData>,
-            modelAsset: String = HSMM_PIPELINE_45_ASSET,
+            modelAsset: String = HSMM_PIPELINE_44_ASSET,
         ): BMI270HmmPhaseDetector = BMI270HmmPhaseDetector(assets, calibrationSamples, modelAsset)
     }
 }

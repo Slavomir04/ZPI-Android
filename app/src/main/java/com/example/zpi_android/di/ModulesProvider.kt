@@ -60,13 +60,13 @@ class ModulesProvider {
     @Singleton
     fun providePhaseDetectorFactory(
         assets: AssetManager,
-    ): () -> IPhaseDetectorModule = provideHsmmPipeline45PhaseDetectorFactory(assets)
+    ): () -> IPhaseDetectorModule = provideHsmmPipeline44PhaseDetectorFactory(assets)
 
     @Provides
     @Singleton
-    @Named("hsmmPipeline45")
-    fun provideHsmmPipeline45PhaseDetectorFactory(assets: AssetManager): () -> IPhaseDetectorModule =
-        phaseDetectorFactory(assets, BMI270HmmPhaseDetector.HSMM_PIPELINE_45_ASSET)
+    @Named("hsmmPipeline44")
+    fun provideHsmmPipeline44PhaseDetectorFactory(assets: AssetManager): () -> IPhaseDetectorModule =
+        phaseDetectorFactory(assets, BMI270HmmPhaseDetector.HSMM_PIPELINE_44_ASSET)
 
     @Provides
     @Singleton
