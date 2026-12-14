@@ -1,0 +1,19 @@
+appId: com.example.zpi_android
+tags:
+  - replay
+  - MOB-06
+  - MOB-07
+---
+- runFlow: 02-account-template.yaml
+- tapOn: "Rozpocznij ćwiczenie"
+- assertVisible: "Rozpocznij serię 1"
+- tapOn: "Rozpocznij serię 1"
+- assertVisible: "Zakończ serię"
+- waitForAnimationToEnd
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 1 zapisana"
+- scrollUntilVisible:
+    element: "Zakończ trening"
+    direction: DOWN
+- tapOn: "Zakończ trening"
+- runFlow: 05-replay-report-history.yaml

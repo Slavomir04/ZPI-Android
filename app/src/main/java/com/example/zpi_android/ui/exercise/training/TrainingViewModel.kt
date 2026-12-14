@@ -92,6 +92,7 @@ data class TrainingUiState(
         if (isSetRunning || !settings.symmetryTracking) this else copy(sides = sidesFor(modulesForNextSet, sides) ?: sides)
 }
 
+/** Coordinates the live session, set lifecycle and persistent training results for one template. */
 @HiltViewModel
 class TrainingViewModel @Inject constructor(
     savedStateHandle: SavedStateHandle,
@@ -134,7 +135,7 @@ class TrainingViewModel @Inject constructor(
 
     fun startSet() {
         val state = _uiState.value
-        if (!state.canStartSet) return
+        if (!state.canStartSet || preparation?.isActive == true) return
         val deviceIds = state.modulesForNextSet
         val sides = state.sidesForNextSet
         preparation = viewModelScope.launch {
@@ -235,6 +236,7 @@ class TrainingViewModel @Inject constructor(
     }
 
     fun finishTraining() {
+        if (_uiState.value.stage == TrainingStage.SAVING || _uiState.value.stage == TrainingStage.FINISHED) return
         val current = exercise
         if (current == null) {
             _uiState.update { it.copy(stage = TrainingStage.FINISHED) }

@@ -12,9 +12,9 @@ interface IExerciseRepository {
      * Upsert writes the whole [Exercise.result] to EXERCISE.result as JSON, replacing any previous value.
      * Updates [Exercise.countedSets] to the number of result sets, or zero for a null result.
      * @return the saved exercise id, generated when [Exercise.id] is null
-     * @throws IllegalArgumentException if [exercise.createdAt] > [exercise.updatedAt]
-     * or [exercise.endedAt] precedes [exercise.startedAt]
-     * @throws IllegalArgumentException if [exercise.templateId] is not present in the database
+     * @throws IllegalArgumentException if `exercise.createdAt` > `exercise.updatedAt`
+     * or `exercise.endedAt` precedes `exercise.startedAt`
+     * @throws IllegalArgumentException if `exercise.templateId` is not present in the database
      */
     suspend fun upsert(exercise: Exercise): String
 

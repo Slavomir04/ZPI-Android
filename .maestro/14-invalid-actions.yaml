@@ -1,0 +1,41 @@
+appId: com.example.zpi_android
+tags:
+  - backend
+  - MOB-15
+  - MOB-16
+---
+- runFlow: 02-account-template.yaml
+- tapOn: "+ Dodaj szablon"
+- scrollUntilVisible:
+    element: "Zapisz szablon"
+    direction: DOWN
+- tapOn: "Zapisz szablon"
+- scrollUntilVisible:
+    element: "Podaj nazwę ćwiczenia"
+    direction: UP
+- assertVisible: "Podaj nazwę ćwiczenia"
+- back
+- assertVisible: ${E2E_TEMPLATE_NAME}
+- tapOn: "Rozpocznij ćwiczenie"
+- assertVisible: "Brak połączonego modułu"
+- assertVisible: "Rozpocznij serię 1"
+- back
+- launchApp:
+    clearState: true
+- assertVisible: "Zaloguj się"
+- tapOn: "np. anna@example.com"
+- inputText: ${E2E_EMAIL}
+- tapOn: "Wpisz hasło"
+- inputText: "WrongPass123!"
+- hideKeyboard
+- tapOn: "Zaloguj się"
+- assertVisible: "Nieprawidłowy e-mail lub hasło."
+- launchApp:
+    clearState: true
+- tapOn: "np. anna@example.com"
+- inputText: "nie-email"
+- tapOn: "Wpisz hasło"
+- inputText: "WrongPass123!"
+- hideKeyboard
+- tapOn: "Zaloguj się"
+- assertVisible: "Podaj poprawny adres e-mail."

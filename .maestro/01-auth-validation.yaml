@@ -1,0 +1,16 @@
+appId: com.example.zpi_android
+tags:
+  - smoke
+  - MOB-01
+  - MOB-15
+---
+- launchApp:
+    clearState: true
+- assertVisible: "Zaloguj się"
+- tapOn: "Nie pamiętasz hasła?"
+- assertVisible: "Wpisz adres e-mail, na który wyślemy link do zmiany hasła."
+- tapOn: "Nie masz jeszcze konta? Zarejestruj się"
+- assertVisible: "Dołącz do GIMU"
+- assertVisible: "Stwórz konto"
+- tapOn: "Masz już konto? Zaloguj się"
+- assertVisible: "Zaloguj się"

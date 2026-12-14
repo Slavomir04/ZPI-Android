@@ -59,6 +59,7 @@ class LoginViewModel @Inject constructor(
     }
 
     fun onForgotPasswordClick() {
+        if (_uiState.value.isLoading) return
         val email = _uiState.value.email.trim()
         if (!isPlausibleEmail(email)) {
             _uiState.update { it.copy(error = "Wpisz adres e-mail, na który wyślemy link do zmiany hasła.", info = null) }

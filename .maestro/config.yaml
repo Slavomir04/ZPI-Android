@@ -1,0 +1,4 @@
+flows:
+  - "01-auth-validation.yaml"
+  - "02-account-template.yaml"
+  - "03-login-history-devices.yaml"

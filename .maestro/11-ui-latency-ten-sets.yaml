@@ -1,0 +1,85 @@
+appId: com.example.zpi_android
+tags:
+  - hardware
+  - PERF-04
+---
+- tapOn: "Rozpocznij serię 1"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 1 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 2"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 2 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 3"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 3 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 4"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 4 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 5"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 5 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 6"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 6 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 7"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 7 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 8"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 8 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 9"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 9 zapisana"
+- scrollUntilVisible:
+    element: "Seria dodatkowa"
+    direction: DOWN
+- tapOn: "Seria dodatkowa"
+- tapOn: "Rozpocznij serię 10"
+- assertVisible: "Zakończ serię"
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 10 zapisana"
+- scrollUntilVisible:
+    element: "Zakończ trening"
+    direction: DOWN
+- tapOn: "Zakończ trening"

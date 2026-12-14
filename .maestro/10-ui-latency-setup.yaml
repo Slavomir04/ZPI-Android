@@ -1,0 +1,16 @@
+appId: com.example.zpi_android
+tags:
+  - hardware
+  - PERF-04
+---
+- runFlow: 02-account-template.yaml
+- tapOn: "Urządzenia"
+- tapOn: "Skanuj urządzenia"
+- scrollUntilVisible:
+    element: "Połącz"
+    direction: DOWN
+- tapOn: "Połącz"
+- assertVisible: "Aktywny.*próbek/s"
+- tapOn: "Szablony"
+- tapOn: "Rozpocznij ćwiczenie"
+- assertVisible: "Rozpocznij serię 1"

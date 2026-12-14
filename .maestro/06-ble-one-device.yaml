@@ -1,0 +1,19 @@
+appId: com.example.zpi_android
+tags:
+  - hardware
+  - MOB-02
+  - MOB-03
+---
+- runFlow: 02-account-template.yaml
+- tapOn: "Urządzenia"
+- assertVisible: "Urządzenia GIMU"
+- tapOn: "Skanuj urządzenia"
+- assertVisible: "Dostępne urządzenia"
+- scrollUntilVisible:
+    element: "Połącz"
+    direction: DOWN
+- tapOn: "Połącz"
+- assertVisible: "Połączone moduły (1/2)"
+- assertVisible: "Aktywny.*próbek/s"
+- tapOn: "Rozłącz"
+- assertVisible: "Połączone moduły (0/2)"

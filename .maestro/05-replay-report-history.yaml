@@ -1,0 +1,10 @@
+appId: com.example.zpi_android
+tags:
+  - replay
+  - MOB-09
+---
+- assertVisible: "Powtórzenia"
+- back
+- tapOn: "Historia"
+- assertVisible: "Historia treningów"
+- assertNotVisible: "Brak zapisanych treningów"

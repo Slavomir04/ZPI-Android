@@ -19,9 +19,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -30,11 +33,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.zpi_android.domain.exercise.BodySide
+import com.example.zpi_android.BuildConfig
 import com.example.zpi_android.domain.exercise.SetStep
 import com.example.zpi_android.domain.exercise.SideAssignment
 import com.example.zpi_android.domain.exercise.TrackingSettingsStep
@@ -81,6 +86,16 @@ fun TrainingRoute(
     viewModel: TrainingViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
+    val latencyProbe = remember { TrainingUiLatencyProbe() }
+    val view = LocalView.current
+    if (BuildConfig.UI_LATENCY_E2E) {
+        SideEffect { latencyProbe.onStage(state.stage) }
+        DisposableEffect(view) {
+            val listener = android.view.ViewTreeObserver.OnDrawListener { latencyProbe.onDraw() }
+            view.viewTreeObserver.addOnDrawListener(listener)
+            onDispose { view.viewTreeObserver.removeOnDrawListener(listener) }
+        }
+    }
     LaunchedEffect(state.stage) {
         if (state.stage == TrainingStage.FINISHED) onFinished(state.finishedExerciseId)
     }
@@ -90,9 +105,18 @@ fun TrainingRoute(
             onBack = onBack,
             onOpenDevices = onOpenDevices,
             onOpenMountingGuide = onOpenMountingGuide,
-            onStartSet = viewModel::startSet,
-            onCancelPreparation = viewModel::cancelPreparation,
-            onFinishSet = viewModel::finishSet,
+            onStartSet = {
+                if (BuildConfig.UI_LATENCY_E2E) latencyProbe.mark("start")
+                viewModel.startSet()
+            },
+            onCancelPreparation = {
+                if (BuildConfig.UI_LATENCY_E2E) latencyProbe.mark("cancel")
+                viewModel.cancelPreparation()
+            },
+            onFinishSet = {
+                if (BuildConfig.UI_LATENCY_E2E) latencyProbe.mark("finish")
+                viewModel.finishSet()
+            },
             onDiscardSet = viewModel::discardSet,
             onFinishTraining = viewModel::finishTraining,
             onContinue = viewModel::continueTraining,

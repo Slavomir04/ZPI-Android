@@ -8,9 +8,9 @@ interface IExerciseTemplateRepository {
 
     /**
      * Upserts an exercise template and its required devices atomically.
-     * @throws IllegalArgumentException if [entity.createdAt] > [entity.updatedAt]
-     * @throw IllegalArgumentException if [entity.requiredDevices] contains device which does not exist
-     * @throws IllegalArgumentException if [entity.userId] differ from the signed-in user id
+     * @throws IllegalArgumentException if `entity.createdAt` > `entity.updatedAt`
+     * @throws IllegalArgumentException if `entity.requiredDevices` contains a missing or soft-deleted device
+     * @throws IllegalArgumentException if `entity.userId` differs from the signed-in user id
      */
     suspend fun upsert(entity: ExerciseTemplate)
 

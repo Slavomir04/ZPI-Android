@@ -1,0 +1,31 @@
+appId: com.example.zpi_android
+tags:
+  - backend
+  - MOB-01
+  - MOB-04
+---
+- launchApp:
+    clearState: true
+- tapOn: "Nie masz jeszcze konta? Zarejestruj się"
+- tapOn: "jan@example.com"
+- inputText: ${E2E_EMAIL}
+- tapOn: "Minimum 8 znaków"
+- inputText: ${E2E_PASSWORD}
+- tapOn: "Wpisz hasło ponownie"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn: "Stwórz konto"
+- assertVisible: "Dzień dobry,.*"
+- tapOn: "Szablony"
+- assertVisible: "Szablony ćwiczeń"
+- tapOn: "+ Dodaj szablon"
+- assertVisible: "Nowy szablon"
+- tapOn: "np. Przysiad ze sztangą"
+- inputText: ${E2E_TEMPLATE_NAME}
+- hideKeyboard
+- scrollUntilVisible:
+    element: "Zapisz szablon"
+    direction: DOWN
+- tapOn: "Zapisz szablon"
+- assertVisible: "Szablony ćwiczeń"
+- assertVisible: ${E2E_TEMPLATE_NAME}

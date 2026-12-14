@@ -1,0 +1,14 @@
+appId: com.example.zpi_android
+tags:
+  - hardware
+  - PERF-04
+---
+- tapOn: "Urządzenia"
+- tapOn: "Skanuj urządzenia"
+- scrollUntilVisible:
+    element: "Połącz"
+    direction: DOWN
+- tapOn: "Połącz"
+- assertVisible: "Aktywny.*próbek/s"
+- back
+- assertVisible: "Rozpocznij serię 1"

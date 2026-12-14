@@ -1,0 +1,29 @@
+appId: com.example.zpi_android
+tags:
+  - backend
+  - MOB-01
+  - MOB-05
+  - MOB-09
+---
+- launchApp:
+    clearState: true
+- tapOn: "np. anna@example.com"
+- inputText: ${E2E_EMAIL}
+- tapOn: "Wpisz hasło"
+- inputText: ${E2E_PASSWORD}
+- hideKeyboard
+- tapOn: "Zaloguj się"
+- assertVisible: "Dzień dobry,.*"
+- tapOn: "Historia"
+- assertVisible: "Historia treningów"
+- tapOn: "Statystyki"
+- assertVisible: "Statystyki"
+- tapOn: "Urządzenia"
+- assertVisible: "Urządzenia GIMU"
+- scrollUntilVisible:
+    element: "Jak założyć moduł – instrukcja montażu"
+    direction: DOWN
+- tapOn: "Jak założyć moduł – instrukcja montażu"
+- assertVisible: "Jak założyć moduł"
+- back
+- assertVisible: "Urządzenia GIMU"

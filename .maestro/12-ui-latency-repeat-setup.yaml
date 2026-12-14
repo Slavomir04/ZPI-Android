@@ -1,0 +1,9 @@
+appId: com.example.zpi_android
+tags:
+  - hardware
+  - PERF-04
+---
+- launchApp
+- tapOn: "Szablony"
+- tapOn: "Rozpocznij ćwiczenie"
+- assertVisible: "Rozpocznij serię 1"

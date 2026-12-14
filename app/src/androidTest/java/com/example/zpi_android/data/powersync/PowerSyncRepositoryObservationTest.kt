@@ -1594,18 +1594,25 @@ class PowerSyncRepositoryObservationTest {
     }
 
     @Test
-    fun shouldAcceptExistingDeletedDeviceAndRejectMissingDeviceOrTemplateTakeover() = runBlocking {
+    fun shouldRejectDeletedOrMissingDeviceAndTemplateTakeoverWithoutChangingTemplate() = runBlocking {
         val device = Device("device", "Sensor", "1")
         insertDevice(device)
-        database.execute("UPDATE DEVICE SET deleted_at = ? WHERE id = ?", listOf(1L, device.id))
+        val deleted = device.copy(id = "deleted")
+        insertDevice(deleted)
+        database.execute("UPDATE DEVICE SET deleted_at = ? WHERE id = ?", listOf(1L, deleted.id))
         val owned = template("owned", "first").copy(requiredDevices = listOf(device))
         templates.upsert(owned)
         assertEquals(listOf(device.id), database.getAll(
             "SELECT id_device FROM EXERCISE_TEMPLATE_DEVICE WHERE id_exercise_template = ?", listOf(owned.id),
         ) { it.getString("id_device") })
-        val invalid = owned.copy(name = "Changed", requiredDevices = listOf(device.copy(id = "missing")))
-        assertTrue(runCatching { templates.upsert(invalid) }.exceptionOrNull() is IllegalArgumentException)
-        assertEquals(owned.name, templates.getById(owned.id)?.name)
+        for (invalidDevice in listOf(deleted, device.copy(id = "missing"))) {
+            val invalid = owned.copy(name = "Changed", requiredDevices = listOf(device, invalidDevice))
+            assertTrue(runCatching { templates.upsert(invalid) }.exceptionOrNull() is IllegalArgumentException)
+            assertEquals(owned, templates.getById(owned.id))
+            assertEquals(listOf(device.id), database.getAll(
+                "SELECT id_device FROM EXERCISE_TEMPLATE_DEVICE WHERE id_exercise_template = ?", listOf(owned.id),
+            ) { it.getString("id_device") })
+        }
         val shared = template("shared", null)
         insertSharedTemplate(shared)
         assertTrue(runCatching { templates.upsert(shared.copy(userId = "first")) }.exceptionOrNull() is IllegalArgumentException)

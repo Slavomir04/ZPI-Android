@@ -46,7 +46,7 @@ internal object ExerciseTemplateQueries {
     fun findExistingDeviceIds(context: ConnectionContext, ids: Set<String>): Set<String> =
         ids.chunked(ID_BATCH_SIZE).flatMap { batch ->
             context.getAll(
-                "SELECT id FROM ${DeviceEntity.tableName} WHERE id IN (${batch.joinToString { "?" }})",
+                "SELECT id FROM ${DeviceEntity.tableName} WHERE deleted_at IS NULL AND id IN (${batch.joinToString { "?" }})",
                 batch,
             ) { it.getString("id") }
         }.toSet()

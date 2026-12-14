@@ -1,0 +1,29 @@
+appId: com.example.zpi_android
+tags:
+  - hardware
+  - MOB-06
+  - MOB-09
+---
+- launchApp
+- tapOn: "Urządzenia"
+- assertVisible: "Urządzenia GIMU"
+- tapOn: "Skanuj urządzenia"
+- scrollUntilVisible:
+    element: "Połącz"
+    direction: DOWN
+- tapOn: "Połącz"
+- assertVisible: "Połączone moduły (1/2)"
+- assertVisible: "Aktywny.*próbek/s"
+- tapOn: "Szablony"
+- tapOn: "Rozpocznij ćwiczenie"
+- assertVisible: "Rozpocznij serię 1"
+- tapOn: "Rozpocznij serię 1"
+- assertVisible: "Zakończ serię"
+- waitForAnimationToEnd
+- tapOn: "Zakończ serię"
+- assertVisible: "Seria 1 zapisana"
+- scrollUntilVisible:
+    element: "Zakończ trening"
+    direction: DOWN
+- tapOn: "Zakończ trening"
+- runFlow: 05-replay-report-history.yaml

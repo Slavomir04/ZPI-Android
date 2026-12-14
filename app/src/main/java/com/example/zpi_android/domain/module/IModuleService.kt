@@ -4,6 +4,7 @@ import com.example.zpi_android.data.ImuData
 import kotlinx.coroutines.flow.StateFlow
 import kotlin.reflect.KClass
 
+/** Routes raw IMU samples to analysis modules and publishes their latest state. */
 interface IModuleService {
 
     /**

@@ -1,0 +1,11 @@
+appId: com.example.zpi_android
+tags:
+  - hardware
+  - MOB-03
+---
+- assertVisible: "GIMU Device"
+- tapOn: "Połącz"
+- assertVisible: "Połączone moduły (1/2)"
+- assertVisible: "Aktywny.*próbek/s"
+- tapOn: "Rozłącz"
+- assertVisible: "Połączone moduły (0/2)"
